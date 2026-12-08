@@ -1,0 +1,16 @@
+[package]
+name = "xtask"
+description = "ECHeeweb build and check tasks (tooling, not shipped)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+semver = { version = "1.0.28", features = ["serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"

@@ -1,0 +1,6 @@
+# Shipped code must not start other programs. Tests, xtask and build tooling
+# opt out with a crate- or module-level #[allow] (see AGENTS.md, rule 1).
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "shipped code must not start other programs (pure-Rust policy)" },
+    { path = "std::os::unix::process::CommandExt::exec", reason = "shipped code must not replace its process (pure-Rust policy)" },
+]

@@ -1,0 +1,3 @@
+# Register of native (non-Rust) code in ECHeeweb. See AGENTS.md, rule 1,
+# and the wiki page ADR-0002.
+schema = 1
