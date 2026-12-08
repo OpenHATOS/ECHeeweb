@@ -1,0 +1,47 @@
+name: Native code exception
+description: Track native (non-Rust) code in a shipped ECHeeweb binary, with the plan to remove it.
+title: "[native-exception] "
+labels: ["native-exception"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ECHeeweb is pure Rust. Native code in shipped binaries needs an entry in
+        `native-exceptions.toml` and an issue like this one. See ADR-0002 in the wiki.
+  - type: input
+    id: crate
+    attributes:
+      label: Crate
+      description: The crates.io name, or `self:<name>` for our own code.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - c-source
+        - asm
+        - system-lib
+        - platform-api
+        - ffi
+        - subprocess
+        - tooling
+    validations:
+      required: true
+  - type: input
+    id: platforms
+    attributes:
+      label: Platforms
+      description: "`all`, a target triple, or `linux`, `windows` or `macos`."
+  - type: textarea
+    id: why
+    attributes:
+      label: Why there is no pure-Rust option
+    validations:
+      required: true
+  - type: textarea
+    id: replacement
+    attributes:
+      label: Replacement candidates
+      description: Pure-Rust crates or plans that could replace this code.
