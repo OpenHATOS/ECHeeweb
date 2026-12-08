@@ -3,12 +3,11 @@
 
 #![allow(clippy::disallowed_methods)]
 // xtask is tooling, out of pure-Rust scope
-// The report command (Task 6) reads the rest of the register fields.
-#![allow(dead_code)]
 
 mod check;
 mod model;
 mod register;
+mod report;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,8 +20,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("native-check") => native_check(),
+        Some("native-report") => native_report(args.get(1).map(String::as_str) == Some("--check")),
         _ => {
-            eprintln!("usage: cargo xtask native-check");
+            eprintln!("usage: cargo xtask native-check | native-report [--check]");
             ExitCode::from(2)
         }
     }
@@ -79,5 +79,42 @@ fn native_check() -> ExitCode {
     } else {
         println!("native-check: {} problem(s)", problems.len());
         ExitCode::FAILURE
+    }
+}
+
+/// Write the native-code register page. With `check`, compare instead and
+/// fail when the committed page is out of date.
+fn native_report(check: bool) -> ExitCode {
+    let root = workspace_root();
+    let reg = match register::load(&root.join("native-exceptions.toml")) {
+        Ok(reg) => reg,
+        Err(err) => {
+            eprintln!("{err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let page = root.join(report::PAGE);
+    if check {
+        match report::is_current(&page, &reg) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) | Err(_) => {
+                eprintln!(
+                    "{} is out of date; run cargo xtask native-report",
+                    report::PAGE
+                );
+                ExitCode::FAILURE
+            }
+        }
+    } else {
+        match report::write(&page, &reg) {
+            Ok(()) => {
+                println!("wrote {}", report::PAGE);
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("cannot write {}: {err}", report::PAGE);
+                ExitCode::FAILURE
+            }
+        }
     }
 }

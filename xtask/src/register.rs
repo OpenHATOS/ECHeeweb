@@ -22,6 +22,8 @@ pub struct Register {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+// `replacement` and `added` are kept for reviewers and are not shown on the page.
+#[allow(dead_code)]
 pub struct Exception {
     pub id: String,
     #[serde(rename = "crate")]
