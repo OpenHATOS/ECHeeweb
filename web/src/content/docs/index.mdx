@@ -1,0 +1,36 @@
+---
+title: ECHeeweb
+description: A free, open-source, private web browser for everyday use, web development and automated testing.
+template: splash
+hero:
+  tagline: A combat helmet for the internet. ECHeeweb protects your privacy and security by default, and it gives developers and test engineers the tools that they need.
+  actions:
+    - text: Start here
+      link: /ECHeeweb/start/introduction/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/OpenHATOS/ECHeeweb
+      icon: external
+      variant: minimal
+---
+
+import { Card, CardGrid } from '@astrojs/starlight/components';
+
+:::caution
+ECHeeweb is in early development. The browser is not ready for use. These pages show the planned structure of the documentation.
+:::
+
+<CardGrid>
+	<Card title="Privacy and security" icon="approve-check">
+		Browse with privacy and security settings that are on by default. Each optional feature has a setting that you can see and change.
+	</Card>
+	<Card title="Developer tools" icon="laptop">
+		Inspect pages, the network, storage and scripts from inside the browser.
+	</Card>
+	<Card title="Automation" icon="rocket">
+		Run tests in headless mode, use Playwright, or control the browser through an API or an MCP server. Automation is off until you turn it on.
+	</Card>
+	<Card title="Zorva integration" icon="random">
+		Use extra functions when ECHeeweb runs with Zorva on the same system. ECHeeweb never requires Zorva.
+	</Card>
+</CardGrid>
