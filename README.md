@@ -117,7 +117,7 @@ We are glad you are here. Welcome, and thank you for your interest in ECHeeweb. 
 
 ### 💬 Get support
 
-Ask questions and report problems in a [GitHub issue](https://github.com/OpenHATOS/ECHeeweb/issues). Say what you tried and what happened. Please also follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+Ask questions and share ideas in [GitHub Discussions](https://github.com/OpenHATOS/ECHeeweb/discussions). Report problems in a [GitHub issue](https://github.com/OpenHATOS/ECHeeweb/issues), and say what you tried and what happened. Please also follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ### 🔐 Report a security problem
 
