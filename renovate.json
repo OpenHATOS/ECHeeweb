@@ -2,5 +2,20 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "platformAutomerge": true,
+  "packageRules": [
+    {
+      "description": "Merge minor, patch and digest updates automatically when checks pass. Major updates need a review.",
+      "matchUpdateTypes": ["minor", "patch", "digest"],
+      "automerge": true,
+      "automergeType": "pr",
+      "ignoreTests": false
+    },
+    {
+      "description": "Major updates always need a person to review them.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    }
   ]
 }
