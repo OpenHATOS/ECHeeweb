@@ -55,3 +55,9 @@ the license files and this file are added.
 2. Unpack it into this folder in place of the old files.
 3. Make the changes again, or remove the vendored copy if upstream no
    longer needs them. Update this file.
+
+## Syntax nesting limit
+
+ECHeeweb counts nested assignment expressions and statements in the parser cursor.
+These grammar entry points report a parse error when they reach the nesting limit.
+SpiderMonkey's frontend recursion checks informed this change. See [Firefox Source Docs](https://source.firefox.dev/docs/js/) and [Mozilla bug 2093679](https://bugzilla.mozilla.org/show_bug.cgi?id=2093679).

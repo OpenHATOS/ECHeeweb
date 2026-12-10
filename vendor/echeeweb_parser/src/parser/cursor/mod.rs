@@ -7,7 +7,7 @@ use crate::{
     parser::{OrAbrupt, ParseResult},
     source::ReadChar,
 };
-use boa_ast::{LinearPosition, PositionGroup, Punctuator, Spanned};
+use boa_ast::{LinearPosition, Position, PositionGroup, Punctuator, Spanned};
 use boa_interner::Interner;
 use buffered_lexer::BufferedLexer;
 
@@ -27,6 +27,7 @@ pub(super) struct Cursor<R> {
 
     /// Tracks if the cursor is in a arrow function declaration.
     arrow: bool,
+    nesting: usize,
 
     /// Indicate if the cursor is used in `JSON.parse`.
     json_parse: bool,
@@ -48,10 +49,29 @@ where
         Self {
             buffered_lexer: Lexer::new(reader).into(),
             arrow: false,
+            nesting: 0,
             json_parse: false,
             identifier: 0,
             tagged_templates_count: 0,
         }
+    }
+
+    /// Bound recursive grammar entry points before the VM has a chance to apply its limits.
+    pub(super) fn with_nesting<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> ParseResult<T>,
+    ) -> ParseResult<T> {
+        const MAX_NESTING: usize = 192;
+        if self.nesting >= MAX_NESTING {
+            return Err(Error::general(
+                "JavaScript syntax nesting limit exceeded",
+                Position::new(1, 1),
+            ));
+        }
+        self.nesting += 1;
+        let result = parse(self);
+        self.nesting -= 1;
+        result
     }
 
     /// Sets the goal symbol of the cursor to `Module`.

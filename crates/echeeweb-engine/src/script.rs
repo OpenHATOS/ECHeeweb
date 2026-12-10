@@ -8,6 +8,14 @@ use echeeweb_js::DomHost;
 pub(crate) struct ScriptHost(pub Rc<RefCell<HtmlDocument>>);
 
 impl DomHost for ScriptHost {
+    fn bounding_rect(&self, id: u64) -> Option<[f64; 4]> {
+        let rect = self
+            .0
+            .borrow()
+            .get_client_bounding_rect(blitz_dom::NodeId::from_u64(id))?;
+        Some([rect.x, rect.y, rect.width, rect.height])
+    }
+
     fn query_selector(&self, selector: &str) -> Option<u64> {
         Some(self.0.borrow().query_selector(selector).ok()??.as_u64())
     }

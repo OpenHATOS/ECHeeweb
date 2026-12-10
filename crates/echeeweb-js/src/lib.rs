@@ -5,6 +5,7 @@ use std::{cell::RefCell, rc::Rc};
 use boa_engine::{Context, JsNativeError, JsResult, JsValue, NativeFunction, Source, js_string};
 
 pub trait DomHost {
+    fn bounding_rect(&self, id: u64) -> Option<[f64; 4]>;
     fn query_selector(&self, selector: &str) -> Option<u64>;
     fn text_content(&self, id: u64) -> Option<String>;
     fn set_text_content(&self, id: u64, value: &str);
@@ -39,6 +40,7 @@ impl Realm {
             .set_loop_iteration_limit(10_000);
         context.runtime_limits_mut().set_recursion_limit(64);
         for (name, arity, function) in [
+            ("__rect", 1, NativeFunction::from_fn_ptr(rect)),
             ("__query", 1, NativeFunction::from_fn_ptr(query)),
             ("__getText", 1, NativeFunction::from_fn_ptr(get_text)),
             ("__setText", 2, NativeFunction::from_fn_ptr(set_text)),
@@ -56,6 +58,13 @@ impl Realm {
     pub fn dispatch(&mut self, target: u64, event: &'static str) -> Result<(), String> {
         let script = format!("__echeewebDispatch('{target}', '{event}')");
         self.evaluate(&script).map(|_| ())
+    }
+
+    pub fn tick_timers(&mut self) -> Result<(), String> {
+        if self.context.instructions_remaining() == 0 {
+            return Ok(());
+        }
+        self.evaluate("__echeewebTimerTick()").map(|_| ())
     }
 
     /// Evaluate one script and run its queued microtasks on the page thread.
@@ -132,6 +141,12 @@ fn id(value: Option<&JsValue>) -> JsResult<u64> {
         .map_err(|_| JsNativeError::typ().with_message("Invalid DOM node").into())
 }
 
+fn rect(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let id = id(args.first())?;
+    let values = host(|host| host.bounding_rect(id))?.unwrap_or_default();
+    Ok(boa_engine::object::builtins::JsArray::from_iter(values.map(JsValue::from), context).into())
+}
+
 fn query(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
     let selector = text(args.first())?;
     Ok(host(|host| host.query_selector(&selector))?
@@ -154,4 +169,64 @@ fn set_text(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue>
     }
     host(|host| host.set_text_content(id, &value))?;
     Ok(JsValue::undefined())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct EmptyDocument;
+
+    impl DomHost for EmptyDocument {
+        fn bounding_rect(&self, _: u64) -> Option<[f64; 4]> {
+            None
+        }
+        fn query_selector(&self, _: &str) -> Option<u64> {
+            None
+        }
+        fn text_content(&self, _: u64) -> Option<String> {
+            None
+        }
+        fn set_text_content(&self, _: u64, _: &str) {}
+    }
+
+    #[test]
+    fn nested_expressions_report_an_error() {
+        std::thread::Builder::new()
+            .stack_size(64 * 1024 * 1024)
+            .spawn(|| {
+                let mut realm = Realm::new(Rc::new(EmptyDocument)).unwrap();
+                let expression = format!("{}0{}", "(".repeat(250), ")".repeat(250));
+                assert!(
+                    realm
+                        .evaluate(&expression)
+                        .unwrap_err()
+                        .contains("nesting limit")
+                );
+                assert!(matches!(
+                    realm.evaluate("1 + 2"),
+                    Ok(ScriptValue::Number(3.0))
+                ));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn zero_delay_timeout_runs_on_timer_tick() {
+        let mut realm = Realm::new(Rc::new(EmptyDocument)).unwrap();
+        realm
+            .evaluate("let value = 0; setTimeout((next) => { value = next; }, 0, 42);")
+            .unwrap();
+        assert!(matches!(
+            realm.evaluate("value"),
+            Ok(ScriptValue::Number(0.0))
+        ));
+        realm.tick_timers().unwrap();
+        assert!(matches!(
+            realm.evaluate("value"),
+            Ok(ScriptValue::Number(42.0))
+        ));
+    }
 }
