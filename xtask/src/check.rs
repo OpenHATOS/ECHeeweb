@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use cargo_metadata::{DependencyKind, Metadata, Package, PackageId};
+use cargo_metadata::{DependencyKind, FeatureName, Metadata, Package, PackageId};
 
 use crate::model::{Graph, Signal};
 use crate::register::{Kind, Problem, Register};
@@ -32,15 +32,17 @@ const NATIVE_BUILD_DEPS: &[&str] = &[
     "autotools",
 ];
 
-/// The native-build signals of one package.
-pub fn signals(pkg: &Package) -> Vec<Signal> {
+/// The native-build signals of one package. `build_deps` are the names of the
+/// build-dependencies that Cargo really builds (see [`active_deps`]), so an
+/// optional build-dependency that no feature turns on is not a signal.
+pub fn signals(pkg: &Package, build_deps: &[&str]) -> Vec<Signal> {
     let mut out = Vec::new();
     if let Some(links) = &pkg.links {
         out.push(Signal::LinksKey(links.clone()));
     }
-    for dep in &pkg.dependencies {
-        if dep.kind == DependencyKind::Build && NATIVE_BUILD_DEPS.contains(&dep.name.as_str()) {
-            out.push(Signal::NativeBuildDep(dep.name.clone()));
+    for name in build_deps {
+        if NATIVE_BUILD_DEPS.contains(name) {
+            out.push(Signal::NativeBuildDep((*name).to_string()));
         }
     }
     if pkg.name.ends_with("-sys") {
@@ -49,10 +51,80 @@ pub fn signals(pkg: &Package) -> Vec<Signal> {
     out
 }
 
+/// True when a feature value of `pkg` turns on the optional dependency `key`
+/// (the dependency name, or its rename). `dep:key`, `key` and `key/feature`
+/// turn it on. The weak form `key?/feature` does not.
+fn feature_value_enables(value: &str, key: &str) -> bool {
+    value == key
+        || value.strip_prefix("dep:") == Some(key)
+        || value.split_once('/').is_some_and(|(dep, _)| dep == key)
+}
+
+/// True when Cargo builds the dependency edge from `pkg` (with the enabled
+/// features `enabled`) to the package named `dep_name`, for this kind.
+///
+/// `cargo metadata` lists some optional dependencies in the resolve that Cargo
+/// does not build. One case is a weak feature (`ring?/alloc`): the optional
+/// dependency is in `Cargo.lock` and in the resolve, but no feature turns it
+/// on (spike M0.5). Thus an optional dependency counts only when an enabled
+/// feature turns it on.
+fn edge_is_active(
+    pkg: &Package,
+    enabled: &[FeatureName],
+    dep_name: &str,
+    kind: DependencyKind,
+) -> bool {
+    let decls: Vec<_> = pkg
+        .dependencies
+        .iter()
+        .filter(|d| d.name == dep_name && d.kind == kind)
+        .collect();
+    if decls.is_empty() {
+        // Not declared with this name (for example a renamed package). Trust the resolve.
+        return true;
+    }
+    decls.iter().any(|d| {
+        if !d.optional {
+            return true;
+        }
+        let key = d.rename.as_deref().unwrap_or(&d.name);
+        enabled.iter().map(|f| f.as_ref()).any(|f: &str| {
+            f == key
+                || pkg
+                    .features
+                    .get(f)
+                    .is_some_and(|values| values.iter().any(|v| feature_value_enables(v, key)))
+        })
+    })
+}
+
+/// The dependencies of one resolved node that Cargo builds, with the kind of
+/// each edge.
+fn active_deps<'a>(
+    node: &'a cargo_metadata::Node,
+    pkg: &Package,
+    names: &HashMap<&PackageId, &'a str>,
+) -> Vec<(&'a PackageId, DependencyKind)> {
+    let mut out = Vec::new();
+    for dep in &node.deps {
+        let Some(dep_name) = names.get(&dep.pkg) else {
+            continue;
+        };
+        for k in &dep.dep_kinds {
+            if edge_is_active(pkg, &node.features, dep_name, k.kind) {
+                out.push((&dep.pkg, k.kind));
+            }
+        }
+    }
+    out
+}
+
 /// Split the resolved packages into the shipped graph and the tooling graph.
 /// The shipped graph is every package reachable from `shipped_roots` (package
-/// names) through normal (runtime) dependency edges. The tooling graph is all
-/// other resolved packages.
+/// names) through normal (runtime) dependency edges. The tooling graph is every
+/// other package reachable from a workspace member through any edge. Only the
+/// edges that Cargo builds count (see [`edge_is_active`]), so a package that is
+/// in the resolve but never built is in neither graph.
 pub fn graphs(
     meta: &Metadata,
     shipped_roots: &[&str],
@@ -65,32 +137,35 @@ pub fn graphs(
         .iter()
         .map(|p| (&p.id, p.name.as_str()))
         .collect();
+    let pkgs: HashMap<&PackageId, &Package> = meta.packages.iter().map(|p| (&p.id, p)).collect();
     let nodes: HashMap<&PackageId, _> = resolve.nodes.iter().map(|n| (&n.id, n)).collect();
 
-    let mut stack: Vec<&PackageId> = meta
+    let reach = |roots: Vec<&PackageId>, only_normal: bool| {
+        let mut stack = roots;
+        let mut seen = BTreeSet::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let (Some(node), Some(pkg)) = (nodes.get(id), pkgs.get(id)) else {
+                continue;
+            };
+            for (dep, kind) in active_deps(node, pkg, &names) {
+                if !only_normal || kind == DependencyKind::Normal {
+                    stack.push(dep);
+                }
+            }
+        }
+        seen
+    };
+
+    let shipped_start = meta
         .workspace_members
         .iter()
         .filter(|id| names.get(id).is_some_and(|n| shipped_roots.contains(n)))
         .collect();
-    let mut shipped = BTreeSet::new();
-    while let Some(id) = stack.pop() {
-        if shipped.contains(id) {
-            continue;
-        }
-        shipped.insert(id.clone());
-        if let Some(node) = nodes.get(id) {
-            for dep in &node.deps {
-                if dep
-                    .dep_kinds
-                    .iter()
-                    .any(|k| k.kind == DependencyKind::Normal)
-                {
-                    stack.push(&dep.pkg);
-                }
-            }
-        }
-    }
-    let all: BTreeSet<PackageId> = resolve.nodes.iter().map(|n| n.id.clone()).collect();
+    let shipped = reach(shipped_start, true);
+    let all = reach(meta.workspace_members.iter().collect(), false);
     let tooling = all.difference(&shipped).cloned().collect();
     (shipped, tooling)
 }
@@ -114,11 +189,20 @@ pub fn check(
         let Some(resolve) = &meta.resolve else {
             continue;
         };
-        let (shipped, _) = graphs(meta, shipped_roots);
+        let (shipped, tooling) = graphs(meta, shipped_roots);
         let by_id: HashMap<&PackageId, &Package> =
             meta.packages.iter().map(|p| (&p.id, p)).collect();
+        let names: HashMap<&PackageId, &str> = meta
+            .packages
+            .iter()
+            .map(|p| (&p.id, p.name.as_str()))
+            .collect();
 
         for node in &resolve.nodes {
+            if !shipped.contains(&node.id) && !tooling.contains(&node.id) {
+                // In the resolve, but Cargo does not build it.
+                continue;
+            }
             let Some(pkg) = by_id.get(&node.id) else {
                 continue;
             };
@@ -130,7 +214,12 @@ pub fn check(
                 }
             }
 
-            let sigs = signals(pkg);
+            let build_deps: Vec<&str> = active_deps(node, pkg, &names)
+                .into_iter()
+                .filter(|(_, kind)| *kind == DependencyKind::Build)
+                .filter_map(|(id, _)| names.get(id).copied())
+                .collect();
+            let sigs = signals(pkg, &build_deps);
             if sigs.is_empty() {
                 continue;
             }
@@ -223,6 +312,12 @@ mod tests {
         version: &'static str,
         links: Option<&'static str>,
         deps: Vec<(&'static str, &'static str)>,
+        /// Names in `deps` that are optional.
+        optional: Vec<&'static str>,
+        /// The `[features]` table.
+        features: Vec<(&'static str, Vec<&'static str>)>,
+        /// The features that the resolve turns on.
+        enabled: Vec<&'static str>,
     }
 
     fn p(name: &'static str, deps: Vec<(&'static str, &'static str)>) -> P {
@@ -231,6 +326,9 @@ mod tests {
             version: "1.0.0",
             links: None,
             deps,
+            optional: vec![],
+            features: vec![],
+            enabled: vec![],
         }
     }
 
@@ -263,14 +361,19 @@ mod tests {
                     .map(|(dn, kind)| {
                         json!({
                             "name": dn, "source": null, "req": "*", "kind": kind_json(kind),
-                            "optional": false, "uses_default_features": true, "features": [],
+                            "optional": pkg.optional.contains(dn), "uses_default_features": true, "features": [],
                             "target": null, "rename": null, "registry": null, "path": null
                         })
                     })
                     .collect();
+                let features: serde_json::Map<String, Value> = pkg
+                    .features
+                    .iter()
+                    .map(|(f, vals)| ((*f).to_string(), json!(vals)))
+                    .collect();
                 json!({
                     "name": pkg.name, "version": pkg.version, "id": id_of(pkgs, pkg.name),
-                    "source": null, "dependencies": deps, "targets": [], "features": {},
+                    "source": null, "dependencies": deps, "targets": [], "features": features,
                     "manifest_path": format!("/ws/{}/Cargo.toml", pkg.name),
                     "authors": [], "categories": [], "keywords": [], "edition": "2024",
                     "links": pkg.links, "publish": null, "license": null
@@ -292,7 +395,7 @@ mod tests {
                     .collect();
                 let dependencies: Vec<String> =
                     pkg.deps.iter().map(|(dn, _)| id_of(pkgs, dn)).collect();
-                json!({ "id": id_of(pkgs, pkg.name), "deps": deps, "dependencies": dependencies, "features": [] })
+                json!({ "id": id_of(pkgs, pkg.name), "deps": deps, "dependencies": dependencies, "features": pkg.enabled })
             })
             .collect();
         let members: Vec<String> = members.iter().map(|m| id_of(pkgs, m)).collect();
@@ -337,20 +440,123 @@ mod tests {
         let mut pkg = p("libfoo", vec![]);
         pkg.links = Some("foo");
         let m = meta(&["libfoo"], &[pkg]);
-        assert!(signals(&m.packages[0]).contains(&Signal::LinksKey("foo".into())));
+        assert!(signals(&m.packages[0], &[]).contains(&Signal::LinksKey("foo".into())));
     }
 
     #[test]
     fn cc_build_dep_is_signal() {
         let m = meta(&["x"], &[p("x", vec![("cc", "build")]), p("cc", vec![])]);
         let pkg = m.packages.iter().find(|p| p.name == "x").unwrap();
-        assert!(signals(pkg).contains(&Signal::NativeBuildDep("cc".into())));
+        assert!(signals(pkg, &["cc"]).contains(&Signal::NativeBuildDep("cc".into())));
+    }
+
+    /// Spike M0.1: stylo has an optional build-dependency on bindgen for a
+    /// feature that is off. It is not a signal.
+    #[test]
+    fn optional_build_dep_that_is_off_is_not_signal() {
+        let mut x = p("echeeweb", vec![("bindgen", "build")]);
+        x.optional = vec!["bindgen"];
+        x.features = vec![("gecko", vec!["dep:bindgen"])];
+        let pkgs = [x, p("bindgen", vec![])];
+        let problems = check(
+            &[(LINUX, meta(&["echeeweb"], &pkgs))],
+            &reg(""),
+            &["echeeweb"],
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn optional_build_dep_that_is_on_is_signal() {
+        let mut x = p("echeeweb", vec![("bindgen", "build")]);
+        x.optional = vec!["bindgen"];
+        x.features = vec![("gecko", vec!["dep:bindgen"])];
+        x.enabled = vec!["gecko"];
+        let pkgs = [x, p("bindgen", vec![])];
+        let problems = check(
+            &[(LINUX, meta(&["echeeweb"], &pkgs))],
+            &reg(""),
+            &["echeeweb"],
+        );
+        assert_eq!(unlisted(&problems).len(), 1, "{problems:?}");
+    }
+
+    /// Spike M0.5: rustls-webpki has the weak feature `ring?/alloc`. `ring` is in
+    /// the resolve, but Cargo does not build it.
+    #[test]
+    fn weak_feature_does_not_ship_optional_dep() {
+        let mut webpki = p("webpki", vec![("ring", "normal")]);
+        webpki.optional = vec!["ring"];
+        webpki.features = vec![("alloc", vec!["ring?/alloc"]), ("ring", vec!["dep:ring"])];
+        webpki.enabled = vec!["alloc"];
+        let pkgs = [
+            p("echeeweb", vec![("webpki", "normal")]),
+            webpki,
+            p("ring", vec![("cc", "build")]),
+            p("cc", vec![]),
+        ];
+        let m = meta(&["echeeweb"], &pkgs);
+        let (shipped, tooling) = graphs(&m, &["echeeweb"]);
+        assert!(
+            !shipped
+                .iter()
+                .chain(&tooling)
+                .any(|id| id.repr.starts_with("ring "))
+        );
+        let problems = check(&[(LINUX, m)], &reg(""), &["echeeweb"]);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    #[test]
+    fn optional_dep_on_through_feature_ships() {
+        for value in ["dep:ring", "ring", "ring/alloc"] {
+            let mut webpki = p("webpki", vec![("ring", "normal")]);
+            webpki.optional = vec!["ring"];
+            webpki.features = vec![("crypto", vec![value])];
+            webpki.enabled = vec!["crypto"];
+            let pkgs = [
+                p("echeeweb", vec![("webpki", "normal")]),
+                webpki,
+                p("ring", vec![("cc", "build")]),
+                p("cc", vec![]),
+            ];
+            let problems = check(
+                &[(LINUX, meta(&["echeeweb"], &pkgs))],
+                &reg(""),
+                &["echeeweb"],
+            );
+            assert!(
+                problems.iter().any(|p| matches!(p,
+                    Problem::Unlisted { krate, graph: Graph::Shipped, .. } if krate == "ring")),
+                "{value}: {problems:?}"
+            );
+        }
+    }
+
+    /// An optional dependency with no explicit feature has an implicit feature
+    /// with its own name.
+    #[test]
+    fn implicit_feature_ships_optional_dep() {
+        let mut webpki = p("webpki", vec![("ring-sys", "normal")]);
+        webpki.optional = vec!["ring-sys"];
+        webpki.enabled = vec!["ring-sys"];
+        let pkgs = [
+            p("echeeweb", vec![("webpki", "normal")]),
+            webpki,
+            p("ring-sys", vec![]),
+        ];
+        let problems = check(
+            &[(LINUX, meta(&["echeeweb"], &pkgs))],
+            &reg(""),
+            &["echeeweb"],
+        );
+        assert_eq!(unlisted(&problems).len(), 1, "{problems:?}");
     }
 
     #[test]
     fn sys_suffix_is_signal() {
         let m = meta(&["foo-sys"], &[p("foo-sys", vec![])]);
-        assert!(signals(&m.packages[0]).contains(&Signal::SysName));
+        assert!(signals(&m.packages[0], &[]).contains(&Signal::SysName));
     }
 
     #[test]
