@@ -23,8 +23,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use std::{cell::RefCell, path::Path, rc::Rc};
 
-use blitz_dom::{Document as _, DocumentConfig};
-use blitz_html::{HtmlDocument, HtmlProvider};
+use blitz_dom::{BaseDocument, Document as _, DocumentConfig};
+use blitz_html::{DocumentHtmlParser, HtmlDocument, HtmlProvider};
 use blitz_traits::events::{
     BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent,
     BlitzWheelPhase, BlitzWheelSource, KeyState, MouseEventButton, MouseEventButtons,
@@ -35,20 +35,34 @@ use blitz_traits::net::NetProvider;
 use blitz_traits::shell::{ColorScheme, ShellProvider, Viewport};
 use blitz_traits::time::Timestamp;
 use echeeweb_paint::CpuFrame;
+use html5ever::tendril::TendrilSink;
 use keyboard_types::Modifiers;
 use parley::FontContext;
 use url::Url;
 
-/// Collects link clicks and form submissions initiated inside a [`WebPage`].
+/// A top-level navigation request from the active document.
+pub struct PageNavigation {
+    pub url: Url,
+    pub replace: bool,
+}
+
 #[derive(Default)]
 struct NavigationSink {
-    pending: Mutex<Vec<NavigationOptions>>,
+    pending: Mutex<Option<PageNavigation>>,
 }
 
 impl NavigationProvider for NavigationSink {
     fn navigate_to(&self, options: NavigationOptions) {
-        if let Ok(mut guard) = self.pending.lock() {
-            guard.push(options);
+        if options.method == http::Method::GET {
+            self.queue(options.url, false);
+        }
+    }
+}
+
+impl NavigationSink {
+    fn queue(&self, url: Url, replace: bool) {
+        if let Ok(mut pending) = self.pending.lock() {
+            *pending = Some(PageNavigation { url, replace });
         }
     }
 }
@@ -68,7 +82,7 @@ impl ShellProvider for ShellSink {
 /// A loaded, laid-out, CPU-rendered web page.
 pub struct WebPage {
     url: Url,
-    doc: Rc<RefCell<HtmlDocument>>,
+    doc: Rc<RefCell<BaseDocument>>,
     realm: Option<echeeweb_js::Realm>,
     frame: CpuFrame,
     resources: Arc<load::Resources>,
@@ -98,6 +112,7 @@ impl WebPage {
         scale: f32,
         net_provider: Arc<dyn NetProvider>,
         font_ctx: FontContext,
+        javascript: bool,
     ) -> Self {
         let width = width.max(1);
         let height = height.max(1);
@@ -118,7 +133,25 @@ impl WebPage {
             ..DocumentConfig::default()
         };
 
-        let mut doc = HtmlDocument::from_html(html, config);
+        let mut doc = if javascript {
+            let mut doc = BaseDocument::new(config);
+            {
+                let mut mutator = doc.mutate();
+                let parser = DocumentHtmlParser::new(&mut mutator);
+                let options = html5ever::ParseOpts {
+                    tree_builder: html5ever::tree_builder::TreeBuilderOpts {
+                        scripting_enabled: true,
+                        drop_doctype: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                html5ever::parse_document(parser, options).one(html);
+            }
+            doc
+        } else {
+            HtmlDocument::from_html(html, config).into_inner()
+        };
         doc.resolve_and_settle(Timestamp::ZERO, None);
 
         let frame = CpuFrame::new(width, height);
@@ -141,7 +174,11 @@ impl WebPage {
     }
 
     async fn start_scripts(&mut self, session: &Session) {
-        let host = Rc::new(script::ScriptHost(self.doc.clone()));
+        let host = Rc::new(script::ScriptHost {
+            document: self.doc.clone(),
+            url: self.url.clone(),
+            navigations: self.nav_sink.clone(),
+        });
         let Ok(mut realm) = echeeweb_js::Realm::new(host) else {
             return;
         };
@@ -502,19 +539,13 @@ impl WebPage {
         None
     }
 
-    /// Drain any link clicks or form submissions queued by user interaction.
-    pub fn take_pending_navigation(&self) -> Option<Url> {
-        self.nav_sink
-            .pending
-            .lock()
-            .ok()
-            .and_then(|mut pending| std::mem::take(&mut *pending).pop())
-            .filter(|navigation| navigation.method == http::Method::GET)
-            .map(|navigation| navigation.url)
+    /// Take the latest navigation request from this page.
+    pub fn take_pending_navigation(&self) -> Option<PageNavigation> {
+        self.nav_sink.pending.lock().ok()?.take()
     }
 }
 
-fn extract_title(doc: &HtmlDocument, url: &Url) -> String {
+fn extract_title(doc: &BaseDocument, url: &Url) -> String {
     // Only a `<title>` that is a direct child of `<head>` names the page. The
     // first `<title>` in the tree can belong to an inline SVG in the body.
     if let Some(head) = doc.find_head_node() {
@@ -557,6 +588,7 @@ mod tests {
             1.0,
             Arc::new(DummyNetProvider),
             build_font_context(),
+            false,
         )
     }
 

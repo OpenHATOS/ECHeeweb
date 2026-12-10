@@ -1474,6 +1474,7 @@ dependencies = [
  "echeeweb-js",
  "echeeweb-net",
  "echeeweb-paint",
+ "html5ever",
  "http",
  "image",
  "keyboard-types",

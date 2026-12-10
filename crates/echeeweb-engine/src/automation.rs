@@ -160,7 +160,16 @@ impl Browser {
         page.handle_mouse_button(x, y, true);
         page.handle_mouse_button(x, y, false);
         if let Some(target) = page.take_pending_navigation() {
-            self.navigate(id, target.as_str()).await?;
+            if target.replace {
+                let page = self.load(target.url, self.record(id)?.size).await?;
+                let record = self.record_mut(id)?;
+                record
+                    .history
+                    .replace_current(page.url().clone(), page.title());
+                record.page = page;
+            } else {
+                self.navigate(id, target.url.as_str()).await?;
+            }
         }
         Ok(())
     }
