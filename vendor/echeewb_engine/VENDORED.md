@@ -1,9 +1,9 @@
-# echeeweb-boa_engine: vendored copy of boa_engine 0.22.0
+# echeewb_engine: ECHeeweb fork of boa_engine
 
-This folder is a copy of the crate `boa_engine` 0.22.0 from crates.io, with a
-small change. It is not ECHeeweb code. It keeps its own license:
-`Unlicense OR MIT` (see `LICENSE-MIT` and `LICENSE-UNLICENSE`, from the
-Boa repository at the release commit).
+ECHeeweb maintains this fork of `boa_engine` 0.22.0.
+The [Boa project](https://github.com/boa-dev/boa) and its contributors
+wrote the original code. The fork retains the original license
+(`Unlicense OR MIT`) and the upstream license files.
 
 | Item | Value |
 |---|---|
@@ -11,11 +11,11 @@ Boa repository at the release commit).
 | Source repository | <https://github.com/boa-dev/boa>, commit `337a3668a0dc86dd401ea20906e782249a64a228` (see `.cargo_vcs_info.json`) |
 | SHA-256 of the `.crate` file | `5d6aaf7fdc4299df68adb67e1a5440a51d34630a1f5271b9698fd74bc97b60d9` (the same as the crates.io index) |
 | Vendored | 2026-12-10 |
-| Package name | `echeeweb-boa_engine`. The library name stays `boa_engine`, so code and the Boa macros use the same paths. |
+| Package name | `echeewb_engine`. The library name stays `boa_engine`, so code and the Boa macros use the same paths. |
 
 ## Why
 
-Boa 0.22.0 pins its ICU4X dependencies with `~2.3`. This copy relaxes all ten ICU4X pins to `^2.3`, and uses `echeeweb-boa_parser` in place of `boa_parser`. It also builds only the `lib` crate type, not `cdylib`. Parley 0.14, which
+Boa 0.22.0 pins its ICU4X dependencies with `~2.3`. This copy relaxes all ten ICU4X pins to `^2.3`, and uses `echeeweb_parser` in place of `boa_parser`. It also builds only the `lib` crate type, not `cdylib`. Parley 0.14, which
 Blitz uses, needs ICU4X `^2.4`. Thus the published crates cannot go in one
 build. See the wiki page ADR-0010 and spike M0.6
 (<https://github.com/OpenHATOS/ECHeeweb/wiki/Research-Spike-M0-6-Boa-DOM-Bindings>).
@@ -32,7 +32,7 @@ the license files and this file are added.
  edition = "2024"
  rust-version = "1.91.0"
 -name = "boa_engine"
-+name = "echeeweb-boa_engine"
++name = "echeewb_engine"
  version = "0.22.0"
 +publish = false
  authors = ["boa-dev"]
@@ -55,8 +55,8 @@ the license files and this file are added.
  
  [dependencies.boa_parser]
 -version = "~0.22.0"
-+package = "echeeweb-boa_parser"
-+path = "../echeeweb-boa_parser"
++package = "echeeweb_parser"
++path = "../echeeweb_parser"
 +version = "=0.22.0"
  
  [dependencies.boa_string]

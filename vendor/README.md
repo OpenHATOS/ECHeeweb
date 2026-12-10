@@ -1,22 +1,20 @@
-# Vendored third-party crates
+# Third-party sources and ECHeeweb forks
 
-This folder holds copies of third-party crates that ECHeeweb must change.
-The wiki page ADR-0010 gives the rule
+This folder holds third-party sources and the two Boa forks that ECHeeweb maintains.
+The wiki page ADR-0010 gives the rules for vendored crates
 (<https://github.com/OpenHATOS/ECHeeweb/wiki/ADR-0010-Vendored-Crates-With-Changes>).
 
 - Vendor a crate only when a change is necessary and the published crate
   cannot be used.
-- Name the package `echeeweb-<original crate name>`, for example
-  `echeeweb-boa_engine`. Keep the library name of the original crate, so
-  that code and macros use the same paths.
+- Use the package name `echeeweb-<original crate name>` for vendored copies.
+  See the fork names below. Keep the original library name for code and macros.
 - Keep the license of the original crate and its license files. Set
   `publish = false`.
 - Each folder has a `VENDORED.md` file: the source, the version, the SHA-256
   of the `.crate` file, the reason, and the full diff of the changes.
 - Depend on a vendored crate with an exact version and a path, and rename
   it to the original name. `cargo deny` treats a path without a version as
-  a wildcard. For example:
-  `boa_engine = { package = "echeeweb-boa_engine", version = "=0.22.0", path = "../../vendor/echeeweb-boa_engine" }`
+  a wildcard. See the Boa engine dependency example below.
 - Change as little as possible. Prefer a change to `Cargo.toml` only.
 - These crates are not workspace members (`exclude = ["vendor"]`), so
   `cargo fmt` and `cargo clippy` do not change or check them. `cargo deny`
@@ -24,7 +22,24 @@ The wiki page ADR-0010 gives the rule
 - Renovate does not update path dependencies. Look at each vendored crate
   when its upstream makes a new release.
 
-| Package | Original | Reason |
+## ECHeeweb's Boa forks
+
+| Package | Upstream crate | Provenance |
 |---|---|---|
-| `echeeweb-boa_engine` | `boa_engine` 0.22.0 | ICU4X pin `~2.3` conflicts with Parley 0.14 (`^2.4`) |
-| `echeeweb-boa_parser` | `boa_parser` 0.22.0 | ICU4X pin `~2.3` conflicts with Parley 0.14 (`^2.4`) |
+| `echeewb_engine` | `boa_engine` 0.22.0 | [Engine source and changes](echeewb_engine/VENDORED.md) |
+| `echeeweb_parser` | `boa_parser` 0.22.0 | [Parser source and changes](echeeweb_parser/VENDORED.md) |
+
+The [Boa project](https://github.com/boa-dev/boa) and its contributors wrote
+the original engine and parser. ECHeeweb maintains these two forks in this
+repository. Each fork keeps the upstream license and source attribution.
+
+The fork package names identify ECHeeweb's versions in Cargo. The Rust
+library names remain `boa_engine` and `boa_parser` for compatibility with
+Boa's code and macros. The engine fork uses the parser fork by path.
+
+```toml
+boa_engine = { package = "echeewb_engine", version = "=0.22.0", path = "../../vendor/echeewb_engine" }
+```
+
+Review upstream releases and security fixes for both forks together. Record
+the upstream revision and local changes when either fork changes.
