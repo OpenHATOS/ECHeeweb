@@ -27,3 +27,5 @@ To enable experimental JavaScript for the session, start with `--javascript`.
 The preview runs classic scripts with a small DOM API.
 
 The browser follows immediate HTML refresh redirects to HTTP and HTTPS pages.
+
+The experimental DOM API includes element bounds, one-shot timers, and a performance clock.
