@@ -58,10 +58,9 @@ pub async fn serve(port: u16) -> Result<(), String> {
             accept_hdr_async_with_config(stream, handshake, Some(config)),
         )
         .await
+            && let Err(error) = Connection::run(connection).await
         {
-            if let Err(error) = Connection::run(connection).await {
-                eprintln!("BiDi connection: {error}");
-            }
+            eprintln!("BiDi connection: {error}");
         }
     }
 }
@@ -391,7 +390,7 @@ async fn input(browser: &mut Browser, params: &Value) -> Result<(), (&'static st
             }) {
                 return Err(invalid());
             }
-            for pair in actions.chunks_exact(2) {
+            for pair in actions.as_chunks::<2>().0 {
                 browser
                     .key(id, string(&pair[0]["value"])?)
                     .map_err(unknown)?;
