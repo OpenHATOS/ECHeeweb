@@ -27,7 +27,7 @@ pub enum PageCommand {
 pub struct PageUpdate {
     pub loaded: Option<(Url, String, u64, bool)>,
     pub frame: Option<(u32, u32, Vec<u8>)>,
-    pub link: Option<Url>,
+    pub link: Option<crate::PageNavigation>,
     pub hover: Option<String>,
     pub capture_complete: bool,
     pub ready: bool,

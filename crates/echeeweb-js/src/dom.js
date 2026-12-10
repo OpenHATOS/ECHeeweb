@@ -1,8 +1,9 @@
-((query, getText, setText, getRect) => {
+((query, getText, setText, getRect, byId, setAttr, readLocation, navigate) => {
     const elements = new Map();
     class Element {
         #id;
         constructor(id) { this.#id = id; }
+        setAttribute(name, value) { setAttr(this.#id, String(name), String(value)); }
         getBoundingClientRect() {
             const [x, y, width, height] = getRect(this.#id);
             return { x, y, width, height, left: x, top: y, right: x + width, bottom: y + height };
@@ -16,15 +17,33 @@
         listeners = Object.create(null);
         set textContent(value) { setText(this.#id, value == null ? "" : String(value)); }
     }
+    function elementFor(id) {
+        if (id === null) return null;
+        if (!elements.has(id)) elements.set(id, new Element(id));
+        return elements.get(id);
+    }
+    const location = {
+        assign(url) { navigate(String(url), false); },
+        replace(url) { navigate(String(url), true); },
+        toString() { return this.href; }
+    };
+    const locationFields = ["href", "origin", "protocol", "host", "hostname", "port", "pathname", "search", "hash"];
+    for (let index = 0; index < locationFields.length; index++) {
+        Object.defineProperty(location, locationFields[index], {
+            get() { return readLocation()[index]; },
+            set: index === 0 ? function (url) { navigate(String(url), false); } : undefined
+        });
+    }
+    const locationProperty = {
+        get() { return location; },
+        set(url) { navigate(String(url), false); }
+    };
+    Object.defineProperty(globalThis, "location", locationProperty);
     Object.defineProperty(globalThis, "document", {
-        value: Object.freeze({
-            querySelector(selector) {
-                const id = query(String(selector));
-                if (id === null) return null;
-                if (!elements.has(id)) elements.set(id, new Element(id));
-                return elements.get(id);
-            }
-        })
+        value: Object.freeze(Object.defineProperty({
+            querySelector(selector) { return elementFor(query(String(selector))); },
+            getElementById(name) { return elementFor(byId(String(name))); }
+        }, "location", locationProperty))
     });
     Object.defineProperty(globalThis, "__echeewebDispatch", {
         value(id, type) {
@@ -36,7 +55,11 @@
         }
     });
     Object.defineProperty(globalThis, "window", { value: globalThis });
-})(globalThis.__query, globalThis.__getText, globalThis.__setText, globalThis.__rect);
+})(globalThis.__query, globalThis.__getText, globalThis.__setText, globalThis.__rect, globalThis.__byId, globalThis.__setAttr, globalThis.__location, globalThis.__navigate);
+delete globalThis.__location;
+delete globalThis.__navigate;
+delete globalThis.__byId;
+delete globalThis.__setAttr;
 delete globalThis.__rect;
 delete globalThis.__query;
 delete globalThis.__getText;
