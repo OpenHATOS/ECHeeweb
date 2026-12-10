@@ -301,3 +301,53 @@ async fn live_https_with_certificate_check() {
     );
     assert!(!r.body.is_empty());
 }
+
+#[tokio::test]
+async fn tracker_host_is_blocked_by_default() {
+    let client = Client::new().unwrap();
+    let err = client
+        .get(Url::parse("https://ad.doubleclick.net/ad").unwrap())
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, NetError::Blocked(ref h) if h == "ad.doubleclick.net"),
+        "got {err}"
+    );
+}
+
+#[tokio::test]
+async fn redirect_to_a_tracker_is_blocked_before_any_request() {
+    let server = serve(HashMap::from([(
+        "/go",
+        Some(response(
+            "302 Found",
+            &[("Location", "http://ad.doubleclick.net/x")],
+            b"",
+        )),
+    )]))
+    .await;
+    let client = Client::new().unwrap();
+    let err = client.get(url(&server, "/go")).await.unwrap_err();
+    assert!(matches!(err, NetError::Blocked(_)), "got {err}");
+    // Only the first request reached the local server.
+    assert_eq!(server.seen.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn blocklist_can_be_turned_off() {
+    let server = serve(HashMap::from([
+        (
+            "/go",
+            Some(response("302 Found", &[("Location", "/done")], b"")),
+        ),
+        ("/done", Some(response("200 OK", &[], b"ok"))),
+    ]))
+    .await;
+    let client = Client::with_options(echeeweb_net::Options {
+        block_trackers: false,
+        ..Default::default()
+    })
+    .unwrap();
+    let r = client.get(url(&server, "/go")).await.unwrap();
+    assert_eq!(r.body.as_ref(), b"ok");
+}

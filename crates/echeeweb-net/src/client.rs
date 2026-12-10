@@ -10,6 +10,7 @@ use http::header::{LOCATION, SET_COOKIE};
 use http::{HeaderMap, StatusCode};
 use url::Url;
 
+use crate::blocklist;
 use crate::decode::decode;
 use crate::transport::{get, tls_config};
 
@@ -67,6 +68,8 @@ pub enum NetError {
     Http(hyper::Error),
     /// The request did not finish within the time limit.
     Timeout,
+    /// The host is on the tracker blocklist, so no request was sent.
+    Blocked(String),
     /// The fetch followed more redirects than the limit.
     TooManyRedirects,
     /// A redirect has no valid `Location` header.
@@ -88,6 +91,7 @@ impl fmt::Display for NetError {
             Self::Tls(e) => write!(f, "TLS failed: {e}"),
             Self::Http(e) => write!(f, "HTTP failed: {e}"),
             Self::Timeout => f.write_str("request timed out"),
+            Self::Blocked(host) => write!(f, "blocked by the tracker blocklist: {host}"),
             Self::TooManyRedirects => f.write_str("too many redirects"),
             Self::BadRedirect => f.write_str("redirect without a valid Location header"),
             Self::BodyTooLarge => f.write_str("response body is too large"),
@@ -105,20 +109,48 @@ pub struct Client {
     tls: Arc<rustls::ClientConfig>,
     cookies: Mutex<CookieStore>,
     limits: Limits,
+    block_trackers: bool,
+}
+
+/// The settings of a client. The defaults block trackers (PRD-0001-R2).
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    pub limits: Limits,
+    /// When `true`, a request to a tracker domain is not sent. Set it to
+    /// `false` only when the user turns the blocklist off.
+    pub block_trackers: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            limits: Limits::default(),
+            block_trackers: true,
+        }
+    }
 }
 
 impl Client {
     /// Creates a client with the default limits and an empty cookie jar.
     pub fn new() -> Result<Self, NetError> {
-        Self::with_limits(Limits::default())
+        Self::with_options(Options::default())
     }
 
     /// Creates a client with the given limits and an empty cookie jar.
     pub fn with_limits(limits: Limits) -> Result<Self, NetError> {
+        Self::with_options(Options {
+            limits,
+            ..Options::default()
+        })
+    }
+
+    /// Creates a client with the given options and an empty cookie jar.
+    pub fn with_options(options: Options) -> Result<Self, NetError> {
         Ok(Self {
             tls: tls_config()?,
             cookies: Mutex::new(CookieStore::default()),
-            limits,
+            limits: options.limits,
+            block_trackers: options.block_trackers,
         })
     }
 
@@ -132,6 +164,13 @@ impl Client {
         loop {
             if url.scheme() != "http" && url.scheme() != "https" {
                 return Err(NetError::UnsupportedScheme(url.scheme().to_owned()));
+            }
+            // The check runs before each request, so a redirect to a tracker is blocked too.
+            if let Some(host) = url
+                .host_str()
+                .filter(|h| self.block_trackers && blocklist::is_blocked(h))
+            {
+                return Err(NetError::Blocked(host.to_owned()));
             }
             let cookie = self.cookie_header(&url);
             let raw = tokio::time::timeout(
