@@ -35,8 +35,7 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
             let port = port
                 .parse::<u16>()
                 .map_err(|_| (1, "Invalid loopback port".into()))?;
-            return runtime()
-                .and_then(|runtime| runtime.block_on(echeeweb_bidi::serve(port)))
+            return on_page_thread(move || runtime()?.block_on(echeeweb_bidi::serve(port)))
                 .map_err(|error| (1, error));
         }
         [mode, flag] | [mode, flag, _] if mode == "--headless" && flag == "--mcp-stdio" => {
@@ -45,8 +44,7 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
                 Some("--mcp-allow-script") => true,
                 _ => return Err((1, HELP.into())),
             };
-            return runtime()
-                .and_then(|runtime| runtime.block_on(echeeweb_mcp::serve(allow_script)))
+            return on_page_thread(move || runtime()?.block_on(echeeweb_mcp::serve(allow_script)))
                 .map_err(|error| (1, error));
         }
         [flag] | [flag, _] if flag == "--javascript" => {
@@ -112,7 +110,13 @@ fn run(args: Vec<String>) -> Result<(), (u8, String)> {
     {
         return Err(usage());
     }
-    options.run()
+    std::thread::Builder::new()
+        .name("echeeweb-headless".into())
+        .stack_size(echeeweb_engine::PAGE_STACK_SIZE)
+        .spawn(move || options.run())
+        .map_err(|error| (1, error.to_string()))?
+        .join()
+        .map_err(|_| (1, "Headless page thread failed".into()))?
 }
 
 fn normalize_url_input(raw: &str) -> Result<Url, url::ParseError> {
@@ -193,6 +197,18 @@ impl Capture {
             Ok(())
         })
     }
+}
+
+fn on_page_thread(
+    task: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("echeeweb-automation".into())
+        .stack_size(echeeweb_engine::PAGE_STACK_SIZE)
+        .spawn(task)
+        .map_err(|error| error.to_string())?
+        .join()
+        .map_err(|_| "Automation page thread failed".to_owned())?
 }
 
 fn runtime() -> Result<tokio::runtime::Runtime, String> {

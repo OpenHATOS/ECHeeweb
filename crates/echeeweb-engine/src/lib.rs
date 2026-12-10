@@ -8,6 +8,9 @@ mod history;
 mod load;
 mod script;
 
+// Boa recursively parses nested page scripts before VM limits apply.
+pub const PAGE_STACK_SIZE: usize = 64 * 1024 * 1024;
+
 pub use automation::{Browser, ContextInfo};
 pub use context::{Context, PageCommand};
 pub use echeeweb_fonts::build_font_context;
@@ -247,6 +250,11 @@ impl WebPage {
     /// Drain completed network subresource messages and re-resolve style/layout.
     /// Returns `true` if the document updated and should be repainted.
     pub fn poll_and_resolve(&mut self) -> bool {
+        if let Some(realm) = &mut self.realm
+            && let Err(error) = realm.tick_timers()
+        {
+            eprintln!("Page timer: {error}");
+        }
         let mut doc = self.doc.borrow_mut();
         doc.handle_messages();
         let polled = doc.poll(None);

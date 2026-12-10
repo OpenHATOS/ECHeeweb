@@ -45,7 +45,7 @@ impl Context {
         let output = updates.clone();
         thread::Builder::new()
             .name("echeeweb-page".into())
-            .stack_size(4 * 1024 * 1024)
+            .stack_size(crate::PAGE_STACK_SIZE)
             .spawn(move || {
                 run(receiver, output, session, fonts, size);
             })?;
