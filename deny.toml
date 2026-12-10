@@ -26,7 +26,7 @@ allow = [
     "CC0-1.0",
     # Boost Software License 1.0 (OSI-approved permissive; used by iced's Windows clipboard dep).
     "BSL-1.0",
-    # Community Data License Agreement Permissive 2.0 (used by webpki-roots Mozilla root CA data).
+    # Permissive license for data. webpki-roots uses it for the Mozilla root certificates.
     "CDLA-Permissive-2.0",
     # File-level copyleft. It does not change ECHeeweb's license. Servo and Stylo crates use it.
     "MPL-2.0",
