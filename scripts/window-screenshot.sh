@@ -52,7 +52,10 @@ kill -0 "$app_pid" 2>/dev/null || { echo "browser exited early" >&2; cat "$rt/ap
     cat "$rt/shot.log" >&2
     exit 1
 }
-shot=$(ls -1t "$rt"/wayland-screenshot-*.png | head -n 1)
+shots=("$rt"/wayland-screenshot-*.png)
+[ -e "${shots[0]}" ] || { echo "weston-screenshooter wrote no file" >&2; cat "$rt/shot.log" >&2; exit 1; }
+# The file names hold a timestamp, so the last match is the newest.
+shot=${shots[-1]}
 mkdir -p "$(dirname "$out")"
 cp "$shot" "$out"
 echo "saved $out"
