@@ -46,9 +46,20 @@ const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
 ];
 
 /// Third-party crate families that only one ECHeeweb crate may use directly.
+/// The vendored copies (`echeeweb-<name>`, ADR-0010) belong to the same family.
 const OWNED_FAMILIES: &[(&str, &str, &str)] = &[
     ("blitz-", "echeeweb-engine", "RFC-0001-R2, ADR-0007"),
+    (
+        "echeeweb-blitz-",
+        "echeeweb-engine",
+        "RFC-0001-R2, ADR-0007, ADR-0010",
+    ),
     ("boa_", "echeeweb-js", "RFC-0001-R4, ADR-0009"),
+    (
+        "echeeweb-boa_",
+        "echeeweb-js",
+        "RFC-0001-R4, ADR-0009, ADR-0010",
+    ),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -227,6 +238,15 @@ mod tests {
         assert!(
             matches!(&check(&m)[..], [Problem::Owned { owner, .. }] if owner == "echeeweb-engine")
         );
+    }
+
+    #[test]
+    fn vendored_boa_only_in_js() {
+        let m = ws(&[
+            ("echeeweb-js", &["echeeweb-boa_engine"]),
+            ("echeeweb-net", &["echeeweb-boa_parser"]),
+        ]);
+        assert!(matches!(&check(&m)[..], [Problem::Owned { from, .. }] if from == "echeeweb-net"));
     }
 
     #[test]
