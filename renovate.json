@@ -16,6 +16,11 @@
       "description": "Major updates always need a person to review them.",
       "matchUpdateTypes": ["major"],
       "automerge": false
+    },
+    {
+      "description": "Pre-release engine parts (ADR-0007, ADR-0008, ADR-0009, spike M0.5) are pinned with =. Each update needs a review, because their APIs change between releases.",
+      "matchPackageNames": ["/^blitz-/", "/^anyrender/", "vello_cpu", "/^boa_/", "rustls-rustcrypto", "stylo", "/^stylo_/"],
+      "automerge": false
     }
   ]
 }
