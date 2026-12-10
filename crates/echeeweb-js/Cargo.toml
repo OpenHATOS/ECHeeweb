@@ -1,0 +1,19 @@
+[package]
+name = "echeeweb-js"
+description = "Selectable JavaScript engine trait and backends for ECHeeweb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+default = ["js-boa"]
+js-boa = ["dep:boa_engine"]
+
+[dependencies]
+boa_engine = { version = "0.20", default-features = false, optional = true }
+thiserror = "2"

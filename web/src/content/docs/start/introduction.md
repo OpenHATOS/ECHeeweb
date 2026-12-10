@@ -8,7 +8,7 @@ sidebar:
 ECHeeweb is a free web browser. It is open source. It protects your privacy and security by default. It gives website developers tools to inspect and debug their sites. It gives test engineers automation tools. It works with Playwright.
 
 :::caution
-ECHeeweb is in early development. The browser is not ready for use.
+ECHeeweb is an early MVP. It browses and renders many pages, but it does not yet support all web features. The developer tools and the automation tools are planned. See the [Private browsing guide](/ECHeeweb/browsing/overview/) for what works today.
 :::
 
 ## Platforms

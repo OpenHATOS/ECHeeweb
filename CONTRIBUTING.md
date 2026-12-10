@@ -28,8 +28,10 @@ Read these two documents first:
 1. Install [rustup](https://rustup.rs/). The file `rust-toolchain.toml` pins
    Rust 1.100.0, and rustup installs it the first time you run a Cargo command.
 2. Clone the repository and change to its folder.
-3. For the documentation website only, install Node.js 24.
-4. For the license and advisory check, install cargo-deny:
+3. Install Python 3. The build script of the `stylo` crate uses it to
+   generate code. It runs at build time only.
+4. For the documentation website only, install Node.js 24.
+5. For the license and advisory check, install cargo-deny:
    `cargo install cargo-deny`.
 
 ## Run the checks

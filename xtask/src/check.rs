@@ -49,10 +49,68 @@ pub fn signals(pkg: &Package) -> Vec<Signal> {
     out
 }
 
+/// True when `dep_name` is an active dependency of `pkg` given `active_features`.
+///
+/// `cargo metadata` includes weak-optional dependency edges (`dep?/feat`) in
+/// `resolve.nodes[].deps` even when the optional dependency is never activated
+/// and never compiled. For non-optional dependencies this always returns `true`.
+/// For optional dependencies it returns `true` only when an active feature
+/// explicitly activates the dependency (`dep:<name>`, `<name>`, or `<name>/<f>`
+/// without `?`).
+fn is_dep_active(
+    pkg: &Package,
+    active_features: &[cargo_metadata::FeatureName],
+    dep_name: &str,
+) -> bool {
+    let mut saw_any = false;
+    let mut all_optional = true;
+    let mut keys = Vec::new();
+    for d in &pkg.dependencies {
+        if d.kind != DependencyKind::Normal {
+            continue;
+        }
+        let key = d.rename.as_deref().unwrap_or(d.name.as_str());
+        if d.name == dep_name || key == dep_name {
+            saw_any = true;
+            if !d.optional {
+                all_optional = false;
+            }
+            keys.push(key);
+        }
+    }
+    if !saw_any || !all_optional {
+        return true;
+    }
+    for feat in active_features {
+        let feat_str = feat.as_str();
+        if keys.contains(&feat_str) {
+            return true;
+        }
+        if let Some(enables) = pkg.features.get(feat_str) {
+            for item in enables {
+                for key in &keys {
+                    if item == key
+                        || item.strip_prefix("dep:") == Some(*key)
+                        || item
+                            .strip_prefix(key)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Split the resolved packages into the shipped graph and the tooling graph.
 /// The shipped graph is every package reachable from `shipped_roots` (package
-/// names) through normal (runtime) dependency edges. The tooling graph is all
-/// other resolved packages.
+/// names) through active normal (runtime) dependency edges. The tooling graph
+/// is every other package reachable from any workspace member through active
+/// edges (build/dev dependencies and non-shipped workspace members such as
+/// `xtask`). Inactive weak-optional packages present only in `Cargo.lock` are
+/// in neither graph.
 pub fn graphs(
     meta: &Metadata,
     shipped_roots: &[&str],
@@ -60,17 +118,16 @@ pub fn graphs(
     let Some(resolve) = &meta.resolve else {
         return (BTreeSet::new(), BTreeSet::new());
     };
-    let names: HashMap<&PackageId, &str> = meta
-        .packages
-        .iter()
-        .map(|p| (&p.id, p.name.as_str()))
-        .collect();
+    let pkgs: HashMap<&PackageId, &Package> = meta.packages.iter().map(|p| (&p.id, p)).collect();
     let nodes: HashMap<&PackageId, _> = resolve.nodes.iter().map(|n| (&n.id, n)).collect();
 
     let mut stack: Vec<&PackageId> = meta
         .workspace_members
         .iter()
-        .filter(|id| names.get(id).is_some_and(|n| shipped_roots.contains(n)))
+        .filter(|id| {
+            pkgs.get(id)
+                .is_some_and(|p| shipped_roots.contains(&p.name.as_str()))
+        })
         .collect();
     let mut shipped = BTreeSet::new();
     while let Some(id) = stack.pop() {
@@ -79,19 +136,51 @@ pub fn graphs(
         }
         shipped.insert(id.clone());
         if let Some(node) = nodes.get(id) {
+            let parent_pkg = pkgs.get(id).copied();
             for dep in &node.deps {
-                if dep
+                let is_normal = dep
                     .dep_kinds
                     .iter()
-                    .any(|k| k.kind == DependencyKind::Normal)
-                {
+                    .any(|k| k.kind == DependencyKind::Normal);
+                if !is_normal {
+                    continue;
+                }
+                let dep_name = pkgs
+                    .get(&dep.pkg)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or(dep.name.as_str());
+                let active = parent_pkg.is_none_or(|p| is_dep_active(p, &node.features, dep_name));
+                if active {
                     stack.push(&dep.pkg);
                 }
             }
         }
     }
-    let all: BTreeSet<PackageId> = resolve.nodes.iter().map(|n| n.id.clone()).collect();
-    let tooling = all.difference(&shipped).cloned().collect();
+
+    // Walk all active edges (normal, build, dev) from all workspace members to
+    // determine the reachable tooling graph, excluding inactive weak-optional
+    // nodes that cargo metadata emits when a crate appears only in Cargo.lock.
+    let mut all_reachable = BTreeSet::new();
+    let mut reach_stack: Vec<&PackageId> = meta.workspace_members.iter().collect();
+    while let Some(id) = reach_stack.pop() {
+        if !all_reachable.insert(id.clone()) {
+            continue;
+        }
+        if let Some(node) = nodes.get(id) {
+            let parent_pkg = pkgs.get(id).copied();
+            for dep in &node.deps {
+                let dep_name = pkgs
+                    .get(&dep.pkg)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or(dep.name.as_str());
+                let active = parent_pkg.is_none_or(|p| is_dep_active(p, &node.features, dep_name));
+                if active {
+                    reach_stack.push(&dep.pkg);
+                }
+            }
+        }
+    }
+    let tooling = all_reachable.difference(&shipped).cloned().collect();
     (shipped, tooling)
 }
 
@@ -114,11 +203,18 @@ pub fn check(
         let Some(resolve) = &meta.resolve else {
             continue;
         };
-        let (shipped, _) = graphs(meta, shipped_roots);
+        let (shipped, tooling) = graphs(meta, shipped_roots);
         let by_id: HashMap<&PackageId, &Package> =
             meta.packages.iter().map(|p| (&p.id, p)).collect();
 
         for node in &resolve.nodes {
+            let graph = if shipped.contains(&node.id) {
+                Graph::Shipped
+            } else if tooling.contains(&node.id) {
+                Graph::Tooling
+            } else {
+                continue;
+            };
             let Some(pkg) = by_id.get(&node.id) else {
                 continue;
             };
@@ -134,11 +230,6 @@ pub fn check(
             if sigs.is_empty() {
                 continue;
             }
-            let graph = if shipped.contains(&node.id) {
-                Graph::Shipped
-            } else {
-                Graph::Tooling
-            };
             let matches_pkg = |e: &&crate::register::Exception| {
                 e.krate == name && e.versions.matches(&pkg.version)
             };

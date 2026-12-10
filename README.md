@@ -9,7 +9,7 @@ ECHeeweb is a free, open-source, private web browser written in Rust.
 
 ECHeeweb protects your privacy by default. It gives developers and test engineers useful tools. It does not need a server of its own.
 
-> **Status: early development.** The browser is not ready for use yet. This repository holds the rules, the design, the native-code check and the documentation website.
+> **Status: early MVP.** The browser opens a window, loads secure web pages and renders them on the CPU, for example `https://slashdot.org/`. Many web features are not ready yet. See the [browsing guide](https://openhatos.github.io/ECHeeweb/browsing/overview/).
 
 ## ✨ Features
 
@@ -25,12 +25,12 @@ ECHeeweb protects your privacy by default. It gives developers and test engineer
 ```bash
 git clone https://github.com/OpenHATOS/ECHeeweb.git
 cd ECHeeweb
-cargo run -p echeeweb -- --version
+cargo run -p echeeweb --release -- https://slashdot.org/
 cargo test --workspace
 cargo xtask native-check
 ```
 
-The first command prints `echeeweb 0.1.0`. The binary is a placeholder. It cannot browse yet.
+The first command builds the browser and opens a window at the address. The build takes several minutes the first time.
 
 ## 📋 Table of Contents
 
@@ -59,6 +59,7 @@ HATOS is the first platform for ECHeeweb. Linux, Windows and macOS also work.
 ### Prerequisites
 
 - **Rust** from [rustup](https://rustup.rs/). The file `rust-toolchain.toml` pins Rust 1.100.0. rustup installs it the first time you use it.
+- **Python 3**, for the build script of the `stylo` crate. It runs at build time only.
 - **cargo-deny** for the license and advisory check: `cargo install cargo-deny`.
 - **Node.js 24** for the documentation website only.
 

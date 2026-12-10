@@ -1,3 +1,95 @@
 # Register of native (non-Rust) code in ECHeeweb. See AGENTS.md, rule 1,
 # and the wiki page ADR-0002.
 schema = 1
+
+[[not-native]]
+crate = "linux-raw-sys"
+reason = "Pure Rust Linux kernel syscall and ABI constant definitions generated ahead of time; builds and links no C code."
+
+[[not-native]]
+crate = "rayon-core"
+reason = "Pure Rust data-parallelism thread pool; uses Cargo links key only as a uniqueness guard so only one global thread pool exists."
+
+[[not-native]]
+crate = "stylo"
+reason = "Pure Rust Servo CSS style engine. The optional bindgen build-dependency is used only by the gecko feature, which is off. The build script runs python3 to generate property code at build time only (tooling, not shipped)."
+
+[[exception]]
+id = "NX-0001"
+crate = "wayland-sys"
+versions = ">=0.31, <0.32"
+kind = "platform-api"
+platforms = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+reason = "Linux Wayland client library loader used at run time by iced/winit."
+replacement = "HATOS uses its own pure-Rust Wayland adapter; Linux desktops load system libwayland."
+added = "2026-12-09"
+
+[[exception]]
+id = "NX-0002"
+crate = "wayland-backend"
+versions = ">=0.3, <0.4"
+kind = "platform-api"
+platforms = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+reason = "Linux Wayland protocol backend used by iced/winit."
+replacement = "Pure-Rust wire backend where libwayland is not required."
+added = "2026-12-09"
+
+[[exception]]
+id = "NX-0003"
+crate = "smithay-client-toolkit"
+versions = ">=0.19, <0.21"
+kind = "platform-api"
+platforms = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+reason = "Wayland desktop shell toolkit used by iced/winit on Linux."
+replacement = "HATOS backend uses hatos-ui Wayland adapter."
+added = "2026-12-09"
+
+[[exception]]
+id = "NX-0004"
+crate = "tiny-xlib"
+versions = ">=0.2, <0.3"
+kind = "platform-api"
+platforms = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+reason = "Runtime dlopen loader for Xlib used by iced/softbuffer on X11 desktops."
+replacement = "Not used on Wayland or HATOS."
+added = "2026-12-09"
+
+[[exception]]
+id = "NX-0005"
+crate = "x11-dl"
+versions = ">=2, <3"
+kind = "platform-api"
+platforms = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]
+reason = "Runtime dlopen loader for X11 client libraries used by winit on X11 desktops."
+replacement = "Not used on Wayland or HATOS."
+added = "2026-12-09"
+
+[[exception]]
+id = "NX-0006"
+crate = "windows-sys"
+versions = ">=0.52, <0.62"
+kind = "platform-api"
+platforms = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
+reason = "Windows OS API bindings and import libraries."
+replacement = "none (OS platform API)"
+added = "2026-12-09"
+
+[[exception]]
+id = "NX-0007"
+crate = "core-foundation-sys"
+versions = ">=0.8, <0.9"
+kind = "platform-api"
+platforms = ["x86_64-apple-darwin", "aarch64-apple-darwin"]
+reason = "macOS CoreFoundation system framework bindings."
+replacement = "none (OS platform API)"
+added = "2026-12-09"
+
+[[exception]]
+id = "NX-0008"
+crate = "objc-sys"
+versions = ">=0.3, <0.4"
+kind = "platform-api"
+platforms = ["x86_64-apple-darwin", "aarch64-apple-darwin"]
+reason = "macOS Objective-C runtime bindings for AppKit windowing."
+replacement = "none (OS platform API)"
+added = "2026-12-09"

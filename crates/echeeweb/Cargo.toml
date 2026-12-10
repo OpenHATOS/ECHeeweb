@@ -1,6 +1,6 @@
 [package]
 name = "echeeweb"
-description = "ECHeeweb: a free, open-source, private web browser (placeholder)"
+description = "ECHeeweb: a free, open-source, private web browser"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,3 +9,14 @@ publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+echeeweb-core = { version = "0.1.0", path = "../echeeweb-core" }
+echeeweb-engine = { version = "0.1.0", path = "../echeeweb-engine" }
+echeeweb-net = { version = "0.1.0", path = "../echeeweb-net" }
+blitz-traits = "0.3.0-beta.7"
+parley = { version = "0.14", default-features = false, features = ["std"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "x11", "tokio", "image-without-codecs", "crisp", "web-colors", "fira-sans"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+url = "2"

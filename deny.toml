@@ -24,6 +24,10 @@ allow = [
     "Zlib",
     "Unicode-3.0",
     "CC0-1.0",
+    # Boost Software License 1.0 (OSI-approved permissive; used by iced's Windows clipboard dep).
+    "BSL-1.0",
+    # Community Data License Agreement Permissive 2.0 (used by webpki-roots Mozilla root CA data).
+    "CDLA-Permissive-2.0",
     # File-level copyleft. It does not change ECHeeweb's license. Servo and Stylo crates use it.
     "MPL-2.0",
 ]
@@ -32,6 +36,15 @@ allow = [
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+[advisories]
+# Only "unmaintained" notices are listed. No known vulnerability is ignored.
+# Each entry is a temporary MVP exception. Remove it when the upstream crate
+# drops the dependency.
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste is a compile-time macro crate with no run-time code. boa_engine and rustls-rustcrypto depend on it. Remove when they drop it." },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained. iced (through cosmic-text and fontdb) and winit (through ab_glyph) depend on it. Remove when iced moves to skrifa." },
+]
 
 [bans]
 multiple-versions = "warn"
