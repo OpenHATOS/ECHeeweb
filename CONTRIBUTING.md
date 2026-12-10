@@ -55,6 +55,23 @@ npm ci
 npm run build
 ```
 
+## Check the browser window
+
+To see the real window, capture it with `scripts/window-screenshot.sh`. The
+script starts a private headless Weston compositor, runs the browser in it,
+and saves a PNG. It does not touch your desktop session. Mutter (GNOME) does
+not let other programs read the screen, so tools such as `grim` do not work
+there.
+
+```bash
+cargo build -p echeeweb --release
+scripts/window-screenshot.sh https://slashdot.org/ slashdot.png 10
+```
+
+The arguments are the address, the output file, the seconds to wait, and an
+optional width and height. You need `weston` (version 15 or later) installed.
+To render a page without a window, use `echeeweb --screenshot URL OUT.png`.
+
 ## Add a native dependency
 
 1. Add a register entry to `native-exceptions.toml`. Give it an `NX-` id, the
