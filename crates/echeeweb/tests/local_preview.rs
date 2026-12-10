@@ -29,7 +29,12 @@ fn loads_local_html_and_runs_an_opt_in_script() {
             }
         }
         let body = r#"<!doctype html><h1 id=target>Before</h1>
-            <script>document.querySelector('#target').textContent = 'After';</script>"#;
+            <noscript><span id=fallback>Fallback</span></noscript>
+            <script>
+                const target = document.getElementById('target');
+                target.setAttribute('data-path', location.pathname);
+                target.textContent = document.getElementById('fallback') === null ? 'After' : 'Wrong mode';
+            </script>"#;
         write!(client,
             "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()).unwrap();
@@ -51,7 +56,7 @@ fn loads_local_html_and_runs_an_opt_in_script() {
     assert!(
         String::from_utf8(output.stdout)
             .unwrap()
-            .contains(r#"<h1 id="target">After</h1>"#)
+            .contains(r#"<h1 id="target" data-path="/">After</h1>"#)
     );
     server.join().unwrap();
 }

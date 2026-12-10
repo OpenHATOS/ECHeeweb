@@ -5,6 +5,10 @@ use std::{cell::RefCell, rc::Rc};
 use boa_engine::{Context, JsNativeError, JsResult, JsValue, NativeFunction, Source, js_string};
 
 pub trait DomHost {
+    fn location(&self) -> [String; 9];
+    fn navigate(&self, target: &str, replace: bool) -> Result<(), &'static str>;
+    fn element_by_id(&self, name: &str) -> Option<u64>;
+    fn set_attribute(&self, node: u64, name: &str, value: &str);
     fn bounding_rect(&self, id: u64) -> Option<[f64; 4]>;
     fn query_selector(&self, selector: &str) -> Option<u64>;
     fn text_content(&self, id: u64) -> Option<String>;
@@ -40,6 +44,10 @@ impl Realm {
             .set_loop_iteration_limit(10_000);
         context.runtime_limits_mut().set_recursion_limit(64);
         for (name, arity, function) in [
+            ("__location", 0, NativeFunction::from_fn_ptr(location)),
+            ("__navigate", 2, NativeFunction::from_fn_ptr(navigate)),
+            ("__byId", 1, NativeFunction::from_fn_ptr(by_id)),
+            ("__setAttr", 3, NativeFunction::from_fn_ptr(set_attr)),
             ("__rect", 1, NativeFunction::from_fn_ptr(rect)),
             ("__query", 1, NativeFunction::from_fn_ptr(query)),
             ("__getText", 1, NativeFunction::from_fn_ptr(get_text)),
@@ -141,6 +149,51 @@ fn id(value: Option<&JsValue>) -> JsResult<u64> {
         .map_err(|_| JsNativeError::typ().with_message("Invalid DOM node").into())
 }
 
+fn location(_: &JsValue, _: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
+    let parts = host(|host| host.location())?;
+    Ok(boa_engine::object::builtins::JsArray::from_iter(
+        parts.map(|part| JsValue::from(js_string!(part))),
+        context,
+    )
+    .into())
+}
+
+fn navigate(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    let target = text(args.first())?;
+    let replace = args.get(1).and_then(JsValue::as_boolean).unwrap_or(false);
+    host(|host| host.navigate(&target, replace))?
+        .map_err(|message| JsNativeError::typ().with_message(message))?;
+    Ok(JsValue::undefined())
+}
+
+fn by_id(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    let name = text(args.first())?;
+    Ok(host(|host| host.element_by_id(&name))?
+        .map_or(JsValue::null(), |id| js_string!(id.to_string()).into()))
+}
+
+fn set_attr(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    let id = id(args.first())?;
+    let name = text(args.get(1))?;
+    let value = text(args.get(2))?;
+    if name.is_empty()
+        || name
+            .chars()
+            .any(|ch| ch.is_whitespace() || matches!(ch, '\0' | '/' | '=' | '>' | '<' | '"' | '\''))
+    {
+        return Err(JsNativeError::typ()
+            .with_message("Invalid attribute name")
+            .into());
+    }
+    if name.len() > 1024 || value.len() > 128 * 1024 {
+        return Err(JsNativeError::range()
+            .with_message("Attribute exceeds the size limit")
+            .into());
+    }
+    host(|host| host.set_attribute(id, &name, &value))?;
+    Ok(JsValue::undefined())
+}
+
 fn rect(_: &JsValue, args: &[JsValue], context: &mut Context) -> JsResult<JsValue> {
     let id = id(args.first())?;
     let values = host(|host| host.bounding_rect(id))?.unwrap_or_default();
@@ -178,6 +231,18 @@ mod tests {
     struct EmptyDocument;
 
     impl DomHost for EmptyDocument {
+        fn location(&self) -> [String; 9] {
+            Default::default()
+        }
+        fn navigate(&self, _: &str, _: bool) -> Result<(), &'static str> {
+            Ok(())
+        }
+
+        fn element_by_id(&self, _: &str) -> Option<u64> {
+            None
+        }
+        fn set_attribute(&self, _: u64, _: &str, _: &str) {}
+
         fn bounding_rect(&self, _: u64) -> Option<[f64; 4]> {
             None
         }

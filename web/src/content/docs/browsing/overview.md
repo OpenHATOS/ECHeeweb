@@ -29,3 +29,6 @@ The preview runs classic scripts with a small DOM API.
 The browser follows immediate HTML refresh redirects to HTTP and HTTPS pages.
 
 The experimental DOM API includes element bounds, one-shot timers, and a performance clock.
+
+When JavaScript is on, the HTML parser treats markup in `noscript` as text.
+Page scripts can read the page URL and request HTTP or HTTPS navigation.

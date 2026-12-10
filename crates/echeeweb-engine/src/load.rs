@@ -335,6 +335,7 @@ pub async fn build_page(
         scale,
         provider,
         fonts,
+        session.javascript,
     );
     page.resources = state;
     if session.javascript {

@@ -379,7 +379,7 @@ impl Browser {
             }
         }
         match navigate_to {
-            Some(url) => self.navigate(url, true),
+            Some(navigation) => self.navigate(navigation.url, !navigation.replace),
             None => Task::none(),
         }
     }
