@@ -1,0 +1,11 @@
+[package]
+name = "echeeweb-net"
+description = "Network stack of ECHeeweb: HTTP, TLS with rustls-rustcrypto, cookies and the blocklist"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

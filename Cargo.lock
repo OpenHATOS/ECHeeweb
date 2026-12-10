@@ -40,6 +40,34 @@ name = "echeeweb"
 version = "0.1.0"
 
 [[package]]
+name = "echeeweb-bidi"
+version = "0.1.0"
+
+[[package]]
+name = "echeeweb-engine"
+version = "0.1.0"
+
+[[package]]
+name = "echeeweb-fonts"
+version = "0.1.0"
+
+[[package]]
+name = "echeeweb-js"
+version = "0.1.0"
+
+[[package]]
+name = "echeeweb-mcp"
+version = "0.1.0"
+
+[[package]]
+name = "echeeweb-net"
+version = "0.1.0"
+
+[[package]]
+name = "echeeweb-paint"
+version = "0.1.0"
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

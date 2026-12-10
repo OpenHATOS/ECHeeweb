@@ -1,0 +1,11 @@
+[package]
+name = "echeeweb-bidi"
+description = "WebDriver BiDi server of ECHeeweb (off by default, loopback and token only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

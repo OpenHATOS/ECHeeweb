@@ -33,6 +33,9 @@ jobs:
       - name: Native-code check
         run: cargo xtask native-check
 
+      - name: Crate structure and dependency rules (RFC-0001)
+        run: cargo xtask crate-rules
+
       - name: Native-code page is current
         run: cargo xtask native-report --check
 

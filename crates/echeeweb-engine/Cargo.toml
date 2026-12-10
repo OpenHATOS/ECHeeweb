@@ -1,0 +1,11 @@
+[package]
+name = "echeeweb-engine"
+description = "Browser engine of ECHeeweb: browsing contexts, page threads, DOM, style and layout"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
