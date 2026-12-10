@@ -315,7 +315,8 @@ impl WebPage {
     /// Scroll the document viewport by `(dx, dy)` in CSS pixels, clamped to the
     /// content size.
     pub fn scroll_by(&mut self, dx: f64, dy: f64) {
-        self.doc.borrow_mut().scroll_viewport_by(dx, dy);
+        // Blitz accepts input deltas, which have the opposite sign to scroll offsets.
+        self.doc.borrow_mut().scroll_viewport_by(-dx, -dy);
         self.shell_sink.dirty.store(true, Ordering::Relaxed);
     }
 
@@ -607,7 +608,7 @@ mod tests {
     #[test]
     fn scroll_is_clamped_to_content() {
         let mut page = page(
-            r#"<html><body style="margin:0"><div style="height:1000px">tall</div></body></html>"#,
+            r#"<html style="height:200px"><body style="margin:0"><div style="height:1000px">tall</div></body></html>"#,
             320,
             200,
         );
