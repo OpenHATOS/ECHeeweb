@@ -1,7 +1,157 @@
-//! The JavaScript engine of ECHeeweb: the `JsEngine` and `DomHost` traits, the
-//! Boa backend and the DOM bindings. It reaches the DOM only through `DomHost`
-//! (RFC-0001-R3), and it is the only crate that uses the Boa crates
-//! (ADR-0009, RFC-0001-R4).
-//!
-//! The API is empty. RFC-0001 (headless engine architecture) gives the design,
-//! and plan milestones M1 to M4 add the code.
+//! The Boa realm and a narrow host interface for the live DOM.
+
+use std::{cell::RefCell, rc::Rc};
+
+use boa_engine::{Context, JsNativeError, JsResult, JsValue, NativeFunction, Source, js_string};
+
+pub trait DomHost {
+    fn query_selector(&self, selector: &str) -> Option<u64>;
+    fn text_content(&self, id: u64) -> Option<String>;
+    fn set_text_content(&self, id: u64, value: &str);
+}
+
+thread_local! {
+    static ACTIVE_HOST: RefCell<Option<Rc<dyn DomHost>>> = const { RefCell::new(None) };
+}
+
+struct HostScope;
+
+impl Drop for HostScope {
+    fn drop(&mut self) {
+        ACTIVE_HOST.take();
+    }
+}
+
+pub struct Realm {
+    context: Context,
+    host: Rc<dyn DomHost>,
+}
+
+impl Realm {
+    pub fn new(host: Rc<dyn DomHost>) -> Result<Self, String> {
+        let mut context = Context::builder()
+            .can_block(false)
+            .instructions_remaining(1_000_000)
+            .build()
+            .map_err(|error| error.to_string())?;
+        context
+            .runtime_limits_mut()
+            .set_loop_iteration_limit(10_000);
+        context.runtime_limits_mut().set_recursion_limit(64);
+        for (name, arity, function) in [
+            ("__query", 1, NativeFunction::from_fn_ptr(query)),
+            ("__getText", 1, NativeFunction::from_fn_ptr(get_text)),
+            ("__setText", 2, NativeFunction::from_fn_ptr(set_text)),
+        ] {
+            context
+                .register_global_builtin_callable(js_string!(name), arity, function)
+                .map_err(|error| error.to_string())?;
+        }
+        context
+            .eval(Source::from_bytes(include_str!("dom.js")))
+            .map_err(|error| error.to_string())?;
+        Ok(Self { context, host })
+    }
+
+    pub fn dispatch(&mut self, target: u64, event: &'static str) -> Result<(), String> {
+        let script = format!("__echeewebDispatch('{target}', '{event}')");
+        self.evaluate(&script).map(|_| ())
+    }
+
+    /// Evaluate one script and run its queued microtasks on the page thread.
+    pub fn evaluate(&mut self, source: &str) -> Result<ScriptValue, String> {
+        if source.len() > 128 * 1024 {
+            return Err("Script exceeds 128 KiB".into());
+        }
+        let _scope = ACTIVE_HOST.with_borrow_mut(|active| {
+            if active.is_some() {
+                return Err("Nested script task");
+            }
+            *active = Some(self.host.clone());
+            Ok(HostScope)
+        })?;
+        let value = self
+            .context
+            .eval(Source::from_bytes(source))
+            .map_err(|error| error.to_string())?;
+        self.context.run_jobs().map_err(|error| error.to_string())?;
+        Ok(ScriptValue::from(value))
+    }
+}
+
+#[derive(Debug)]
+pub enum ScriptValue {
+    Undefined,
+    Null,
+    Boolean(bool),
+    Number(f64),
+    String(String),
+    Object,
+}
+
+impl From<JsValue> for ScriptValue {
+    fn from(value: JsValue) -> Self {
+        if value.is_undefined() {
+            Self::Undefined
+        } else if value.is_null() {
+            Self::Null
+        } else if let Some(value) = value.as_boolean() {
+            Self::Boolean(value)
+        } else if let Some(value) = value.as_number() {
+            Self::Number(value)
+        } else if let Some(value) = value.as_string() {
+            Self::String(value.to_std_string_escaped())
+        } else {
+            Self::Object
+        }
+    }
+}
+
+fn host<T>(action: impl FnOnce(&dyn DomHost) -> T) -> JsResult<T> {
+    ACTIVE_HOST.with_borrow(|host| {
+        host.as_deref()
+            .map(action)
+            .ok_or_else(|| JsNativeError::typ().with_message("No page DOM").into())
+    })
+}
+
+fn text(value: Option<&JsValue>) -> JsResult<String> {
+    value
+        .and_then(JsValue::as_string)
+        .map(|value| value.to_std_string_escaped())
+        .ok_or_else(|| {
+            JsNativeError::typ()
+                .with_message("Expected a string")
+                .into()
+        })
+}
+
+fn id(value: Option<&JsValue>) -> JsResult<u64> {
+    text(value)?
+        .parse()
+        .map_err(|_| JsNativeError::typ().with_message("Invalid DOM node").into())
+}
+
+fn query(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    let selector = text(args.first())?;
+    Ok(host(|host| host.query_selector(&selector))?
+        .map_or(JsValue::null(), |id| js_string!(id.to_string()).into()))
+}
+
+fn get_text(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    let id = id(args.first())?;
+    Ok(host(|host| host.text_content(id))?
+        .map_or(JsValue::null(), |value| js_string!(value).into()))
+}
+
+fn set_text(_: &JsValue, args: &[JsValue], _: &mut Context) -> JsResult<JsValue> {
+    let id = id(args.first())?;
+    let value = text(args.get(1))?;
+    if value.len() > 128 * 1024 {
+        return Err(JsNativeError::range()
+            .with_message("DOM text exceeds 128 KiB")
+            .into());
+    }
+    host(|host| host.set_text_content(id, &value))?;
+    Ok(JsValue::undefined())
+}

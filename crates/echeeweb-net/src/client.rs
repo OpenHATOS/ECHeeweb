@@ -157,6 +157,15 @@ impl Client {
     /// Fetches `url` with `GET`. It follows redirects, stores the cookies that
     /// the server sends and sends the stored cookies that match each URL.
     pub async fn get(&self, url: Url) -> Result<Response, NetError> {
+        self.get_with_cookies(url, true).await
+    }
+
+    /// Fetch a subresource without reading or changing the session cookie jar.
+    pub async fn get_anonymous(&self, url: Url) -> Result<Response, NetError> {
+        self.get_with_cookies(url, false).await
+    }
+
+    async fn get_with_cookies(&self, url: Url, use_cookies: bool) -> Result<Response, NetError> {
         let mut url = url;
         // The fragment stays in the browser. It is never sent to the server.
         url.set_fragment(None);
@@ -172,7 +181,7 @@ impl Client {
             {
                 return Err(NetError::Blocked(host.to_owned()));
             }
-            let cookie = self.cookie_header(&url);
+            let cookie = use_cookies.then(|| self.cookie_header(&url)).flatten();
             let raw = tokio::time::timeout(
                 self.limits.timeout,
                 get(
@@ -185,7 +194,9 @@ impl Client {
             .await
             .map_err(|_| NetError::Timeout)??;
 
-            self.store_cookies(&url, &raw.headers);
+            if use_cookies {
+                self.store_cookies(&url, &raw.headers);
+            }
 
             if let Some(location) = raw
                 .headers

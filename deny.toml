@@ -31,6 +31,19 @@ allow = [
 ]
 # GPL, LGPL and AGPL are not in the allowlist, so they fail the check.
 
+# The window backend uses these two packages for the Windows clipboard.
+exceptions = [
+    { name = "clipboard-win", allow = ["BSL-1.0"] },
+    { name = "error-code", allow = ["BSL-1.0"] },
+]
+
+[advisories]
+# These are maintenance advisories. Remove the entries when the dependencies go away.
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste only expands macros at build time" },
+    { id = "RUSTSEC-2026-0192", reason = "Iced and Winit require ttf-parser for window text and icons" },
+]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

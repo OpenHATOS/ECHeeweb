@@ -46,6 +46,15 @@ pub(crate) fn decode(body: Vec<u8>, encodings: &[String], max: usize) -> Result<
                 Err(_) => run(flate2::read::DeflateDecoder::new(&current[..]), max)?,
             },
             "br" => run(brotli::Decompressor::new(&current[..], 4096), max)?,
+            "zstd" => run(
+                ruzstd::decoding::StreamingDecoder::new_with_max_window_size(
+                    &current[..],
+                    max.clamp(1024 * 1024, 32 * 1024 * 1024) as u64,
+                )
+                .map_err(io::Error::other)
+                .map_err(NetError::Decode)?,
+                max,
+            )?,
             other => return Err(NetError::UnsupportedEncoding(other.to_owned())),
         };
     }

@@ -1,6 +1,6 @@
 [package]
 name = "echeeweb-engine"
-description = "Browser engine of ECHeeweb: browsing contexts, page threads, DOM, style and layout"
+description = "HTML5, Stylo CSS, Taffy layout, pure-Rust text shaping, and CPU painting for ECHeeweb"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,3 +9,20 @@ publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+echeeweb-net = { path = "../echeeweb-net", version = "0.1.0" }
+echeeweb-js = { path = "../echeeweb-js", version = "0.1.0" }
+echeeweb-paint = { path = "../echeeweb-paint", version = "0.1.0" }
+echeeweb-fonts = { path = "../echeeweb-fonts", version = "0.1.0" }
+tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
+http = "1"
+# Enable the pure-Rust codecs used by Blitz for page images.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "ico"] }
+blitz-dom = { version = "=0.3.0-beta.7", default-features = false, features = ["svg", "woff", "floats", "scrollbars"] }
+blitz-html = "=0.3.0-beta.7"
+blitz-paint = { version = "=0.3.0-beta.7", default-features = false, features = ["svg", "scrollbars"] }
+blitz-traits = "=0.3.0-beta.7"
+keyboard-types = "0.8"
+parley = { version = "0.14", default-features = false, features = ["std"] }
+url = "2"

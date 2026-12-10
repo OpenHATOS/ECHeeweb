@@ -87,5 +87,5 @@ jobs:
       - name: Add the musl target
         run: rustup target add x86_64-unknown-linux-musl
 
-      - name: Build the shipped crates
-        run: cargo build --workspace --exclude xtask --target x86_64-unknown-linux-musl
+      - name: Build the display-free browser
+        run: cargo build --locked -p echeeweb --no-default-features --target x86_64-unknown-linux-musl

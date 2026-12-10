@@ -1,20 +1,27 @@
 ---
 title: Private browsing guide
-description: How ECHeeweb protects your privacy and security when you browse.
+description: Start the workstation browser and view its privacy controls.
 sidebar:
   order: 1
 ---
 
 :::caution
-ECHeeweb is in early development. The browser is not ready for use. This page shows the planned content.
+This is an experimental browser. Web content runs in the browser process.
+Use this preview with pages that you trust.
 :::
 
-ECHeeweb makes privacy and security decisions for you. Each protection is on by default. You can see each setting, and you can change it.
+Start the x86-64 workstation build with an address.
 
-This guide will describe:
+```sh
+cargo run -p echeeweb -- http://127.0.0.1:8000/
+```
 
-- How ECHeeweb blocks trackers and third-party requests.
-- How ECHeeweb isolates each website.
-- How ECHeeweb stores cookies and saved data.
-- How ECHeeweb checks certificates for secure connections.
-- How to turn on an optional feature, and what that feature changes.
+Start without an address to open the local new-tab page. Use the address bar to open an HTTP or HTTPS page.
+The window has tabs, Back, Forward, Reload, and scroll controls.
+
+Open **Settings** to see the privacy controls. The browser blocks known trackers by default.
+The browser validates TLS certificates on each connection. Cookies stay in memory.
+Page resources such as images use no cookies. The browser sends no telemetry.
+
+To enable experimental JavaScript for the session, start with `--javascript`.
+The preview runs classic scripts with a small DOM API.
