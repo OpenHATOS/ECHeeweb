@@ -5,6 +5,7 @@
 // xtask is tooling, out of pure-Rust scope
 
 mod check;
+mod compat;
 mod model;
 mod register;
 mod report;
@@ -20,11 +21,42 @@ fn workspace_root() -> PathBuf {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("compat-pins")
+            if args.get(1).map(String::as_str) == Some("--check") && args.len() == 2 =>
+        {
+            match compat::check() {
+                Ok(()) => {
+                    println!("compat-pins: ok (offline)");
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("compat-validate") if args.len() == 2 => {
+            match std::fs::read_to_string(&args[1])
+                .map_err(|e| e.to_string())
+                .and_then(|s| compat::validate_log(&s))
+            {
+                Ok(()) => {
+                    println!("compat-validate: ok");
+                    ExitCode::SUCCESS
+                }
+                Err(err) => {
+                    eprintln!("{err}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some("native-check") => native_check(),
         Some("native-report") => native_report(args.get(1).map(String::as_str) == Some("--check")),
         Some("crate-rules") => crate_rules(),
         _ => {
-            eprintln!("usage: cargo xtask native-check | native-report [--check] | crate-rules");
+            eprintln!(
+                "usage: cargo xtask compat-pins --check | compat-validate FILE | native-check | native-report [--check] | crate-rules"
+            );
             ExitCode::from(2)
         }
     }

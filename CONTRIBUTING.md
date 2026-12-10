@@ -109,3 +109,10 @@ git -C references/firefox sparse-checkout set js/src
 
 The sparse checkout limits the files on disk after initialization. The
 Firefox submodule still points to the complete upstream repository.
+
+### Compatibility pins and result contract
+
+Run `cargo xtask compat-pins --check` for offline manifest validation. The
+[compatibility test contract](web/src/content/docs/automation/compatibility.md)
+describes the reference pins, local cache, result format and future runner.
+This check does not download or build reference engines.

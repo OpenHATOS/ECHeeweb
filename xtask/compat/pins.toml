@@ -1,0 +1,97 @@
+schema = "echeeweb.compat.pins/1"
+ecmascript = "ES2026"
+spec_tag = "es2026-errata"
+# Test262 tags not explicitly listed are excluded, not assumed to be standard.
+test262_untagged = "include"
+test262_features = []
+
+[[runner]]
+id = "chrome"
+kind = "browser"
+role = "reference"
+version = "159.0.8154.59"
+source = "https://chromium.googlesource.com/chromium/src"
+revision = "feb46ee808abee961e9321277b70b55697d3f8ad"
+platform = "x86_64-linux-gnu"
+artifact = "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-linux64.zip"
+sha256 = "90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423"
+integrity = "local-observation"
+
+[[runner]]
+id = "d8"
+kind = "shell"
+role = "reference"
+version = "15.9.128.52"
+source = "https://chromium.googlesource.com/v8/v8"
+revision = "f2f87d7723b08e31fde6cca9148937ce907309cf"
+platform = "x86_64-linux-gnu"
+artifact = "source-build"
+integrity = "build-observation"
+
+[[runner]]
+id = "firefox"
+kind = "browser"
+role = "reference"
+version = "162.0"
+source = "https://github.com/mozilla-firefox/firefox"
+revision = "e1faf9f52600559fe0ac1366c4f05c58cf746cd7"
+platform = "x86_64-linux-gnu"
+artifact = "https://archive.mozilla.org/pub/firefox/releases/162.0/linux-x86_64/en-US/firefox-162.0.tar.xz"
+sha256 = "3cd015b2a42a2ae679680bfc711c3fcc1e18efc76c0c1a91e3a020b5a1747c03"
+integrity = "mozilla-signed-sums"
+
+[[runner]]
+id = "spidermonkey"
+kind = "shell"
+role = "reference"
+version = "162.0"
+source = "https://github.com/mozilla-firefox/firefox"
+revision = "e1faf9f52600559fe0ac1366c4f05c58cf746cd7"
+platform = "x86_64-linux-gnu"
+artifact = "https://archive.mozilla.org/pub/firefox/releases/162.0/jsshell/jsshell-linux-x86_64.zip"
+sha256 = "54b20bfc52a41ef85f4da963c93fdbbed20502be863ede8b92b2b9f12ffddf66"
+integrity = "mozilla-signed-sums"
+
+[[runner]]
+id = "boa"
+kind = "shell"
+role = "candidate"
+version = "workspace"
+source = "workspace"
+revision = "under-test"
+platform = "x86_64-linux-gnu,x86_64-linux-musl"
+artifact = "workspace-build"
+integrity = "build-observation"
+
+[[runner]]
+id = "echeeweb"
+kind = "browser"
+role = "candidate"
+version = "workspace"
+source = "workspace"
+revision = "under-test"
+platform = "x86_64-linux-gnu,x86_64-linux-musl"
+artifact = "workspace-build"
+integrity = "build-observation"
+
+[[corpus]]
+id = "test262"
+repo = "https://github.com/tc39/test262"
+revision = "3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9"
+license = "BSD-3-Clause"
+
+[[corpus]]
+id = "wpt"
+repo = "https://github.com/web-platform-tests/wpt"
+revision = "9d6f54afc511a3561cef32a36e1d5a7438699853"
+license = "BSD-3-Clause"
+
+[[corpus]]
+id = "wasm-spec"
+repo = "https://github.com/WebAssembly/spec"
+revision = "9b21aa82d4c0505884771e33b4dfa37405b63e88"
+license = "Apache-2.0"
+
+[d8_build]
+depot_tools_revision = "96a7c1418eedaa6bea333a8941e8a0078681b4d0"
+gn_args = 'is_debug=false is_component_build=false v8_monolithic=true v8_use_external_startup_data=false target_cpu="x64"'
