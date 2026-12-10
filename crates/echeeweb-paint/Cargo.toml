@@ -9,3 +9,8 @@ publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+anyrender = "0.16"
+anyrender_vello_cpu = "0.20"
+png = "0.18"
