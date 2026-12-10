@@ -6,6 +6,11 @@ use std::fmt;
 
 use cargo_metadata::{DependencyKind, Metadata};
 
+/// Workspace packages that are tooling rather than browser crates.
+pub fn is_tooling(name: &str) -> bool {
+    matches!(name, "xtask" | "compat-boa-shell")
+}
+
 /// The crates that RFC-0001-R1 requires in the workspace.
 pub const REQUIRED: &[&str] = &[
     "echeeweb",
@@ -139,12 +144,12 @@ pub fn check(members: &BTreeMap<String, Vec<String>>) -> Vec<Problem> {
 }
 
 /// The direct normal and build dependencies of each workspace member, except
-/// xtask.
+/// the explicitly named tooling packages.
 pub fn members(meta: &Metadata) -> BTreeMap<String, Vec<String>> {
     meta.workspace_members
         .iter()
         .filter_map(|id| meta.packages.iter().find(|p| &p.id == id))
-        .filter(|p| p.name.as_str() != "xtask")
+        .filter(|p| !is_tooling(p.name.as_str()))
         .map(|p| {
             let deps = p
                 .dependencies
@@ -197,6 +202,14 @@ mod tests {
             ("echeeweb-mcp", &["echeeweb-engine"]),
         ]);
         assert_eq!(check(&m), vec![]);
+    }
+
+    #[test]
+    fn tooling_exclusion_is_narrow() {
+        assert!(is_tooling("xtask"));
+        assert!(is_tooling("compat-boa-shell"));
+        assert!(!is_tooling("compat-boa-shell-other"));
+        assert!(!is_tooling("echeeweb-js"));
     }
 
     #[test]

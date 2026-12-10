@@ -6,6 +6,7 @@
 
 mod check;
 mod compat;
+mod compat_run;
 mod model;
 mod register;
 mod report;
@@ -50,6 +51,13 @@ fn main() -> ExitCode {
                 }
             }
         }
+        Some("compat-run") => match compat_run::run(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("compat-run: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Some("native-check") => native_check(),
         Some("native-report") => native_report(args.get(1).map(String::as_str) == Some("--check")),
         Some("crate-rules") => crate_rules(),
@@ -92,13 +100,13 @@ fn native_check() -> ExitCode {
     let Some((_, first)) = per_target.first() else {
         return ExitCode::FAILURE;
     };
-    // Shipped roots: the workspace members, except xtask (tooling).
+    // Only these named packages are tooling; all other members remain roots.
     let roots: Vec<&str> = first
         .workspace_members
         .iter()
         .filter_map(|id| first.packages.iter().find(|p| &p.id == id))
         .map(|p| p.name.as_str())
-        .filter(|name| *name != "xtask")
+        .filter(|name| !rules::is_tooling(name))
         .collect();
 
     problems.extend(check::check(&per_target, &reg, &roots));

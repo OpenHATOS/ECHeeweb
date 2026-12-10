@@ -1,0 +1,1204 @@
+//! Bounded, offline script-only Test262 execution. Unsupported cases fail closed.
+use crate::compat;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const PIN: &str = "3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9";
+const MAX_OUTPUT: usize = 128 * 1024;
+const TIMEOUT: Duration = Duration::from_secs(10);
+const CALIBRATION: [(&str, &str, &str, &str); 4] = [
+    ("parse", "let = ;", "", "parse-root"),
+    (
+        "runtime",
+        "throw new SyntaxError('parse error');",
+        "",
+        "evaluate",
+    ),
+    (
+        "declaration",
+        "var conflict;",
+        "let conflict;",
+        "declaration",
+    ),
+    (
+        "prelude-delivery",
+        "if (delivery !== 42) throw new Error();",
+        "var delivery = 42;",
+        "done",
+    ),
+];
+fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+fn now() -> Result<String, String> {
+    let output = Command::new("date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%SZ"])
+        .output()
+        .map_err(err)?;
+    if !output.status.success() {
+        return Err("date failed".into());
+    }
+    Ok(String::from_utf8(output.stdout).map_err(err)?.trim().into())
+}
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(err)?;
+    if !out.status.success() {
+        return Err(format!("git {} failed", args.join(" ")));
+    }
+    Ok(String::from_utf8(out.stdout).map_err(err)?.trim().into())
+}
+fn tracked_input(repo: &Path, relative: &Path) -> Result<Vec<u8>, String> {
+    let path = repo.join(relative);
+    if !fs::symlink_metadata(&path)
+        .map_err(err)?
+        .file_type()
+        .is_file()
+    {
+        return Err(format!(
+            "Test262 input is not a regular file: {}",
+            relative.display()
+        ));
+    }
+    let bytes = fs::read(&path).map_err(err)?;
+    let spec = format!(
+        "HEAD:{}",
+        relative
+            .to_str()
+            .ok_or("non-UTF8 input path")?
+            .replace('\\', "/")
+    );
+    let blob = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["show", &spec])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(err)?;
+    if !blob.status.success() || blob.stdout != bytes {
+        return Err(format!(
+            "Test262 input does not match tracked blob: {}",
+            relative.display()
+        ));
+    }
+    Ok(bytes)
+}
+#[derive(Default, Debug)]
+struct Meta {
+    flags: Vec<String>,
+    features: Vec<String>,
+    includes: Vec<String>,
+    negative: Option<(String, String)>,
+}
+fn list(s: &str) -> Result<Vec<String>, String> {
+    let s = s.trim();
+    if !s.starts_with('[') || !s.ends_with(']') {
+        return Err("expected flow list".into());
+    }
+    let inner = &s[1..s.len() - 1];
+    if inner.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    inner
+        .split(',')
+        .map(|v| {
+            let v = v.trim().trim_matches(['\'', '"']);
+            if v.is_empty()
+                || !v
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-.$/".contains(&c))
+            {
+                return Err("invalid list item".into());
+            }
+            Ok(v.to_string())
+        })
+        .collect()
+}
+fn metadata(source: &str) -> Result<Meta, String> {
+    let (_, body) = source.split_once("/*---").ok_or("missing frontmatter")?;
+    let (body, rest) = body.split_once("---*/").ok_or("unterminated frontmatter")?;
+    if rest.contains("/*---") {
+        return Err("multiple frontmatter blocks".into());
+    }
+    let mut m = Meta::default();
+    let mut seen = BTreeSet::new();
+    let mut key = "";
+    let mut phase = None;
+    let mut typ = None;
+    for line in body.lines() {
+        if line.trim().is_empty() || line.trim_start().starts_with('#') {
+            continue;
+        }
+        if line.starts_with(' ') {
+            let t = line.trim();
+            match key {
+                "negative" => {
+                    let (k, v) = t.split_once(':').ok_or("bad negative")?;
+                    let slot = match k {
+                        "phase" => &mut phase,
+                        "type" => &mut typ,
+                        _ => return Err("unknown negative key".into()),
+                    };
+                    if slot.replace(v.trim().to_owned()).is_some() {
+                        return Err("duplicate negative key".into());
+                    }
+                }
+                "flags" | "features" | "includes" => {
+                    let v = t.strip_prefix("- ").ok_or("invalid block list")?.trim();
+                    let parsed = list(&format!("[{v}]"))?;
+                    match key {
+                        "flags" => &mut m.flags,
+                        "features" => &mut m.features,
+                        _ => &mut m.includes,
+                    }
+                    .extend(parsed);
+                }
+                "description" | "info" => (),
+                _ => return Err("unexpected indentation".into()),
+            }
+        } else {
+            let (k, v) = line.split_once(':').ok_or("invalid key")?;
+            key = k.trim();
+            let v = v.trim();
+            if !seen.insert(key) {
+                return Err("duplicate key".into());
+            }
+            match key {
+                "flags" | "features" | "includes" => {
+                    if !v.is_empty() {
+                        let parsed = list(v)?;
+                        match key {
+                            "flags" => &mut m.flags,
+                            "features" => &mut m.features,
+                            _ => &mut m.includes,
+                        }
+                        .extend(parsed);
+                    }
+                }
+                "negative" => {
+                    if !v.is_empty() {
+                        return Err("invalid negative map".into());
+                    }
+                }
+                "description" | "info" | "esid" | "es5id" | "es6id" | "locale" | "author"
+                | "defines" => (),
+                _ => return Err(format!("unknown metadata key {key}")),
+            }
+        }
+    }
+    for flag in &m.flags {
+        if ![
+            "onlyStrict",
+            "noStrict",
+            "module",
+            "raw",
+            "async",
+            "generated",
+            "CanBlockIsFalse",
+            "CanBlockIsTrue",
+            "non-deterministic",
+        ]
+        .contains(&flag.as_str())
+        {
+            return Err(format!("unknown flag {flag}"));
+        }
+    }
+    if m.flags.contains(&"onlyStrict".into()) && m.flags.contains(&"noStrict".into()) {
+        return Err("conflicting strict flags".into());
+    }
+    if seen.contains("negative") {
+        let p = phase.ok_or("missing negative phase")?;
+        let t = typ.ok_or("missing negative type")?;
+        if !["parse", "resolution", "runtime"].contains(&p.as_str()) || t.is_empty() {
+            return Err("invalid negative".into());
+        }
+        m.negative = Some((p, t));
+    }
+    Ok(m)
+}
+fn glob(pattern: &str, value: &str) -> bool {
+    let (p, s) = (pattern.as_bytes(), value.as_bytes());
+    let (mut i, mut j, mut star, mut back) = (0, 0, None, 0);
+    while j < s.len() {
+        if i < p.len() && p[i] == s[j] {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == b'*' {
+            star = Some(i);
+            i += 1;
+            back = j;
+        } else if let Some(k) = star {
+            back += 1;
+            j = back;
+            i = k + 1;
+        } else {
+            return false;
+        }
+    }
+    while i < p.len() && p[i] == b'*' {
+        i += 1;
+    }
+    i == p.len()
+}
+fn files(dir: &Path, root: &Path, out: &mut Vec<String>) -> Result<(), String> {
+    for entry in fs::read_dir(dir).map_err(err)? {
+        let e = entry.map_err(err)?;
+        let t = e.file_type().map_err(err)?;
+        if t.is_symlink() {
+            continue;
+        }
+        let path = e.path();
+        if t.is_dir() {
+            files(&path, root, out)?;
+        } else if t.is_file()
+            && path.extension().is_some_and(|e| e == "js")
+            && !path.to_string_lossy().ends_with("_FIXTURE.js")
+        {
+            out.push(
+                path.strip_prefix(root)
+                    .map_err(err)?
+                    .to_str()
+                    .ok_or("non-UTF8 test path")?
+                    .replace('\\', "/"),
+            );
+        }
+    }
+    Ok(())
+}
+struct Output {
+    status: Option<std::process::ExitStatus>,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    overflow: bool,
+    timed_out: bool,
+}
+fn process(binary: &Path, args: &[&Path], cwd: &Path) -> Result<Output, String> {
+    process_with_timeout(binary, args, cwd, TIMEOUT)
+}
+fn process_with_timeout(
+    binary: &Path,
+    args: &[&Path],
+    cwd: &Path,
+    timeout: Duration,
+) -> Result<Output, String> {
+    let mut c = Command::new(binary);
+    c.args(args)
+        .current_dir(cwd)
+        .env_clear()
+        .env("TZ", "UTC")
+        .env("LC_ALL", "C.UTF-8")
+        .env("HOME", cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(err)?;
+    let reader = |mut r: Box<dyn Read + Send>| {
+        thread::spawn(move || {
+            let mut out = Vec::new();
+            let mut buf = [0; 8192];
+            let mut overflow = false;
+            loop {
+                match r.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        let keep = n.min(MAX_OUTPUT.saturating_sub(out.len()));
+                        out.extend_from_slice(&buf[..keep]);
+                        overflow |= keep < n;
+                    }
+                }
+            }
+            (out, overflow)
+        })
+    };
+    let a = reader(Box::new(child.stdout.take().ok_or("stdout")?));
+    let b = reader(Box::new(child.stderr.take().ok_or("stderr")?));
+    let start = Instant::now();
+    let (status, timed_out) = loop {
+        if let Some(status) = child.try_wait().map_err(err)? {
+            break (Some(status), false);
+        }
+        if start.elapsed() >= timeout {
+            child.kill().map_err(err)?;
+            break (Some(child.wait().map_err(err)?), true);
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let (stdout, ov1) = a.join().map_err(|_| "stdout reader failed")?;
+    let (stderr, ov2) = b.join().map_err(|_| "stderr reader failed")?;
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+        overflow: ov1 || ov2,
+        timed_out,
+    })
+}
+fn version(runner: &str, output: &str) -> bool {
+    match runner {
+        "spidermonkey" => output.trim() == "JavaScript-C162.0",
+        "d8" => matches!(output.trim(), "V8 version 15.9.128.52" | "15.9.128.52"),
+        "boa" => output.trim() == "compat-boa-shell 0.1.0",
+        _ => false,
+    }
+}
+
+fn verify_d8(binary: &Path) -> Result<(), String> {
+    let build = binary.parent().ok_or("missing d8 build directory")?;
+    let source = build
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("missing V8 checkout")?;
+    if git(source, &["rev-parse", "HEAD"])? != "f2f87d7723b08e31fde6cca9148937ce907309cf" {
+        return Err("V8 revision mismatch".into());
+    }
+    if !git(
+        source,
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=no",
+            "--",
+            "include/v8-version.h",
+        ],
+    )?
+    .is_empty()
+    {
+        return Err("V8 version header is dirty".into());
+    }
+    let header = fs::read_to_string(source.join("include/v8-version.h")).map_err(err)?;
+    for line in [
+        "#define V8_MAJOR_VERSION 15",
+        "#define V8_MINOR_VERSION 9",
+        "#define V8_BUILD_NUMBER 128",
+        "#define V8_PATCH_LEVEL 52",
+    ] {
+        if !header.lines().any(|l| l.trim() == line) {
+            return Err("V8 version header mismatch".into());
+        }
+    }
+    let args = fs::read_to_string(build.join("args.gn")).map_err(err)?;
+    let args: Vec<String> = args
+        .lines()
+        .map(|line| line.chars().filter(|c| !c.is_whitespace()).collect())
+        .filter(|line: &String| !line.is_empty())
+        .collect();
+    let expected = [
+        "is_debug=false",
+        "is_component_build=false",
+        "v8_monolithic=true",
+        "v8_use_external_startup_data=false",
+        "target_cpu=\"x64\"",
+    ];
+    if args.len() != expected.len() || expected.iter().any(|e| !args.iter().any(|a| a == e)) {
+        return Err("d8 GN arguments mismatch".into());
+    }
+    Ok(())
+}
+#[derive(Debug)]
+enum Stage {
+    Done,
+    Throw(String, Option<String>),
+    Bad,
+}
+fn stage(output: &[u8]) -> Stage {
+    let Ok(s) = std::str::from_utf8(output) else {
+        return Stage::Bad;
+    };
+    let mut lines = s.lines();
+    let Some(first) = lines.next() else {
+        return Stage::Bad;
+    };
+    let parse_throw = |l: &str| -> Option<(String, Option<String>)> {
+        let x = l.strip_prefix("@@STAGE ")?;
+        let (st, data) = x.split_once(" throw ")?;
+        let v: Value = serde_json::from_str(data).ok()?;
+        Some((
+            st.into(),
+            v.get("ctor").and_then(Value::as_str).map(str::to_owned),
+        ))
+    };
+    if let Some((st, ctor)) = parse_throw(first) {
+        return if st == "prelude" && lines.next().is_none() {
+            Stage::Throw(st, ctor)
+        } else {
+            Stage::Bad
+        };
+    }
+    if first != "@@STAGE prelude ok" {
+        return Stage::Bad;
+    }
+    let Some(line) = lines.next() else {
+        return Stage::Bad;
+    };
+    if let Some((st, ctor)) = parse_throw(line) {
+        return if lines.next().is_none() {
+            Stage::Throw(st, ctor)
+        } else {
+            Stage::Bad
+        };
+    }
+    if line == "@@STAGE parse-or-evaluate ok" {
+        return if lines.next() == Some("@@DONE {}") && lines.next().is_none() {
+            Stage::Done
+        } else {
+            Stage::Bad
+        };
+    }
+    if line != "@@STAGE parse-root ok" {
+        return Stage::Bad;
+    }
+    for name in ["evaluate", "jobs"] {
+        let Some(l) = lines.next() else {
+            return Stage::Bad;
+        };
+        if let Some((st, ctor)) = parse_throw(l) {
+            return if st == name && lines.next().is_none() {
+                Stage::Throw(st, ctor)
+            } else {
+                Stage::Bad
+            };
+        }
+        if l != format!("@@STAGE {name} ok") {
+            return Stage::Bad;
+        }
+    }
+    if lines.next() == Some("@@DONE {}") && lines.next().is_none() {
+        Stage::Done
+    } else {
+        Stage::Bad
+    }
+}
+fn invoke(
+    binary: &Path,
+    runner: &str,
+    driver: &Path,
+    test: &Path,
+    prelude: &Path,
+    cwd: &Path,
+) -> Result<Output, String> {
+    if runner == "boa" {
+        process(binary, &[test, prelude], cwd)
+    } else if runner == "d8" {
+        process(binary, &[driver, Path::new("--"), test, prelude], cwd)
+    } else {
+        process(binary, &[driver, test, prelude], cwd)
+    }
+}
+fn invoke_source(
+    binary: &Path,
+    runner: &str,
+    driver: &Path,
+    root: &Path,
+    source: &str,
+    prelude: &str,
+) -> Result<Output, String> {
+    let cwd = root.join("invocation");
+    fs::create_dir(&cwd).map_err(err)?;
+    let test = cwd.join("test.js");
+    let pre = cwd.join("prelude.js");
+    fs::write(&test, source).map_err(err)?;
+    fs::write(&pre, prelude).map_err(err)?;
+    let result = invoke(binary, runner, driver, &test, &pre, &cwd);
+    fs::remove_dir_all(&cwd).map_err(err)?;
+    result
+}
+fn retain(out: &Path, bytes: &[u8]) -> Result<String, String> {
+    let h = hash(bytes);
+    fs::write(out.join("inputs").join(&h), bytes).map_err(err)?;
+    Ok(h)
+}
+fn classify(
+    output: Output,
+    negative: Option<&(String, String)>,
+    calibrated: bool,
+) -> (&'static str, &'static str, Option<String>) {
+    if output.overflow {
+        return ("fixture_failure", "none", Some("limit: output".into()));
+    }
+    if output.timed_out {
+        return ("timeout", "none", None);
+    }
+    if !output.status.is_some_and(|s| s.success()) {
+        return ("crash", "none", Some("shell exited unsuccessfully".into()));
+    }
+    let stage = stage(&output.stdout);
+    if matches!(&stage, Stage::Throw(s,_) if s=="prelude") {
+        return ("fixture_failure", "none", Some("prelude".into()));
+    }
+    if negative.is_some() && !calibrated {
+        return (
+            "fixture_failure",
+            "none",
+            Some("phase-unclassifiable: calibration".into()),
+        );
+    }
+    match (stage, negative) {
+        (Stage::Done, None) => ("pass", "none", None),
+        (Stage::Done, Some(_)) => ("incorrect_result", "none", None),
+        (Stage::Throw(s, c), n) if s == "parse-root" || s == "evaluate" || s == "jobs" => {
+            let phase = if s == "parse-root" {
+                "parse"
+            } else {
+                "runtime"
+            };
+            if let Some((expected, typ)) = n {
+                if c.is_none() {
+                    return (
+                        "fixture_failure",
+                        phase,
+                        Some("error constructor unavailable".into()),
+                    );
+                }
+                if phase == expected && c.as_ref() == Some(typ) {
+                    return ("pass", phase, None);
+                }
+            }
+            ("incorrect_result", phase, None)
+        }
+        (Stage::Throw(s, _), _) if s == "prelude" => {
+            ("fixture_failure", "none", Some("prelude".into()))
+        }
+        (Stage::Throw(s, _), None) if s == "parse-or-evaluate" => {
+            ("incorrect_result", "none", None)
+        }
+        _ => (
+            "fixture_failure",
+            "none",
+            Some("phase-unclassifiable: protocol".into()),
+        ),
+    }
+}
+struct Case {
+    id: String,
+    strict: bool,
+    flags: Vec<String>,
+    features: Vec<String>,
+    source: String,
+    prelude: String,
+    negative: Option<(String, String)>,
+    failure: Option<String>,
+    fixture: String,
+}
+fn variants(flags: &[String]) -> Vec<bool> {
+    let has = |flag: &str| flags.iter().any(|f| f == flag);
+    if has("module") || has("onlyStrict") {
+        vec![true]
+    } else if has("raw") || has("noStrict") {
+        vec![false]
+    } else {
+        vec![false, true]
+    }
+}
+fn test_source(source: &str, strict: bool, module: bool) -> String {
+    let mut test = String::new();
+    if strict && !module {
+        test.push_str("\"use strict\";\n");
+    }
+    test.push_str(source);
+    test
+}
+struct Options {
+    runner: String,
+    binary: PathBuf,
+    corpus: PathBuf,
+    out: PathBuf,
+    selects: Vec<String>,
+    max: usize,
+}
+fn argmap(args: &[String]) -> Result<Options, String> {
+    if args.first().map(String::as_str) != Some("shell") {
+        return Err("expected shell".into());
+    }
+    let mut opts: BTreeMap<&str, String> = BTreeMap::new();
+    let mut selects = vec![];
+    let mut i = 1;
+    while i < args.len() {
+        let key = args[i].as_str();
+        i += 1;
+        let value = args.get(i).ok_or("missing option value")?.clone();
+        i += 1;
+        if key == "--select" {
+            selects.push(value);
+        } else if [
+            "--runner",
+            "--binary",
+            "--test262",
+            "--out",
+            "--max-cases",
+            "--repetitions",
+        ]
+        .contains(&key)
+        {
+            if opts.insert(key, value).is_some() {
+                return Err(format!("duplicate {key}"));
+            }
+        } else {
+            return Err(format!("unsupported option {key}"));
+        }
+    }
+    let runner = opts.remove("--runner").ok_or("missing --runner")?;
+    if !["boa", "d8", "spidermonkey"].contains(&runner.as_str()) {
+        return Err("unknown runner".into());
+    }
+    let binary = PathBuf::from(opts.remove("--binary").ok_or("missing --binary")?);
+    let test262 = PathBuf::from(opts.remove("--test262").ok_or("missing --test262")?);
+    let out = PathBuf::from(opts.remove("--out").ok_or("missing --out")?);
+    if selects.is_empty() {
+        return Err("at least one --select is required in this bounded slice".into());
+    }
+    let max = opts
+        .remove("--max-cases")
+        .ok_or("--max-cases is required")?
+        .parse::<usize>()
+        .map_err(err)?;
+    if max == 0 || max > 3000 {
+        return Err("--max-cases must be 1..=3000".into());
+    }
+    if opts.remove("--repetitions").is_some_and(|v| v != "3") {
+        return Err("exactly three repetitions are required".into());
+    }
+    Ok(Options {
+        runner,
+        binary,
+        corpus: test262,
+        out,
+        selects,
+        max,
+    })
+}
+pub fn run(args: &[String]) -> Result<(), String> {
+    run_at_pin(args, PIN)
+}
+fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
+    let Options {
+        runner,
+        binary,
+        corpus,
+        out,
+        selects,
+        max,
+    } = argmap(args)?;
+    let binary = fs::canonicalize(binary).map_err(err)?;
+    if !binary.is_file() {
+        return Err("binary must be a regular file".into());
+    }
+    if runner == "d8" {
+        verify_d8(&binary)?;
+    }
+    let corpus = fs::canonicalize(corpus).map_err(err)?;
+    if git(&corpus, &["rev-parse", "HEAD"])? != pin {
+        return Err("Test262 revision mismatch".into());
+    }
+    if !git(
+        &corpus,
+        &[
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            "test",
+            "harness",
+        ],
+    )?
+    .is_empty()
+    {
+        return Err("Test262 inputs are dirty".into());
+    }
+    if out.exists() {
+        return Err("output directory already exists".into());
+    }
+    fs::create_dir_all(&out).map_err(err)?;
+    let out = fs::canonicalize(out).map_err(err)?;
+    fs::create_dir(out.join("inputs")).map_err(err)?;
+    let work = out.join(".work");
+    fs::create_dir(&work).map_err(err)?;
+    let vp = process(&binary, &[Path::new("--version")], &work)?;
+    let probe = String::from_utf8(vp.stdout).map_err(err)?;
+    if vp.timed_out
+        || vp.overflow
+        || !vp.status.is_some_and(|s| s.success())
+        || !version(&runner, &probe)
+    {
+        return Err(format!(
+            "runner version mismatch for {runner}: {:?}",
+            probe.trim()
+        ));
+    }
+    let binary_hash = hash(&fs::read(&binary).map_err(err)?);
+    let driver_content = if runner == "spidermonkey" {
+        include_bytes!("../compat/harness/driver-spidermonkey.js").as_slice()
+    } else if runner == "d8" {
+        include_bytes!("../compat/harness/driver-d8.js").as_slice()
+    } else {
+        b""
+    };
+    let driver = work.join("driver.js");
+    fs::write(&driver, driver_content).map_err(err)?;
+    let driver_hash = retain(&out, driver_content)?;
+    let pins = include_str!("../compat/pins.toml");
+    let pins_value: toml::Value = toml::from_str(pins).map_err(err)?;
+    let allowed: BTreeSet<String> = pins_value
+        .get("test262_features")
+        .and_then(toml::Value::as_array)
+        .ok_or("missing feature allowlist")?
+        .iter()
+        .map(|entry| {
+            entry
+                .get("name")
+                .and_then(toml::Value::as_str)
+                .map(str::to_owned)
+                .ok_or("invalid feature allowlist")
+        })
+        .collect::<Result<_, _>>()?;
+    let mut paths = vec![];
+    files(&corpus.join("test"), &corpus.join("test"), &mut paths)?;
+    paths.sort();
+    let mut cases = vec![];
+    let mut excluded = 0u64;
+    let mut matched = 0u64;
+    let mut omitted_paths = 0u64;
+    let mut omitted_variants = 0u64;
+    let mut truncated = false;
+    for path in paths.iter().filter(|p| selects.iter().any(|s| glob(s, p))) {
+        matched += 1;
+        let source = String::from_utf8(tracked_input(&corpus, &Path::new("test").join(path))?)
+            .map_err(err)?;
+        let meta = metadata(&source);
+        let (flags, features, includes, negative, mut failure) = match meta {
+            Ok(m) => (m.flags, m.features, m.includes, m.negative, None),
+            Err(e) => (vec![], vec![], vec![], None, Some(format!("metadata: {e}"))),
+        };
+        if failure.is_none()
+            && (features.iter().any(|feature| !allowed.contains(feature))
+                || path.starts_with("staging/"))
+        {
+            excluded += 1;
+            continue;
+        }
+        let has = |s: &str| flags.iter().any(|f| f == s);
+        if has("module") || has("async") || has("CanBlockIsFalse") || has("CanBlockIsTrue") {
+            failure = Some("capability missing: module, async, or canBlock".into());
+        }
+        if source.contains("$262") {
+            failure = Some("capability missing: $262".into());
+        }
+        let variants = variants(&flags);
+        if truncated || cases.len() + variants.len() > max {
+            truncated = true;
+            omitted_paths += 1;
+            omitted_variants += variants.len() as u64;
+            continue;
+        }
+        let mut prelude = String::new();
+        let mut parts = vec![];
+        if !has("raw") {
+            for name in ["assert.js", "sta.js"]
+                .into_iter()
+                .chain(includes.iter().map(String::as_str))
+            {
+                if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+                    failure = Some("metadata: unsafe include".into());
+                    continue;
+                }
+                match tracked_input(&corpus, &Path::new("harness").join(name)) {
+                    Ok(bytes) => {
+                        if String::from_utf8_lossy(&bytes).contains("$262") {
+                            failure = Some("capability missing: $262".into());
+                        }
+                        let h = retain(&out, &bytes)?;
+                        parts.push(json!(["harness", name, h]));
+                        match String::from_utf8(bytes) {
+                            Ok(s) => {
+                                prelude.push_str(&s);
+                                prelude.push('\n');
+                            }
+                            Err(_) => failure = Some("harness is not UTF-8".into()),
+                        }
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        let src_hash = retain(&out, source.as_bytes())?;
+        for strict in variants {
+            let test = test_source(&source, strict, has("module"));
+            let mut composition = parts.clone();
+            if strict && !has("module") {
+                composition.push(json!([
+                    "prefix",
+                    "strict",
+                    retain(&out, b"\"use strict\";\n")?
+                ]));
+            }
+            composition.push(json!(["test", path, src_hash]));
+            let fixture_bytes = serde_json::to_vec(&composition).map_err(err)?;
+            let fixture = retain(&out, &fixture_bytes)?;
+            cases.push(Case {
+                id: format!(
+                    "test262/{path}#{}",
+                    if strict { "strict" } else { "sloppy" }
+                ),
+                strict,
+                flags: flags.clone(),
+                features: features.clone(),
+                source: test,
+                prelude: prelude.clone(),
+                negative: negative.clone(),
+                failure: failure.clone(),
+                fixture,
+            });
+        }
+    }
+    if matched == 0 {
+        return Err("selection matched no test files".into());
+    }
+    if cases.is_empty() {
+        return Err("selection produced no cases within the limit".into());
+    }
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or("workspace root")?;
+    let revision = git(project, &["rev-parse", "HEAD"])?;
+    let dirty = !git(project, &["status", "--porcelain"])?.is_empty();
+    let config = json!({"schema":"echeeweb.compat.shell-input/1","pins_toml":pins,"candidate_rev":revision,"dirty":dirty,"runner":runner,"binary_sha256":binary_hash,"driver_sha256":driver_hash,"test262_revision":pin,"selection":selects,"max_cases":max,"excluded":excluded,"matched_paths":matched,"truncated":truncated,"omitted_paths":omitted_paths,"omitted_variants":omitted_variants,"repetitions":3,"timeout_ms":TIMEOUT.as_millis(),"output_limit":MAX_OUTPUT,"features":allowed,"calibration":CALIBRATION,"environment":{"HOME":"$TMP","LC_ALL":"C.UTF-8","TZ":"UTC"},"cases":cases.iter().map(|c|json!({"id":c.id,"fixture_sha256":c.fixture,"failure":c.failure})).collect::<Vec<_>>()});
+    let input = serde_json::to_vec(&config).map_err(err)?;
+    let input_hash = hash(&input);
+    fs::write(out.join("input.json"), &input).map_err(err)?;
+    let mut capabilities = vec![];
+    let mut previous_calibration = None;
+    for repetition in 1..=3 {
+        let started = now()?;
+        let mut calibrated = true;
+        let mut delivery = false;
+        let mut probes = Vec::new();
+        for (name, src, pre, expected) in CALIBRATION {
+            let o = invoke_source(&binary, &runner, &driver, &work, src, pre)?;
+            let observed = stage(&o.stdout);
+            let healthy = !o.timed_out && !o.overflow && o.status.is_some_and(|s| s.success());
+            let passed = healthy
+                && match (&observed, expected) {
+                    (Stage::Done, "done") => true,
+                    (Stage::Throw(st, Some(ctor)), "declaration") => {
+                        (st == "parse-root" || st == "evaluate") && ctor == "SyntaxError"
+                    }
+                    (Stage::Throw(st, Some(ctor)), phase) => st == phase && ctor == "SyntaxError",
+                    _ => false,
+                };
+            if name == "prelude-delivery" {
+                delivery = passed;
+            } else {
+                calibrated &= passed;
+            }
+            let observed_phase = match &observed {
+                Stage::Done => "done",
+                Stage::Throw(st, _) => st.as_str(),
+                Stage::Bad => "invalid",
+            };
+            probes.push(json!({"probe":name,"passed":passed,"observed_stage":observed_phase,
+                "constructor_sha256":match &observed { Stage::Throw(_, Some(ctor)) => Some(hash(ctor.as_bytes())), _ => None },
+                "stdout_sha256":hash(&o.stdout),"stderr_sha256":hash(&o.stderr),
+                "output_limit":o.overflow,"timeout":o.timed_out,"exit_success":o.status.is_some_and(|s|s.success())}));
+        }
+        calibrated &= delivery;
+        if previous_calibration
+            .as_ref()
+            .is_some_and(|previous| previous != &probes)
+        {
+            return Err("capability drift: script calibration changed".into());
+        }
+        previous_calibration = Some(probes.clone());
+        capabilities.push(json!({"repetition":repetition,"script_phase_calibrated":calibrated,"prelude_delivery_calibrated":delivery,"probes":probes,"module_phase_calibrated":false,"async":false}));
+        let mut records = vec![];
+        let mut counts: BTreeMap<String, u64> = BTreeMap::new();
+        for c in &cases {
+            let t = Instant::now();
+            let (outcome, phase, detail) = if let Some(f) = &c.failure {
+                ("fixture_failure", "none", Some(f.clone()))
+            } else if !delivery {
+                (
+                    "fixture_failure",
+                    "none",
+                    Some("prelude delivery calibration failed".into()),
+                )
+            } else if c.negative.as_ref().is_some_and(|n| n.0 == "resolution") {
+                (
+                    "fixture_failure",
+                    "none",
+                    Some("phase-unclassifiable: module".into()),
+                )
+            } else {
+                let output =
+                    invoke_source(&binary, &runner, &driver, &work, &c.source, &c.prelude)?;
+                let evidence = format!(
+                    "stdout_sha256={} stderr_sha256={}",
+                    hash(&output.stdout),
+                    hash(&output.stderr)
+                );
+                let (outcome, phase, detail) = classify(output, c.negative.as_ref(), calibrated);
+                let detail = if outcome == "pass" {
+                    detail
+                } else {
+                    Some(format!(
+                        "{}{}",
+                        detail.map_or(String::new(), |d| format!("{d}; ")),
+                        evidence
+                    ))
+                };
+                (outcome, phase, detail)
+            };
+            *counts.entry(outcome.into()).or_default() += 1;
+            let (exp, kind) = c
+                .negative
+                .as_ref()
+                .map_or(("none", None), |(p, t)| (p.as_str(), Some(t)));
+            records.push(json!({"record":"case","case_id":c.id,"variant":{"kind":"shell","goal":if c.flags.iter().any(|f|f=="module") {"module"} else {"script"},"strict":c.strict,"flags":c.flags},"features":c.features,"fixture_sha256":c.fixture,"expected":{"phase":exp,"error_type":kind,"assertion":null},"observed_phase":phase,"outcome":outcome,"detail":detail,"duration_ms":t.elapsed().as_millis(),"observation":null,"observation_sha256":null,"trace":[],"artifacts":[]}));
+        }
+        let finished = now()?;
+        let info = json!({"id":runner,"version":probe.trim(),"source_rev":if runner=="spidermonkey" {"e1faf9f52600559fe0ac1366c4f05c58cf746cd7"} else if runner=="d8" {"f2f87d7723b08e31fde6cca9148937ce907309cf"} else {revision.as_str()},"artifact_sha256":binary_hash,"flags":[],"version_probe":probe.trim(),"toolchain":null});
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(err)?
+            .as_nanos();
+        let header = json!({"record":"run","schema":"echeeweb.compat.run/1","run_id":format!("{}-{}-{unique}-{repetition}",&input_hash[..16],std::process::id()),"runner":info,"mode":"shell","repetition":repetition,"seed":0,"candidate_rev":revision,"dirty":dirty,"input_sha256":input_hash,"command":["compat-run","shell"],"env":{"HOME":"$TMP","LC_ALL":"C.UTF-8","TZ":"UTC"},"host":{"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"kernel":"unknown","cpu":"unknown","libc":"unknown","display":"none","viewport":null,"dpr":null,"color_scheme":null,"font_set_sha256":null},"started_at":started,"finished_at":finished});
+        let mut log = serde_json::to_string(&header).map_err(err)?;
+        log.push('\n');
+        for r in records {
+            log.push_str(&serde_json::to_string(&r).map_err(err)?);
+            log.push('\n');
+        }
+        log.push_str(
+            &serde_json::to_string(&json!({"record":"summary","counts":counts})).map_err(err)?,
+        );
+        log.push('\n');
+        compat::validate_log(&log)?;
+        fs::write(out.join(format!("rep-{repetition}.jsonl")), log).map_err(err)?;
+    }
+    fs::write(
+        out.join("capabilities.json"),
+        serde_json::to_vec_pretty(&capabilities).map_err(err)?,
+    )
+    .map_err(err)?;
+    fs::write(out.join("NOTICE.md"),format!("Retained Test262 files: BSD-3-Clause, https://github.com/tc39/test262/tree/{pin}.\nDrivers and generated strict prefix: MIT OR Apache-2.0.\n")).map_err(err)?;
+    fs::remove_dir_all(work).map_err(err)?;
+    println!(
+        "compat-run: {} variants, {excluded} excluded, {omitted_paths} paths / {omitted_variants} variants omitted; truncated={truncated}; input {input_hash}",
+        cases.len()
+    );
+    Ok(())
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn versions_are_exact() {
+        assert!(version("d8", "V8 version 15.9.128.52\n"));
+        assert!(!version("d8", "V8 version 15.9.128.520"));
+        assert!(!version("d8", "V8 version 15.9"));
+    }
+    #[test]
+    fn metadata_variants_and_failure() {
+        let m = metadata(
+            "/*---\nflags: [onlyStrict]\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/",
+        )
+        .unwrap();
+        assert_eq!(m.flags, ["onlyStrict"]);
+        assert_eq!(m.negative.unwrap().0, "parse");
+        assert!(metadata("/*---\nflags: [unknown]\n---*/").is_err());
+    }
+    #[test]
+    fn variant_rules_and_strict_prefix() {
+        assert_eq!(variants(&[]), [false, true]);
+        assert_eq!(variants(&["onlyStrict".into()]), [true]);
+        assert_eq!(variants(&["noStrict".into()]), [false]);
+        assert_eq!(variants(&["raw".into()]), [false]);
+        assert_eq!(variants(&["module".into()]), [true]);
+        assert_eq!(
+            test_source("let x;", true, false),
+            "\"use strict\";\nlet x;"
+        );
+        assert_eq!(test_source("let x;", true, true), "let x;");
+    }
+    #[test]
+    fn protocol_does_not_use_message() {
+        assert!(
+            matches!(stage(b"@@STAGE prelude ok\n@@STAGE parse-root ok\n@@STAGE evaluate throw {\"ctor\":\"SyntaxError\",\"message\":\"parse error\"}\n"),Stage::Throw(s,_) if s=="evaluate")
+        );
+    }
+    #[test]
+    fn glob_selection() {
+        assert!(glob("built-ins/Array/**", "built-ins/Array/prototype/a.js"));
+        assert!(!glob("language/**", "built-ins/a.js"));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn process_timeout_kills_child() {
+        let o = process_with_timeout(
+            Path::new("/bin/sleep"),
+            &[Path::new("2")],
+            Path::new("/tmp"),
+            Duration::from_millis(50),
+        )
+        .unwrap();
+        assert!(o.timed_out);
+        assert_eq!(classify(o, None, false).0, "timeout");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn output_limit_is_not_a_pass() {
+        let o = process_with_timeout(
+            Path::new("/usr/bin/head"),
+            &[Path::new("-c"), Path::new("200000"), Path::new("/dev/zero")],
+            Path::new("/tmp"),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        assert!(o.overflow);
+        assert_eq!(classify(o, None, false).0, "fixture_failure");
+    }
+    #[cfg(unix)]
+    #[test]
+    fn offline_mini_corpus_runs_three_valid_repetitions() {
+        use std::os::unix::fs::PermissionsExt;
+        let root =
+            std::env::temp_dir().join(format!("echeeweb-compat-mini-{}", std::process::id()));
+        if root.exists() {
+            fs::remove_dir_all(&root).unwrap();
+        }
+        let repo = root.join("corpus");
+        fs::create_dir_all(repo.join("test")).unwrap();
+        fs::create_dir_all(repo.join("harness")).unwrap();
+        fs::write(repo.join("harness/assert.js"), "// assert fixture\n").unwrap();
+        fs::write(repo.join("harness/sta.js"), "// sta fixture\n").unwrap();
+        fs::write(
+            repo.join("test/positive.js"),
+            "/*---\ndescription: fixture\n---*/\nlet ok = 1;\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("test/negative.js"),
+            "/*---\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\nlet = ;\n",
+        )
+        .unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["add", "."][..],
+            &[
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "fixture",
+            ][..],
+        ] {
+            assert!(
+                Command::new("git")
+                    .arg("-C")
+                    .arg(&repo)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        let revision = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        let shell = root.join("fake-shell");
+        fs::write(&shell, r##"#!/bin/sh
+if [ "$1" = --version ]; then echo 'compat-boa-shell 0.1.0'; exit; fi
+src=$(/bin/cat "$1")
+echo '@@STAGE prelude ok'
+case "$src" in
+  *'let = ;'*) echo '@@STAGE parse-root throw {"ctor":"SyntaxError"}';;
+  *'throw new SyntaxError'*|*'var conflict;'*) echo '@@STAGE parse-root ok'; echo '@@STAGE evaluate throw {"ctor":"SyntaxError"}';;
+  *) echo '@@STAGE parse-root ok'; echo '@@STAGE evaluate ok'; echo '@@STAGE jobs ok'; echo '@@DONE {}';;
+esac
+"##).unwrap();
+        fs::set_permissions(&shell, fs::Permissions::from_mode(0o755)).unwrap();
+        let output = root.join("output");
+        let args = [
+            "shell",
+            "--runner",
+            "boa",
+            "--binary",
+            shell.to_str().unwrap(),
+            "--test262",
+            repo.to_str().unwrap(),
+            "--select",
+            "*",
+            "--max-cases",
+            "4",
+            "--out",
+            output.to_str().unwrap(),
+        ]
+        .map(str::to_owned);
+        run_at_pin(&args, &revision).unwrap();
+        for rep in 1..=3 {
+            let log = fs::read_to_string(output.join(format!("rep-{rep}.jsonl"))).unwrap();
+            compat::validate_log(&log).unwrap();
+            let records: Vec<Value> = log
+                .lines()
+                .map(|line| serde_json::from_str(line).unwrap())
+                .collect();
+            assert_eq!(records.len(), 6);
+            assert_eq!(records.last().unwrap()["counts"]["pass"], 4);
+            for case in &records[1..5] {
+                assert!(
+                    output
+                        .join("inputs")
+                        .join(case["fixture_sha256"].as_str().unwrap())
+                        .is_file()
+                );
+            }
+        }
+        let mut limited = args.to_vec();
+        let max_index = limited.iter().position(|v| v == "--max-cases").unwrap() + 1;
+        limited[max_index] = "3".into();
+        let out_index = limited.iter().position(|v| v == "--out").unwrap() + 1;
+        limited[out_index] = root.join("limited").to_str().unwrap().into();
+        run_at_pin(&limited, &revision).unwrap();
+        let cfg: Value =
+            serde_json::from_slice(&fs::read(root.join("limited/input.json")).unwrap()).unwrap();
+        assert_eq!(cfg["truncated"], true);
+        assert_eq!(cfg["omitted_paths"], 1);
+        assert_eq!(cfg["omitted_variants"], 2);
+        assert_eq!(cfg["cases"].as_array().unwrap().len(), 2);
+        let mut absent = limited.clone();
+        let select_index = absent.iter().position(|v| v == "--select").unwrap() + 1;
+        absent[select_index] = "no-such-test".into();
+        absent[out_index] = root.join("absent").to_str().unwrap().into();
+        assert!(
+            run_at_pin(&absent, &revision)
+                .unwrap_err()
+                .contains("matched no test")
+        );
+        fs::write(repo.join("harness/untracked.js"), "secret").unwrap();
+        let mut dirty = limited.clone();
+        dirty[out_index] = root.join("dirty").to_str().unwrap().into();
+        assert!(run_at_pin(&dirty, &revision).unwrap_err().contains("dirty"));
+        fs::remove_file(repo.join("harness/untracked.js")).unwrap();
+        fs::write(repo.join("harness/.gitignore"), "ignored.js\n").unwrap();
+        fs::write(repo.join("harness/ignored.js"), "secret").unwrap();
+        assert!(tracked_input(&repo, Path::new("harness/ignored.js")).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+}

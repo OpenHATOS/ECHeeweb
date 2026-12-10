@@ -1,0 +1,18 @@
+[package]
+name = "compat-boa-shell"
+description = "Offline Boa compatibility test host (tooling, not shipped)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+boa_engine = { package = "echeewb_engine", version = "=0.22.0", path = "../../vendor/echeewb_engine", default-features = false, features = ["fuzz"] }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+cargo_metadata = "0.23.1"

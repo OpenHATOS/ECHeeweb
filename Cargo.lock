@@ -800,6 +800,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "compat-boa-shell"
+version = "0.1.0"
+dependencies = [
+ "cargo_metadata",
+ "echeewb_engine",
+ "serde_json",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6438,6 +6447,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2",
  "toml",
 ]
 

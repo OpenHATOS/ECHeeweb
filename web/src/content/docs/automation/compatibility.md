@@ -2,9 +2,45 @@
 title: Compatibility test contract
 ---
 
-Issue #80 defines the offline data contract. The runner, corpus execution,
-reference acquisition, result publication and CI integration are not yet
-implemented. Normal builds and the pin check do not access the network.
+Issue #80 defines the offline data contract. The shell runner has limited script support.
+Reference acquisition, result publication and CI integration are not yet implemented.
+Normal builds and the pin check do not access the network.
+
+The experimental `compat-boa-shell` package can execute one local script.
+Build it with `cargo build --offline -p compat-boa-shell`.
+Give the script path and an optional prelude path.
+The host reports the parse, evaluation, and job stages.
+The host accepts a separate prelude; the runner composes the supported Test262 harness files.
+The host does not itself write compatibility run records or support modules.
+The package is tooling and does not ship with the browser.
+
+A bounded shell run needs a pinned Test262 checkout and an explicit shell path.
+The output directory must not exist before the command starts.
+
+```sh
+cargo xtask compat-run shell --runner boa --binary target/debug/compat-boa-shell \
+  --test262 /path/to/test262 --select "built-ins/Array/prototype/map/**" \
+  --max-cases 10 --out /path/to/new-output
+```
+
+The runner accepts `boa`, `spidermonkey`, or `d8`.
+It checks the full shell version and the Test262 revision.
+It records three repetitions and limits each process to ten seconds.
+The script calibration checks prelude delivery, parse errors, runtime errors, and global declarations.
+Each repetition records probe stages and bounded output hashes in `capabilities.json`.
+A declaration conflict may be reported at parse or evaluation.
+If phase calibration fails, negative cases have the outcome `fixture_failure`.
+If prelude delivery fails, all cases have the outcome `fixture_failure`.
+The d8 combined parse and evaluation stage cannot classify negative cases.
+The selection must match at least one test and yield at least one case.
+The case limit counts variants and never splits a strict and sloppy pair.
+The input configuration records matched and excluded paths and exact omitted path and variant counts.
+Test and harness files must match tracked blobs at the pinned revision.
+Failure details retain hashes of bounded stdout and stderr, not their contents.
+Module and async cases also have the outcome `fixture_failure` at this time.
+The metadata parser accepts only part of the Test262 format.
+An unsupported metadata form has the outcome `fixture_failure`.
+The runner does not yet produce an aggregate or a complete provenance record.
 
 `xtask/compat/pins.toml` pins the release references and corpus revisions.
 Run `cargo xtask compat-pins --check` to validate the embedded manifest offline.
