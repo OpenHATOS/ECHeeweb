@@ -87,3 +87,25 @@ do not agree. Read its output to find the missing or stale entry.
 
 - Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 - Report security problems privately, as described in [SECURITY.md](SECURITY.md).
+
+### JavaScript engine source references
+
+V8 and SpiderMonkey are optional source references. Regular ECHeeweb
+builds and tests do not need these submodules.
+
+Use the pinned V8 source in `references/v8`.
+
+```sh
+git submodule update --init --depth 1 -- references/v8
+```
+
+Use the pinned SpiderMonkey source in `references/firefox/js/src`.
+Mozilla publishes this source in the Firefox repository.
+
+```sh
+git submodule update --init --depth 1 --filter=blob:none -- references/firefox
+git -C references/firefox sparse-checkout set js/src
+```
+
+The sparse checkout limits the files on disk after initialization. The
+Firefox submodule still points to the complete upstream repository.
