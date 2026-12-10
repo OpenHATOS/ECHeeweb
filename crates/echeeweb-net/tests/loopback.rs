@@ -351,3 +351,67 @@ async fn blocklist_can_be_turned_off() {
     let r = client.get(url(&server, "/go")).await.unwrap();
     assert_eq!(r.body.as_ref(), b"ok");
 }
+
+#[tokio::test]
+async fn anonymous_resources_ignore_the_cookie_jar() {
+    let server = serve(HashMap::from([
+        (
+            "/initial",
+            Some(response(
+                "200 OK",
+                &[("Set-Cookie", "first=1; Path=/")],
+                b"",
+            )),
+        ),
+        (
+            "/anonymous",
+            Some(response(
+                "200 OK",
+                &[("Set-Cookie", "ignored=1; Path=/")],
+                b"",
+            )),
+        ),
+        ("/next", Some(response("200 OK", &[], b""))),
+    ]))
+    .await;
+    let client = Client::new().unwrap();
+    client.get(url(&server, "/initial")).await.unwrap();
+    client
+        .get_anonymous(url(&server, "/anonymous"))
+        .await
+        .unwrap();
+    client.get(url(&server, "/next")).await.unwrap();
+    let requests = server.seen.lock().unwrap();
+    assert!(!requests[1].contains("cookie:"));
+    assert!(requests[2].contains("cookie: first=1"));
+    assert!(!requests[2].contains("ignored="));
+}
+
+#[tokio::test]
+async fn decodes_zstd_and_checks_the_output_limit() {
+    use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+
+    let body = vec![b'a'; 8_192];
+    let compressed = compress_to_vec(&body[..], CompressionLevel::Fastest);
+    let server = serve(HashMap::from([(
+        "/zstd",
+        Some(response(
+            "200 OK",
+            &[("Content-Encoding", "zstd")],
+            &compressed,
+        )),
+    )]))
+    .await;
+    let target = url(&server, "/zstd");
+    let response = Client::new().unwrap().get(target.clone()).await.unwrap();
+    assert_eq!(&response.body[..], body);
+    let limited = Client::with_limits(Limits {
+        max_body_bytes: 4_096,
+        ..Limits::default()
+    })
+    .unwrap();
+    assert!(matches!(
+        limited.get(target).await,
+        Err(NetError::BodyTooLarge)
+    ));
+}

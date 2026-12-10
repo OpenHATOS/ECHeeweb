@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 rust-version = "1.91.0"
-name = "echeeweb-boa_engine"
+name = "echeewb_engine"
 version = "0.22.0"
 publish = false
 authors = ["boa-dev"]
@@ -178,8 +178,8 @@ version = "~0.22.0"
 version = "~0.22.0"
 
 [dependencies.boa_parser]
-package = "echeeweb-boa_parser"
-path = "../echeeweb-boa_parser"
+package = "echeeweb_parser"
+path = "../echeeweb_parser"
 version = "=0.22.0"
 
 [dependencies.boa_string]

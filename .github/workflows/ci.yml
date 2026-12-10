@@ -55,6 +55,20 @@ jobs:
         with:
           command: check
 
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint the shell scripts
+        run: git ls-files -z '*.sh' | xargs -0 --no-run-if-empty shellcheck
+
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -87,5 +101,5 @@ jobs:
       - name: Add the musl target
         run: rustup target add x86_64-unknown-linux-musl
 
-      - name: Build the shipped crates
-        run: cargo build --workspace --exclude xtask --target x86_64-unknown-linux-musl
+      - name: Build the display-free browser
+        run: cargo build --locked -p echeeweb --no-default-features --target x86_64-unknown-linux-musl

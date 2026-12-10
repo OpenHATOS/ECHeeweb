@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-ECHeeweb is a free web browser. It is open source. It protects your privacy and security by default. It gives website developers tools to inspect and debug their sites. It gives test engineers automation tools. It works with Playwright.
+ECHeeweb is a free web browser. It is open source. It protects your privacy and security by default. It gives website developers tools to inspect and debug their sites. It gives test engineers automation tools. Playwright compatibility is planned.
 
 :::caution
 ECHeeweb is in early development. The browser is not ready for use.
@@ -13,7 +13,7 @@ ECHeeweb is in early development. The browser is not ready for use.
 
 ## Platforms
 
-HATOS is the first platform for ECHeeweb. Linux, Windows and macOS are also supported.
+HATOS is the first platform for ECHeeweb. The workstation preview runs on x86-64 Linux.
 
 ## Who it is for
 

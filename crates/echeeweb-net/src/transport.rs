@@ -20,7 +20,7 @@ use url::Url;
 use crate::client::NetError;
 
 pub(crate) const USER_AGENT: &str = "ECHeeweb/0.1";
-pub(crate) const ACCEPT_ENCODING: &str = "gzip, deflate, br";
+pub(crate) const ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
 
 /// Builds the TLS client configuration. It offers `h2` and `http/1.1`.
 pub(crate) fn tls_config() -> Result<Arc<ClientConfig>, NetError> {

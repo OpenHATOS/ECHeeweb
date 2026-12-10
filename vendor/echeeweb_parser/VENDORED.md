@@ -1,9 +1,9 @@
-# echeeweb-boa_parser: vendored copy of boa_parser 0.22.0
+# echeeweb_parser: ECHeeweb fork of boa_parser
 
-This folder is a copy of the crate `boa_parser` 0.22.0 from crates.io, with a
-small change. It is not ECHeeweb code. It keeps its own license:
-`Unlicense OR MIT` (see `LICENSE-MIT` and `LICENSE-UNLICENSE`, from the
-Boa repository at the release commit).
+ECHeeweb maintains this fork of `boa_parser` 0.22.0.
+The [Boa project](https://github.com/boa-dev/boa) and its contributors
+wrote the original code. The fork retains the original license
+(`Unlicense OR MIT`) and the upstream license files.
 
 | Item | Value |
 |---|---|
@@ -11,7 +11,7 @@ Boa repository at the release commit).
 | Source repository | <https://github.com/boa-dev/boa>, commit `337a3668a0dc86dd401ea20906e782249a64a228` (see `.cargo_vcs_info.json`) |
 | SHA-256 of the `.crate` file | `641e81b3c8cbb7a2140547fb3ea534e9edf210b4e8c920b5fa864a919e11fbcf` (the same as the crates.io index) |
 | Vendored | 2026-12-10 |
-| Package name | `echeeweb-boa_parser`. The library name stays `boa_parser`, so code and the Boa macros use the same paths. |
+| Package name | `echeeweb_parser`. The library name stays `boa_parser`, so code and the Boa macros use the same paths. |
 
 ## Why
 
@@ -32,7 +32,7 @@ the license files and this file are added.
  edition = "2024"
  rust-version = "1.91.0"
 -name = "boa_parser"
-+name = "echeeweb-boa_parser"
++name = "echeeweb_parser"
  version = "0.22.0"
 +publish = false
  authors = ["boa-dev"]
@@ -55,3 +55,9 @@ the license files and this file are added.
 2. Unpack it into this folder in place of the old files.
 3. Make the changes again, or remove the vendored copy if upstream no
    longer needs them. Update this file.
+
+## Syntax nesting limit
+
+ECHeeweb counts nested assignment expressions and statements in the parser cursor.
+These grammar entry points report a parse error when they reach the nesting limit.
+SpiderMonkey's frontend recursion checks informed this change. See [Firefox Source Docs](https://source.firefox.dev/docs/js/) and [Mozilla bug 2093679](https://bugzilla.mozilla.org/show_bug.cgi?id=2093679).

@@ -46,7 +46,7 @@ const ALLOWED_INTERNAL: &[(&str, &[&str])] = &[
 ];
 
 /// Third-party crate families that only one ECHeeweb crate may use directly.
-/// The vendored copies (`echeeweb-<name>`, ADR-0010) belong to the same family.
+/// ECHeeweb's Boa forks belong to the same family as the upstream packages.
 const OWNED_FAMILIES: &[(&str, &str, &str)] = &[
     ("blitz-", "echeeweb-engine", "RFC-0001-R2, ADR-0007"),
     (
@@ -55,11 +55,8 @@ const OWNED_FAMILIES: &[(&str, &str, &str)] = &[
         "RFC-0001-R2, ADR-0007, ADR-0010",
     ),
     ("boa_", "echeeweb-js", "RFC-0001-R4, ADR-0009"),
-    (
-        "echeeweb-boa_",
-        "echeeweb-js",
-        "RFC-0001-R4, ADR-0009, ADR-0010",
-    ),
+    ("echeewb_engine", "echeeweb-js", "RFC-0001-R4, ADR-0009"),
+    ("echeeweb_parser", "echeeweb-js", "RFC-0001-R4, ADR-0009"),
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -241,12 +238,13 @@ mod tests {
     }
 
     #[test]
-    fn vendored_boa_only_in_js() {
-        let m = ws(&[
-            ("echeeweb-js", &["echeeweb-boa_engine"]),
-            ("echeeweb-net", &["echeeweb-boa_parser"]),
-        ]);
-        assert!(matches!(&check(&m)[..], [Problem::Owned { from, .. }] if from == "echeeweb-net"));
+    fn boa_forks_only_in_js() {
+        for package in ["echeewb_engine", "echeeweb_parser"] {
+            assert!(check(&ws(&[("echeeweb-js", &[package])])).is_empty());
+            let m = ws(&[("echeeweb-net", &[package])]);
+            assert!(matches!(&check(&m)[..], [Problem::Owned { from, to, .. }]
+                    if from == "echeeweb-net" && to == package));
+        }
     }
 
     #[test]
