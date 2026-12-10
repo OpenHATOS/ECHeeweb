@@ -45,7 +45,12 @@ cargo test --workspace
 cargo deny check
 cargo xtask native-check
 cargo xtask native-report --check
+git ls-files -z '*.sh' | xargs -0 shellcheck
 ```
+
+If you have [just](https://just.systems/) installed, `just check` runs all of
+these checks. Run `just` to list the other recipes. The shell script check
+needs [ShellCheck](https://www.shellcheck.net/): `sudo dnf install ShellCheck`.
 
 If you change the documentation website, also run:
 

@@ -12,6 +12,8 @@ All notable changes to ECHeeweb are recorded in this file. The format follows
 - `echeeweb --screenshot URL OUT.png` renders a page without a window.
 - `scripts/window-screenshot.sh` captures the real window in a private
   headless Weston compositor.
+- `justfile` with recipes for the CI checks, including ShellCheck.
+- ShellCheck job in continuous integration.
 - Crates `echeeweb-core`, `echeeweb-net`, `echeeweb-engine` and `echeeweb-js`.
 - Pure-Rust HTTP/1.1 and HTTP/2 client with `rustls` and `rustls-rustcrypto`,
   and gzip, deflate, Brotli and zstd decoding.
