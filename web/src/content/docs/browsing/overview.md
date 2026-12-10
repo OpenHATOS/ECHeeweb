@@ -25,3 +25,5 @@ Page resources such as images use no cookies. The browser sends no telemetry.
 
 To enable experimental JavaScript for the session, start with `--javascript`.
 The preview runs classic scripts with a small DOM API.
+
+The browser follows immediate HTML refresh redirects to HTTP and HTTPS pages.

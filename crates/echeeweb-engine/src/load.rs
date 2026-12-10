@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+use blitz_dom::DocumentConfig;
+use blitz_html::HtmlDocument;
 use blitz_traits::net::{NetHandler, NetProvider, Request};
 use echeeweb_net::{Client, NetError, Options};
 use parley::FontContext;
@@ -76,31 +78,42 @@ impl Session {
                 html: format!("<!doctype html><title>ECHeeweb</title>{body}"),
             });
         }
-        let response = self
-            .client
-            .get(url)
-            .await
-            .inspect_err(|err| self.count_blocked(err))?;
-        let content_type = response
-            .header(http::header::CONTENT_TYPE)
-            .unwrap_or_default();
-        let charset = content_type
-            .split(';')
-            .skip(1)
-            .find_map(|part| part.trim().strip_prefix("charset="));
-        let html = match charset
-            .map(|name| name.trim_matches('"').to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("iso-8859-1" | "latin1" | "windows-1252") => {
-                response.body.iter().map(|&byte| char::from(byte)).collect()
+        let mut url = url;
+        for remaining in (0..=10).rev() {
+            let response = self
+                .client
+                .get(url.clone())
+                .await
+                .inspect_err(|err| self.count_blocked(err))?;
+            let content_type = response
+                .header(http::header::CONTENT_TYPE)
+                .unwrap_or_default();
+            let charset = content_type
+                .split(';')
+                .skip(1)
+                .find_map(|part| part.trim().strip_prefix("charset="));
+            let html = match charset
+                .map(|name| name.trim_matches('"').to_ascii_lowercase())
+                .as_deref()
+            {
+                Some("iso-8859-1" | "latin1" | "windows-1252") => {
+                    response.body.iter().map(|&byte| char::from(byte)).collect()
+                }
+                _ => String::from_utf8_lossy(&response.body).into_owned(),
+            };
+            if let Some(target) = immediate_refresh(&html, &response.url, self.javascript) {
+                if remaining == 0 || target == response.url {
+                    return Err(NetError::TooManyRedirects);
+                }
+                url = target;
+                continue;
             }
-            _ => String::from_utf8_lossy(&response.body).into_owned(),
-        };
-        Ok(Document {
-            url: response.url,
-            html,
-        })
+            return Ok(Document {
+                url: response.url,
+                html,
+            });
+        }
+        Err(NetError::TooManyRedirects)
     }
 
     pub(crate) async fn script_source(&self, url: Url) -> Result<String, String> {
@@ -135,6 +148,79 @@ impl Session {
                     ),
                 }
             }
+        }
+    }
+}
+
+// Detect immediate refreshes before the page starts any subresource loads.
+fn immediate_refresh(html: &str, url: &Url, javascript: bool) -> Option<Url> {
+    if !html
+        .as_bytes()
+        .windows(7)
+        .any(|bytes| bytes.eq_ignore_ascii_case(b"refresh"))
+    {
+        return None;
+    }
+    let document = HtmlDocument::from_html(html, DocumentConfig::default());
+    let selector = if javascript {
+        "meta[http-equiv='refresh' i]:not(noscript *)"
+    } else {
+        "meta[http-equiv='refresh' i]"
+    };
+    for id in document.query_selector_all(selector).ok()? {
+        let Some(content) = document
+            .get_node(id)
+            .and_then(|node| node.element_data())
+            .and_then(|element| element.attr(blitz_dom::local_name!("content")))
+        else {
+            continue;
+        };
+        let Some((delay, directive)) = content.split_once(';') else {
+            continue;
+        };
+        if delay.trim().parse::<u32>() != Ok(0) {
+            continue;
+        }
+        let Some((name, target)) = directive.split_once('=') else {
+            continue;
+        };
+        if !name.trim().eq_ignore_ascii_case("url") {
+            continue;
+        }
+        let target = target.trim().trim_matches(['\'', '"']);
+        if target.is_empty() {
+            continue;
+        }
+        if let Ok(target) = url.join(target)
+            && matches!(target.scheme(), "http" | "https")
+        {
+            return Some(target);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    #[test]
+    fn follows_noscript_refresh_only_when_scripts_are_off() {
+        let url = Url::parse("https://example.test/start").unwrap();
+        let html = r#"<noscript><meta content="0; URL='/next?a=1&amp;b=2'" http-equiv="REFRESH"></noscript>"#;
+        assert_eq!(
+            immediate_refresh(html, &url, false).unwrap().as_str(),
+            "https://example.test/next?a=1&b=2"
+        );
+        assert!(immediate_refresh(html, &url, true).is_none());
+    }
+
+    #[test]
+    fn ignores_delayed_refreshes_and_non_web_targets() {
+        let url = Url::parse("https://example.test/start").unwrap();
+        for content in ["5;url=/next", "0;url=file:///tmp/test"] {
+            let html = format!(r#"<meta http-equiv="refresh" content="{content}">"#);
+            assert!(immediate_refresh(&html, &url, false).is_none());
         }
     }
 }
