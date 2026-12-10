@@ -1,69 +1,215 @@
-//! ECHeeweb: a free, open-source, private web browser.
-//!
-//! Usage:
-//!   echeeweb [URL]                       open the browser window
-//!   echeeweb --screenshot URL OUT [W H [SCROLL_Y]]
-//!                                        load URL without a window, write a PNG, exit
-//!   echeeweb --version
+//! Workstation window and display-free command-line browser.
 
+#[cfg(feature = "gui")]
 mod app;
-mod loader;
 
-use std::path::Path;
-use std::process::ExitCode;
-use std::time::Duration;
+use std::{path::PathBuf, process::ExitCode, time::Duration};
 
-use echeeweb_core::{PrivacySettings, normalize_url_input};
-use echeeweb_engine::fonts;
-use echeeweb_net::NetClient;
+use echeeweb_engine::{Session, build_font_context, build_page, settle};
+use url::Url;
+
+const HELP: &str = "Usage: echeeweb [URL]\n       echeeweb --headless [--javascript] [--no-tracker-blocking] [--window-size W,H] [--screenshot FILE] [--dump-dom] URL\n       echeeweb --headless --bidi PORT\n       echeeweb --headless --mcp-stdio [--mcp-allow-script]";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("--version" | "-V") => {
-            println!("echeeweb {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
+    match run(std::env::args().skip(1).collect()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err((code, error)) => {
+            eprintln!("echeeweb: {error}");
+            ExitCode::from(code)
         }
-        Some("--screenshot") => {
-            let (Some(url), Some(out)) = (args.get(1), args.get(2)) else {
-                eprintln!("usage: echeeweb --screenshot URL OUT.png [WIDTH HEIGHT [SCROLL_Y]]");
-                return ExitCode::from(2);
-            };
-            let width = args.get(3).and_then(|v| v.parse().ok()).unwrap_or(1280);
-            let height = args.get(4).and_then(|v| v.parse().ok()).unwrap_or(900);
-            let scroll = args.get(5).and_then(|v| v.parse().ok()).unwrap_or(0.0);
-            match screenshot(url, Path::new(out), width, height, scroll) {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(err) => {
-                    eprintln!("echeeweb: {err}");
-                    ExitCode::FAILURE
-                }
-            }
-        }
-        Some(flag) if flag.starts_with("--") => {
-            eprintln!("echeeweb: unknown option {flag}");
-            ExitCode::from(2)
-        }
-        _ => match run_window(args.first().cloned()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(err) => {
-                eprintln!("echeeweb: {err}");
-                ExitCode::FAILURE
-            }
-        },
     }
 }
 
-fn run_window(start_url: Option<String>) -> Result<(), String> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
+fn run(args: Vec<String>) -> Result<(), (u8, String)> {
+    match args.as_slice() {
+        [] => return run_window(None, false).map_err(|error| (1, error)),
+        [flag] if matches!(flag.as_str(), "--version" | "-V") => {
+            println!("echeeweb {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        [flag] if matches!(flag.as_str(), "--help" | "-h") => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        [mode, flag, port] if mode == "--headless" && flag == "--bidi" => {
+            let port = port
+                .parse::<u16>()
+                .map_err(|_| (1, "Invalid loopback port".into()))?;
+            return runtime()
+                .and_then(|runtime| runtime.block_on(echeeweb_bidi::serve(port)))
+                .map_err(|error| (1, error));
+        }
+        [mode, flag] | [mode, flag, _] if mode == "--headless" && flag == "--mcp-stdio" => {
+            let allow_script = match args.get(2).map(String::as_str) {
+                None => false,
+                Some("--mcp-allow-script") => true,
+                _ => return Err((1, HELP.into())),
+            };
+            return runtime()
+                .and_then(|runtime| runtime.block_on(echeeweb_mcp::serve(allow_script)))
+                .map_err(|error| (1, error));
+        }
+        [flag] | [flag, _] if flag == "--javascript" => {
+            if args.get(1).is_some_and(|value| value.starts_with('-')) {
+                return Err((1, HELP.into()));
+            }
+            return run_window(args.get(1).cloned(), true).map_err(|error| (1, error));
+        }
+        [url] if !url.starts_with('-') => {
+            return run_window(Some(url.clone()), false).map_err(|error| (1, error));
+        }
+        _ => {}
+    }
+
+    let mut options = Capture::default();
+    let usage = || (1, HELP.to_owned());
+    let mut args = args.into_iter();
+    match args.next().as_deref() {
+        Some("--headless") => {
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--screenshot" if options.output.is_none() => {
+                        options.output = Some(args.next().ok_or_else(usage)?.into())
+                    }
+                    "--dump-dom" => options.dump = true,
+                    "--javascript" => options.javascript = true,
+                    "--no-tracker-blocking" => options.block_trackers = false,
+                    "--window-size" => {
+                        let size = args.next().ok_or_else(usage)?;
+                        let (width, height) = size.split_once(',').ok_or_else(usage)?;
+                        options.width = width.parse().map_err(|_| usage())?;
+                        options.height = height.parse().map_err(|_| usage())?;
+                    }
+                    _ if !arg.starts_with('-') && options.url.is_empty() => options.url = arg,
+                    _ => return Err(usage()),
+                }
+            }
+        }
+        Some("--screenshot") => {
+            options.url = args.next().ok_or_else(usage)?;
+            options.output = Some(args.next().ok_or_else(usage)?.into());
+            if let Some(width) = args.next() {
+                options.width = width.parse().map_err(|_| usage())?;
+                options.height = args
+                    .next()
+                    .ok_or_else(usage)?
+                    .parse()
+                    .map_err(|_| usage())?;
+                if let Some(scroll) = args.next() {
+                    options.scroll = scroll.parse().map_err(|_| usage())?;
+                }
+            }
+            if args.next().is_some() {
+                return Err(usage());
+            }
+        }
+        _ => return Err(usage()),
+    }
+    if options.url.is_empty()
+        || !(1..=4096).contains(&options.width)
+        || !(1..=4096).contains(&options.height)
+        || !options.scroll.is_finite()
+    {
+        return Err(usage());
+    }
+    options.run()
+}
+
+fn normalize_url_input(raw: &str) -> Result<Url, url::ParseError> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw == "about:blank" {
+        return Url::parse("echeeweb://newtab");
+    }
+    if let Some(host) = raw.strip_prefix("//") {
+        return Url::parse(&format!("https://{host}"));
+    }
+    if raw.contains("://") || raw.starts_with("data:") {
+        return Url::parse(raw);
+    }
+    Url::parse(&format!("https://{raw}"))
+}
+
+struct Capture {
+    url: String,
+    output: Option<PathBuf>,
+    dump: bool,
+    javascript: bool,
+    block_trackers: bool,
+    width: u32,
+    height: u32,
+    scroll: f64,
+}
+
+impl Default for Capture {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            output: None,
+            dump: false,
+            javascript: false,
+            block_trackers: true,
+            width: 1280,
+            height: 900,
+            scroll: 0.0,
+        }
+    }
+}
+
+impl Capture {
+    fn run(self) -> Result<(), (u8, String)> {
+        let url = normalize_url_input(&self.url).map_err(|error| (1, error.to_string()))?;
+        let runtime = runtime().map_err(|error| (1, error))?;
+        let session = Session::new(runtime.handle().clone(), self.block_trackers)
+            .map_err(|error| (2, error.to_string()))?
+            .with_javascript(self.javascript);
+        runtime.block_on(async {
+            let timeout = Duration::from_secs(30);
+            let document = tokio::time::timeout(timeout, session.load(url))
+                .await
+                .map_err(|error| (3, error.to_string()))?
+                .map_err(|error| (2, error.to_string()))?;
+            let mut page = build_page(
+                &document,
+                &session,
+                build_font_context(),
+                self.width,
+                self.height,
+                1.0,
+            )
+            .await;
+            settle(&mut page, timeout)
+                .await
+                .map_err(|error| (3, error.to_string()))?;
+            if self.scroll != 0.0 {
+                page.scroll_by(0.0, self.scroll);
+            }
+            if let Some(output) = self.output {
+                page.save_png(&output)
+                    .map_err(|error| (1, error.to_string()))?;
+            }
+            if self.dump {
+                println!("{}", page.dump_dom());
+            }
+            Ok(())
+        })
+    }
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
         .enable_all()
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(feature = "gui")]
+fn run_window(start_url: Option<String>, javascript: bool) -> Result<(), String> {
+    let runtime = runtime()?;
     let handle = runtime.handle().clone();
-    // The runtime must outlive the window, because pages spawn fetches on it.
     let _guard = runtime.enter();
     iced::application(
-        move || app::Browser::boot(handle.clone(), start_url.clone()),
+        move || app::Browser::boot(handle.clone(), start_url.clone(), javascript),
         app::Browser::update,
         app::Browser::view,
     )
@@ -72,46 +218,10 @@ fn run_window(start_url: Option<String>) -> Result<(), String> {
     .subscription(app::Browser::subscription)
     .window_size(iced::Size::new(1280.0, 900.0))
     .run()
-    .map_err(|e| e.to_string())
+    .map_err(|error| error.to_string())
 }
 
-fn screenshot(
-    raw_url: &str,
-    out: &Path,
-    width: u32,
-    height: u32,
-    scroll_y: f64,
-) -> Result<(), String> {
-    let url = normalize_url_input(raw_url).map_err(|e| e.to_string())?;
-    let settings = PrivacySettings::default();
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())?;
-    let client = NetClient::new(rt.handle().clone(), &settings).map_err(|e| e.to_string())?;
-    rt.block_on(async {
-        let doc = loader::fetch_document(client.clone(), settings.clone(), url).await;
-        let mut page = loader::build_page(
-            &doc,
-            &client,
-            &settings,
-            fonts::build_font_context(),
-            width,
-            height,
-            1.0,
-        );
-        loader::settle(&mut page, Duration::from_secs(30)).await;
-        if scroll_y > 0.0 {
-            page.scroll_by(0.0, scroll_y);
-            page.poll_and_resolve();
-        }
-        eprintln!(
-            "loaded {} title={:?} blocked_trackers={} js={}",
-            doc.url,
-            page.title(),
-            client.blocked_count(),
-            page.js_backend_name()
-        );
-        page.save_png(out).map_err(|e| e.to_string())
-    })
+#[cfg(not(feature = "gui"))]
+fn run_window(_: Option<String>, _: bool) -> Result<(), String> {
+    Err("This build requires --headless".into())
 }

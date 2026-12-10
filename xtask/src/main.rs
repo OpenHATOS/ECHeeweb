@@ -8,6 +8,7 @@ mod check;
 mod model;
 mod register;
 mod report;
+mod rules;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,8 +22,9 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("native-check") => native_check(),
         Some("native-report") => native_report(args.get(1).map(String::as_str) == Some("--check")),
+        Some("crate-rules") => crate_rules(),
         _ => {
-            eprintln!("usage: cargo xtask native-check | native-report [--check]");
+            eprintln!("usage: cargo xtask native-check | native-report [--check] | crate-rules");
             ExitCode::from(2)
         }
     }
@@ -78,6 +80,32 @@ fn native_check() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         println!("native-check: {} problem(s)", problems.len());
+        ExitCode::FAILURE
+    }
+}
+
+/// Check the crate structure and dependency rules of RFC-0001.
+fn crate_rules() -> ExitCode {
+    let meta = match cargo_metadata::MetadataCommand::new()
+        .manifest_path(workspace_root().join("Cargo.toml"))
+        .no_deps()
+        .exec()
+    {
+        Ok(meta) => meta,
+        Err(err) => {
+            eprintln!("cargo metadata failed: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let problems = rules::check(&rules::members(&meta));
+    for p in &problems {
+        println!("{p}");
+    }
+    if problems.is_empty() {
+        println!("crate-rules: ok ({} crates)", rules::REQUIRED.len());
+        ExitCode::SUCCESS
+    } else {
+        println!("crate-rules: {} problem(s)", problems.len());
         ExitCode::FAILURE
     }
 }

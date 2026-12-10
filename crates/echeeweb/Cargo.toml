@@ -10,13 +10,15 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = ["gui"]
+gui = ["dep:iced", "dep:parley"]
+
 [dependencies]
-echeeweb-core = { version = "0.1.0", path = "../echeeweb-core" }
 echeeweb-engine = { version = "0.1.0", path = "../echeeweb-engine" }
-echeeweb-net = { version = "0.1.0", path = "../echeeweb-net" }
-blitz-traits = "0.3.0-beta.7"
-parley = { version = "0.14", default-features = false, features = ["std"] }
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "x11", "tokio", "image-without-codecs", "crisp", "web-colors", "fira-sans"] }
-image = { version = "0.25", default-features = false, features = ["png"] }
+echeeweb-bidi = { path = "../echeeweb-bidi", version = "0.1.0" }
+echeeweb-mcp = { path = "../echeeweb-mcp", version = "0.1.0" }
+parley = { optional = true, version = "0.14", default-features = false, features = ["std"] }
+iced = { optional = true, version = "0.14", default-features = false, features = ["tiny-skia", "wayland", "x11", "tokio", "image-without-codecs", "crisp", "web-colors", "fira-sans"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 url = "2"

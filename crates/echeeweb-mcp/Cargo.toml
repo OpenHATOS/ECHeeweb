@@ -1,0 +1,17 @@
+[package]
+name = "echeeweb-mcp"
+description = "MCP server of ECHeeweb on stdio (off by default)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = "0.22"
+echeeweb-engine = { path = "../echeeweb-engine", version = "0.1.0" }
+serde_json = "1"
+tokio = { version = "1", features = ["rt"] }

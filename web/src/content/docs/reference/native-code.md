@@ -12,14 +12,14 @@ ECHeeweb is written in Rust. This page lists each native (non-Rust) part of the 
 
 | ID | Crate | Versions | Kind | Platforms | Reason | Issue |
 |----|-------|----------|------|-----------|--------|-------|
-| NX-0001 | wayland-sys | >=0.31, <0.32 | platform-api | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Linux Wayland client library loader used at run time by iced/winit. | none |
-| NX-0002 | wayland-backend | >=0.3, <0.4 | platform-api | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Linux Wayland protocol backend used by iced/winit. | none |
-| NX-0003 | smithay-client-toolkit | >=0.19, <0.21 | platform-api | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Wayland desktop shell toolkit used by iced/winit on Linux. | none |
-| NX-0004 | tiny-xlib | >=0.2, <0.3 | platform-api | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Runtime dlopen loader for Xlib used by iced/softbuffer on X11 desktops. | none |
-| NX-0005 | x11-dl | >=2, <3 | platform-api | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Runtime dlopen loader for X11 client libraries used by winit on X11 desktops. | none |
-| NX-0006 | windows-sys | >=0.52, <0.62 | platform-api | x86_64-pc-windows-msvc, aarch64-pc-windows-msvc | Windows OS API bindings and import libraries. | none |
-| NX-0007 | core-foundation-sys | >=0.8, <0.9 | platform-api | x86_64-apple-darwin, aarch64-apple-darwin | macOS CoreFoundation system framework bindings. | none |
-| NX-0008 | objc-sys | >=0.3, <0.4 | platform-api | x86_64-apple-darwin, aarch64-apple-darwin | macOS Objective-C runtime bindings for AppKit windowing. | none |
+| NX-0001 | windows-sys | >=0.52, <0.62 | platform-api | x86_64-pc-windows-msvc, aarch64-pc-windows-msvc | Windows system DLL import library. Tokio and the window backend use it on Windows. It is not part of the HATOS build. | none |
+| NX-0002 | wayland-sys | >=0.31, <0.32 | platform-api | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Linux Wayland client library loader used at run time by iced/winit. | none |
+| NX-0003 | wayland-backend | >=0.3, <0.4 | platform-api | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Linux Wayland protocol backend used by iced/winit. | none |
+| NX-0005 | tiny-xlib | >=0.2, <0.3 | platform-api | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Runtime dlopen loader for Xlib used by iced/softbuffer on X11 desktops. | none |
+| NX-0006 | x11-dl | >=2, <3 | platform-api | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Runtime dlopen loader for X11 client libraries used by winit on X11 desktops. | none |
+| NX-0008 | core-foundation-sys | >=0.8, <0.9 | platform-api | x86_64-apple-darwin, aarch64-apple-darwin | macOS CoreFoundation system framework bindings. | none |
+| NX-0009 | objc-sys | >=0.3, <0.4 | platform-api | x86_64-apple-darwin, aarch64-apple-darwin | macOS Objective-C runtime bindings for AppKit windowing. | none |
+| NX-0010 | xkbcommon-dl | ^0.4 | system-lib | x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, x86_64-unknown-linux-musl, aarch64-unknown-linux-musl | Winit loads libxkbcommon at run time for Linux keyboard layout and compose handling. The headless-only build excludes it. | [issue](https://github.com/OpenHATOS/ECHeeweb/issues/72) |
 
 ## Not native
 

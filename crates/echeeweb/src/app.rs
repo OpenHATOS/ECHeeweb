@@ -2,9 +2,8 @@
 
 use std::time::Duration;
 
-use echeeweb_core::{HistoryStack, PrivacySettings, normalize_url_input};
-use echeeweb_engine::{WebPage, fonts};
-use echeeweb_net::NetClient;
+use crate::normalize_url_input;
+use echeeweb_engine::{Context, Document, HistoryStack, PageCommand, Session, build_font_context};
 use iced::keyboard::{self, key};
 use iced::widget::{
     Column, Row, Space, button, container, image, mouse_area, operation, text, text_input,
@@ -12,8 +11,6 @@ use iced::widget::{
 use iced::{Element, Length, Point, Size, Subscription, Task, Theme, mouse, time, window};
 use parley::FontContext;
 use url::Url;
-
-use crate::loader::{self, Document};
 
 const TAB_BAR_H: f32 = 38.0;
 const TOOLBAR_H: f32 = 46.0;
@@ -27,7 +24,9 @@ struct Tab {
     nonce: u64,
     title: String,
     history: HistoryStack,
-    page: Option<WebPage>,
+    context: Context,
+    pending_document: Option<(Box<Document>, u64, bool)>,
+    pending_load: Option<iced::task::Handle>,
     frame: Option<image::Handle>,
     loading: bool,
     hover_link: Option<String>,
@@ -35,13 +34,15 @@ struct Tab {
 }
 
 impl Tab {
-    fn new(id: u64) -> Self {
+    fn new(id: u64, context: Context) -> Self {
         Self {
             id,
             nonce: 0,
             title: "New tab".to_string(),
             history: HistoryStack::new(),
-            page: None,
+            context,
+            pending_document: None,
+            pending_load: None,
             frame: None,
             loading: false,
             hover_link: None,
@@ -49,11 +50,17 @@ impl Tab {
         }
     }
 
-    fn refresh_frame(&mut self) {
-        if let Some(page) = self.page.as_mut() {
-            let (w, h) = page.dimensions();
-            let rgba = page.render_rgba().to_vec();
-            self.frame = Some(image::Handle::from_rgba(w, h, rgba));
+    fn send(&self, command: PageCommand) {
+        let _ = self.context.send(command);
+    }
+
+    fn submit_pending(&mut self) {
+        if let Some((document, nonce, push)) = self.pending_document.take()
+            && let Err(std::sync::mpsc::TrySendError::Full(PageCommand::Navigate(doc, nonce, push))) =
+                self.context
+                    .send(PageCommand::Navigate(document, nonce, push))
+        {
+            self.pending_document = Some((doc, nonce, push));
         }
     }
 }
@@ -86,8 +93,7 @@ pub enum Message {
 }
 
 pub struct Browser {
-    client: NetClient,
-    settings: PrivacySettings,
+    session: Session,
     font_ctx: FontContext,
     tabs: Vec<Tab>,
     active: usize,
@@ -97,7 +103,7 @@ pub struct Browser {
     address_focused: bool,
     /// Opt-in smoke test: save the first tab's frame to this PNG and exit.
     smoke_png: Option<std::path::PathBuf>,
-    ticks_since_load: u32,
+    waiting_for_smoke: bool,
 }
 
 fn address_id() -> iced::widget::Id {
@@ -108,13 +114,14 @@ impl Browser {
     pub fn boot(
         runtime: tokio::runtime::Handle,
         start_url: Option<String>,
+        javascript: bool,
     ) -> (Self, Task<Message>) {
-        let settings = PrivacySettings::default();
-        let client = NetClient::new(runtime, &settings).expect("create the pure-Rust TLS client");
+        let session = Session::new(runtime, true)
+            .expect("create the pure-Rust TLS client")
+            .with_javascript(javascript);
         let mut browser = Self {
-            client,
-            settings,
-            font_ctx: fonts::build_font_context(),
+            session,
+            font_ctx: build_font_context(),
             tabs: Vec::new(),
             active: 0,
             next_id: 1,
@@ -122,7 +129,7 @@ impl Browser {
             address: String::new(),
             address_focused: false,
             smoke_png: std::env::var_os("ECHEEWEB_SMOKE_PNG").map(std::path::PathBuf::from),
-            ticks_since_load: 0,
+            waiting_for_smoke: false,
         };
         let url = start_url
             .and_then(|raw| normalize_url_input(&raw).ok())
@@ -132,8 +139,8 @@ impl Browser {
     }
 
     fn viewport(&self) -> (u32, u32) {
-        let w = self.window.width.max(64.0) as u32;
-        let h = (self.window.height - CHROME_H).max(64.0) as u32;
+        let w = self.window.width.clamp(64.0, 4096.0) as u32;
+        let h = (self.window.height - CHROME_H).clamp(64.0, 4096.0) as u32;
         (w, h)
     }
 
@@ -142,35 +149,50 @@ impl Browser {
     }
 
     fn open_tab(&mut self, url: Url) -> Task<Message> {
+        if self.tabs.len() >= 16 {
+            return Task::none();
+        }
+        let context =
+            match Context::spawn(self.session.clone(), self.font_ctx.clone(), self.viewport()) {
+                Ok(context) => context,
+                Err(error) => {
+                    eprintln!("Cannot open tab: {error}");
+                    return Task::none();
+                }
+            };
         let id = self.next_id;
         self.next_id += 1;
-        self.tabs.push(Tab::new(id));
+        self.tabs.push(Tab::new(id, context));
         self.active = self.tabs.len() - 1;
         self.navigate(url, true)
     }
 
     fn navigate(&mut self, url: Url, push: bool) -> Task<Message> {
-        if !matches!(url.scheme(), "http" | "https" | "file" | "echeeweb") {
+        if !matches!(url.scheme(), "http" | "https" | "echeeweb") {
             return Task::none();
         }
-        let client = self.client.clone();
-        let settings = self.settings.clone();
+        let session = self.session.clone();
         self.address = url.to_string();
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return Task::none();
         };
         tab.nonce += 1;
+        tab.pending_document = None;
         tab.loading = true;
         tab.hover_link = None;
         let (tab_id, nonce) = (tab.id, tab.nonce);
-        Task::perform(loader::fetch_document(client, settings, url), move |doc| {
-            Message::Loaded {
+        let (load, handle) = Task::perform(
+            async move { session.load_for_window(url).await },
+            move |doc| Message::Loaded {
                 tab: tab_id,
                 nonce,
                 push,
                 doc,
-            }
-        })
+            },
+        )
+        .abortable();
+        tab.pending_load = Some(handle.abort_on_drop());
+        load
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -243,9 +265,6 @@ impl Browser {
                 if let Some(pos) = self.tabs.iter().position(|t| t.id == id) {
                     self.active = pos;
                     self.sync_address();
-                    if let Some(tab) = self.tab_mut() {
-                        tab.refresh_frame();
-                    }
                 }
             }
             Message::Loaded {
@@ -254,74 +273,41 @@ impl Browser {
                 push,
                 doc,
             } => {
-                let (w, h) = self.viewport();
-                let Some(pos) = self.tabs.iter().position(|t| t.id == tab) else {
-                    return Task::none();
-                };
-                if self.tabs[pos].nonce != nonce {
-                    return Task::none();
-                }
-                let page = loader::build_page(
-                    &doc,
-                    &self.client,
-                    &self.settings,
-                    self.font_ctx.clone(),
-                    w,
-                    h,
-                    1.0,
-                );
-                let title = page.title();
-                let t = &mut self.tabs[pos];
-                if push {
-                    t.history.push(doc.url.clone(), title.clone());
-                } else {
-                    t.history.set_current_title(title.clone());
-                }
-                t.title = title;
-                t.page = Some(page);
-                t.loading = false;
-                t.refresh_frame();
-                if pos == self.active && !self.address_focused {
-                    self.address = doc.url.to_string();
+                if let Some(tab) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab && t.nonce == nonce)
+                {
+                    tab.pending_load = None;
+                    tab.pending_document = Some((Box::new(doc), nonce, push));
+                    tab.submit_pending();
                 }
             }
             Message::Resized(size) => {
                 self.window = size;
                 let (w, h) = self.viewport();
-                for tab in &mut self.tabs {
-                    if let Some(page) = tab.page.as_mut() {
-                        page.resize(w, h, 1.0);
-                    }
-                }
-                if let Some(tab) = self.tab_mut() {
-                    tab.refresh_frame();
+                for tab in &self.tabs {
+                    tab.send(PageCommand::Resize(w, h));
                 }
             }
             Message::Tick => return self.tick(),
             Message::PageMove(point) => {
                 if let Some(tab) = self.tab_mut() {
                     tab.pointer = point;
-                    if let Some(page) = tab.page.as_mut() {
-                        page.handle_pointer_move(point.x, point.y);
-                        tab.hover_link = page.hovered_link(point.x, point.y);
-                    }
+                    tab.send(PageCommand::Pointer(point.x, point.y));
                 }
             }
             Message::PagePress => {
                 self.address_focused = false;
                 if let Some(tab) = self.tab_mut() {
                     let p = tab.pointer;
-                    if let Some(page) = tab.page.as_mut() {
-                        page.handle_mouse_button(p.x, p.y, true);
-                    }
+                    tab.send(PageCommand::Click(p.x, p.y, true));
                 }
             }
             Message::PageRelease => {
                 if let Some(tab) = self.tab_mut() {
                     let p = tab.pointer;
-                    if let Some(page) = tab.page.as_mut() {
-                        page.handle_mouse_button(p.x, p.y, false);
-                    }
+                    tab.send(PageCommand::Click(p.x, p.y, false));
                 }
             }
             Message::PageScroll(delta) => {
@@ -347,47 +333,49 @@ impl Browser {
     }
 
     fn scroll_active(&mut self, dx: f64, dy: f64) {
-        if let Some(tab) = self.tab_mut()
-            && let Some(page) = tab.page.as_mut()
-        {
-            page.scroll_by(dx, dy);
+        if let Some(tab) = self.tab_mut() {
+            tab.send(PageCommand::Scroll(dx, dy));
         }
     }
 
     fn tick(&mut self) -> Task<Message> {
-        if self.smoke_png.is_some() {
-            let loaded = self
-                .tabs
-                .first()
-                .is_some_and(|t| t.page.is_some() && !t.loading);
-            if loaded {
-                self.ticks_since_load += 1;
-            }
-            if self.ticks_since_load > 120 {
-                if let (Some(path), Some(page)) = (
-                    self.smoke_png.take(),
-                    self.tabs.first_mut().and_then(|t| t.page.as_mut()),
-                ) {
-                    match page.save_png(&path) {
-                        Ok(()) => {
-                            eprintln!("smoke: saved {} title={:?}", path.display(), page.title())
-                        }
-                        Err(err) => eprintln!("smoke: failed: {err}"),
-                    }
+        let mut navigate_to = None;
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            tab.submit_pending();
+            let update = tab.context.take_update();
+            if let Some((url, title, nonce, push)) = update.loaded
+                && nonce == tab.nonce
+            {
+                if push {
+                    tab.history.push(url.clone(), title.clone());
+                } else {
+                    tab.history.replace_current(url.clone(), title.clone());
                 }
+                tab.title = title;
+                tab.loading = false;
+                if index == self.active && !self.address_focused {
+                    self.address = url.to_string();
+                }
+            }
+            if !tab.loading {
+                if let Some((width, height, rgba)) = update.frame {
+                    tab.frame = Some(image::Handle::from_rgba(width, height, rgba));
+                }
+                tab.hover_link = update.hover;
+                if index == self.active {
+                    navigate_to = update.link;
+                }
+            }
+            if index == 0 && update.capture_complete && self.waiting_for_smoke {
                 return iced::exit();
             }
-        }
-        let mut navigate_to = None;
-        if let Some(tab) = self.tabs.get_mut(self.active) {
-            let changed = tab.page.as_mut().is_some_and(WebPage::poll_and_resolve);
-            if changed {
-                tab.refresh_frame();
-            }
-            if let Some(page) = tab.page.as_ref()
-                && let Some(nav) = page.take_pending_navigations().pop()
+            if index == 0
+                && tab.frame.is_some()
+                && update.ready
+                && let Some(path) = self.smoke_png.take()
             {
-                navigate_to = Some(nav.url);
+                tab.send(PageCommand::SavePng(path));
+                self.waiting_for_smoke = true;
             }
         }
         match navigate_to {
@@ -400,8 +388,6 @@ impl Browser {
         let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
             return Task::none();
         };
-        let (_, page_h) = self.viewport();
-        let page = f64::from(page_h) * 0.9;
         match key.as_ref() {
             keyboard::Key::Character("l") if modifiers.command() => {
                 return self.update(Message::FocusAddress);
@@ -425,27 +411,20 @@ impl Browser {
             keyboard::Key::Named(key::Named::ArrowRight) if modifiers.alt() => {
                 return self.update(Message::Forward);
             }
-            keyboard::Key::Named(key::Named::PageDown) if !self.address_focused => {
-                self.scroll_active(0.0, page);
-            }
-            keyboard::Key::Named(key::Named::PageUp) if !self.address_focused => {
-                self.scroll_active(0.0, -page);
-            }
-            keyboard::Key::Named(key::Named::Space) if !self.address_focused => {
-                let dir = if modifiers.shift() { -page } else { page };
-                self.scroll_active(0.0, dir);
-            }
-            keyboard::Key::Named(key::Named::ArrowDown) if !self.address_focused => {
-                self.scroll_active(0.0, SCROLL_LINE);
-            }
-            keyboard::Key::Named(key::Named::ArrowUp) if !self.address_focused => {
-                self.scroll_active(0.0, -SCROLL_LINE);
-            }
-            keyboard::Key::Named(key::Named::Home) if !self.address_focused => {
-                self.scroll_active(0.0, -1.0e9);
-            }
-            keyboard::Key::Named(key::Named::End) if !self.address_focused => {
-                self.scroll_active(0.0, 1.0e9);
+            key if !self.address_focused
+                && let Some(tab) = self.tabs.get(self.active) =>
+            {
+                let value = match key {
+                    keyboard::Key::Character(text) => text.to_owned(),
+                    keyboard::Key::Named(key::Named::Space) => " ".into(),
+                    keyboard::Key::Named(named) => format!("{named:?}"),
+                    keyboard::Key::Unidentified => return Task::none(),
+                };
+                tab.send(PageCommand::Key(
+                    value,
+                    modifiers.shift(),
+                    modifiers.control(),
+                ));
             }
             _ => {}
         }
@@ -520,14 +499,14 @@ impl Browser {
                 true,
             ))
             .push(
-                text_input("Search or enter address", &self.address)
+                text_input("Enter an address", &self.address)
                     .id(address_id())
                     .on_input(Message::AddressChanged)
                     .on_submit(Message::AddressSubmitted)
                     .padding(6)
                     .width(Length::Fill),
             )
-            .push(text(format!("Blocked: {}", self.client.blocked_count())).size(13))
+            .push(text(format!("Blocked: {}", self.session.blocked_count())).size(13))
             .push(nav_button("Settings", Message::OpenSettings, true));
         let toolbar = container(toolbar)
             .height(Length::Fixed(TOOLBAR_H))

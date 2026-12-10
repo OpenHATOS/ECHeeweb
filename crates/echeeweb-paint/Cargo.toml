@@ -1,0 +1,16 @@
+[package]
+name = "echeeweb-paint"
+description = "CPU rasterizer and PNG output of ECHeeweb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyrender = "0.16"
+anyrender_vello_cpu = "0.20"
+png = "0.18"

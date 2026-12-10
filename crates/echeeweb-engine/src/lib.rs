@@ -2,16 +2,25 @@
 //! `stylo`, `taffy`, `parley` with `harfrust` + `skrifa`, `blitz-paint`, and
 //! `anyrender_vello_cpu`) behind a clean page abstraction.
 
-pub mod fonts;
+mod automation;
+mod context;
+mod history;
+mod load;
+mod script;
 
-use std::path::Path;
+pub use automation::{Browser, ContextInfo};
+pub use context::{Context, PageCommand};
+pub use echeeweb_fonts::build_font_context;
+pub use echeeweb_js::ScriptValue;
+pub use history::HistoryStack;
+pub use load::{Document, Session, build_page, settle};
+
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
+use std::{cell::RefCell, path::Path, rc::Rc};
 
-use anyrender::ImageRenderer;
-use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::{Document, DocumentConfig};
+use blitz_dom::{Document as _, DocumentConfig};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::events::{
     BlitzKeyEvent, BlitzPointerEvent, BlitzPointerId, BlitzWheelDelta, BlitzWheelEvent,
@@ -22,8 +31,7 @@ use blitz_traits::navigation::{NavigationOptions, NavigationProvider};
 use blitz_traits::net::NetProvider;
 use blitz_traits::shell::{ColorScheme, ShellProvider, Viewport};
 use blitz_traits::time::Timestamp;
-use echeeweb_core::BrowserError;
-use echeeweb_js::{JsEngine, create_engine};
+use echeeweb_paint::CpuFrame;
 use keyboard_types::Modifiers;
 use parley::FontContext;
 use url::Url;
@@ -57,16 +65,22 @@ impl ShellProvider for ShellSink {
 /// A loaded, laid-out, CPU-rendered web page.
 pub struct WebPage {
     url: Url,
-    doc: HtmlDocument,
-    renderer: VelloCpuImageRenderer,
-    pixels: Vec<u8>,
+    doc: Rc<RefCell<HtmlDocument>>,
+    realm: Option<echeeweb_js::Realm>,
+    frame: CpuFrame,
+    resources: Arc<load::Resources>,
     width: u32,
     height: u32,
     scale: f32,
     created_at: Instant,
     nav_sink: Arc<NavigationSink>,
     shell_sink: Arc<ShellSink>,
-    js_engine: Box<dyn JsEngine>,
+}
+
+impl Drop for WebPage {
+    fn drop(&mut self) {
+        self.resources.close();
+    }
 }
 
 impl WebPage {
@@ -81,7 +95,6 @@ impl WebPage {
         scale: f32,
         net_provider: Arc<dyn NetProvider>,
         font_ctx: FontContext,
-        javascript_enabled: bool,
     ) -> Self {
         let width = width.max(1);
         let height = height.max(1);
@@ -105,27 +118,92 @@ impl WebPage {
         let mut doc = HtmlDocument::from_html(html, config);
         doc.resolve_and_settle(Timestamp::ZERO, None);
 
-        let initial_title = extract_title(&doc, &url);
-        let js_engine = create_engine(javascript_enabled, url.as_str(), &initial_title);
-
-        let renderer = VelloCpuImageRenderer::new(width, height);
-        let pixels = vec![255u8; (width as usize) * (height as usize) * 4];
+        let frame = CpuFrame::new(width, height);
 
         let page = Self {
             url,
-            doc,
-            renderer,
-            pixels,
+            doc: Rc::new(RefCell::new(doc)),
+            realm: None,
+            frame,
+            resources: Arc::default(),
             width,
             height,
             scale,
             created_at: Instant::now(),
             nav_sink,
             shell_sink,
-            js_engine,
         };
         page.shell_sink.dirty.store(true, Ordering::Relaxed);
         page
+    }
+
+    async fn start_scripts(&mut self, session: &Session) {
+        let host = Rc::new(script::ScriptHost(self.doc.clone()));
+        let Ok(mut realm) = echeeweb_js::Realm::new(host) else {
+            return;
+        };
+        let mut scripts: Vec<_> = {
+            let doc = self.doc.borrow();
+            doc.query_selector_all("script")
+                .unwrap_or_default()
+                .iter()
+                .filter_map(|&id| doc.get_node(id))
+                .filter_map(|node| {
+                    let element = node.element_data()?;
+                    let attr = |name| element.attr(name);
+                    let classic = attr(blitz_dom::local_name!("type")).is_none_or(|kind| {
+                        matches!(
+                            kind.trim(),
+                            "" | "text/javascript" | "application/javascript"
+                        )
+                    });
+                    if !classic {
+                        return None;
+                    }
+                    let source = attr(blitz_dom::local_name!("src"));
+                    let defer = source.is_some() && attr(blitz_dom::local_name!("defer")).is_some();
+                    Some((
+                        defer,
+                        source.map(str::to_owned),
+                        source.is_none().then(|| node.text_content()),
+                    ))
+                })
+                .take(32)
+                .collect()
+        };
+        scripts.sort_by_key(|(deferred, _, _)| *deferred);
+        let task = async {
+            for (_, url, inline) in scripts {
+                let source = match (url, inline) {
+                    (Some(url), _) => {
+                        let Ok(url) = self.url.join(&url) else {
+                            continue;
+                        };
+                        match session.script_source(url).await {
+                            Ok(source) => source,
+                            Err(error) => {
+                                eprintln!("Page script: {error}");
+                                continue;
+                            }
+                        }
+                    }
+                    (_, Some(source)) => source,
+                    _ => continue,
+                };
+                if let Err(error) = realm.evaluate(&source) {
+                    eprintln!("Page script: {error}");
+                }
+            }
+        };
+        if tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .is_err()
+        {
+            eprintln!("Page script loading timed out");
+        }
+        self.realm = Some(realm);
+        self.poll_and_resolve();
+        self.shell_sink.dirty.store(true, Ordering::Relaxed);
     }
 
     fn now(&self) -> Timestamp {
@@ -142,14 +220,8 @@ impl WebPage {
         (self.width, self.height)
     }
 
-    #[must_use]
-    pub fn js_backend_name(&self) -> &'static str {
-        self.js_engine.backend_name()
-    }
-
-    /// Evaluate a snippet of JavaScript in the page's active JS engine.
-    pub fn eval_js(&mut self, script: &str) -> Result<String, echeeweb_js::JsError> {
-        self.js_engine.eval(script)
+    pub fn dump_dom(&self) -> String {
+        self.doc.borrow().root_element().outer_html()
     }
 
     /// Current page title from the `<title>` in `<head>`, falling back to the host.
@@ -158,28 +230,31 @@ impl WebPage {
     /// inline SVG `<title>` in the body, so it is not used.
     #[must_use]
     pub fn title(&self) -> String {
-        extract_title(&self.doc, &self.url)
+        extract_title(&self.doc.borrow(), &self.url)
+    }
+
+    pub fn has_pending_resources(&self) -> bool {
+        self.resources.is_pending()
     }
 
     /// True while critical subresources (such as external stylesheets) are still
     /// being fetched.
     #[must_use]
     pub fn has_pending_critical_resources(&self) -> bool {
-        self.doc.has_pending_critical_resources()
+        self.doc.borrow().has_pending_critical_resources()
     }
 
     /// Drain completed network subresource messages and re-resolve style/layout.
     /// Returns `true` if the document updated and should be repainted.
     pub fn poll_and_resolve(&mut self) -> bool {
-        self.doc.handle_messages();
-        let polled = self.doc.poll(None);
-        let now = self.now();
-        self.doc.resolve_and_settle(now, None);
-        let changed = polled
-            || self.doc.has_changes()
-            || self.shell_sink.dirty.swap(false, Ordering::Relaxed);
+        let mut doc = self.doc.borrow_mut();
+        doc.handle_messages();
+        let polled = doc.poll(None);
+        doc.resolve_and_settle(self.now(), None);
+        let changed =
+            polled || doc.has_changes() || self.shell_sink.dirty.swap(false, Ordering::Relaxed);
         if changed {
-            self.doc.clear_changes();
+            doc.clear_changes();
         }
         changed
     }
@@ -196,10 +271,10 @@ impl WebPage {
         self.height = height;
         self.scale = scale;
         let viewport = Viewport::new(width, height, scale, ColorScheme::Light);
-        self.doc.set_viewport(viewport);
-        self.renderer.resize(width, height);
+        self.doc.borrow_mut().set_viewport(viewport);
+        self.frame.resize(width, height);
         let now = self.now();
-        self.doc.resolve_and_settle(now, None);
+        self.doc.borrow_mut().resolve_and_settle(now, None);
         self.shell_sink.dirty.store(true, Ordering::Relaxed);
     }
 
@@ -208,48 +283,47 @@ impl WebPage {
         let scale = self.scale as f64;
         let width = self.width;
         let height = self.height;
-        let doc = &mut *self.doc;
-        self.renderer.reset();
-        self.renderer.render_to_vec(
-            |scene| {
-                blitz_paint::paint_scene(scene, doc, scale, width, height, 0, 0);
-            },
-            &mut self.pixels,
-        );
-        &self.pixels
+        let mut doc = self.doc.borrow_mut();
+        self.frame.render(|scene| {
+            blitz_paint::paint_scene(scene, &mut doc, scale, width, height, 0, 0);
+        })
     }
 
-    /// Save the current rendered viewport to a PNG file (useful for automated
-    /// verification and headless snapshots).
-    pub fn save_png(&mut self, path: &Path) -> Result<(), BrowserError> {
-        let width = self.width;
-        let height = self.height;
-        let rgba = self.render_rgba().to_vec();
-        let img = image::RgbaImage::from_raw(width, height, rgba)
-            .ok_or_else(|| BrowserError::Network("invalid RGBA buffer size".to_string()))?;
-        img.save(path)
-            .map_err(|e| BrowserError::Network(format!("save PNG {}: {e}", path.display())))?;
-        Ok(())
+    pub fn save_png(&mut self, path: &Path) -> std::io::Result<()> {
+        self.render_rgba();
+        self.frame.save_png(path)
+    }
+
+    pub fn screenshot(&mut self) -> std::io::Result<Vec<u8>> {
+        self.render_rgba();
+        let mut result = Vec::new();
+        self.frame.write_png(&mut result)?;
+        Ok(result)
+    }
+
+    pub fn evaluate(&mut self, source: &str) -> Result<ScriptValue, String> {
+        let result = self
+            .realm
+            .as_mut()
+            .ok_or("JavaScript is disabled")?
+            .evaluate(source);
+        self.poll_and_resolve();
+        self.shell_sink.dirty.store(true, Ordering::Release);
+        result
     }
 
     /// Scroll the document viewport by `(dx, dy)` in CSS pixels, clamped to the
     /// content size.
     pub fn scroll_by(&mut self, dx: f64, dy: f64) {
-        let content = self.doc.root_element().final_layout().size;
-        let scale = f64::from(self.scale);
-        let max_x = (f64::from(content.width) - f64::from(self.width) / scale).max(0.0);
-        let max_y = (f64::from(content.height) - f64::from(self.height) / scale).max(0.0);
-        let mut scroll = self.doc.viewport_scroll();
-        scroll.x = (scroll.x + dx).clamp(0.0, max_x);
-        scroll.y = (scroll.y + dy).clamp(0.0, max_y);
-        self.doc.set_viewport_scroll(scroll);
+        // Blitz accepts input deltas, which have the opposite sign to scroll offsets.
+        self.doc.borrow_mut().scroll_viewport_by(-dx, -dy);
         self.shell_sink.dirty.store(true, Ordering::Relaxed);
     }
 
     /// Handle mouse wheel scroll at viewport coordinates `(x, y)`.
     pub fn handle_wheel(&mut self, x: f32, y: f32, dx: f64, dy: f64) {
         let now = self.now();
-        let scroll = self.doc.viewport_scroll();
+        let scroll = self.doc.borrow().viewport_scroll();
         let event = UiEvent::new(
             UiEventData::Wheel(BlitzWheelEvent {
                 delta: BlitzWheelDelta::Pixels(dx, dy),
@@ -269,12 +343,12 @@ impl WebPage {
             }),
             now,
         );
-        self.doc.handle_ui_event(event);
+        self.doc.borrow_mut().handle_ui_event(event);
         self.shell_sink.dirty.store(true, Ordering::Relaxed);
     }
 
     fn make_pointer_event(&self, x: f32, y: f32, pressed: bool) -> BlitzPointerEvent {
-        let scroll = self.doc.viewport_scroll();
+        let scroll = self.doc.borrow().viewport_scroll();
         BlitzPointerEvent {
             id: BlitzPointerId::mouse(),
             is_primary: true,
@@ -304,6 +378,7 @@ impl WebPage {
         let now = self.now();
         let ev = self.make_pointer_event(x, y, false);
         self.doc
+            .borrow_mut()
             .handle_ui_event(UiEvent::new(UiEventData::PointerMove(ev), now));
     }
 
@@ -316,8 +391,35 @@ impl WebPage {
         } else {
             UiEventData::PointerUp(ev)
         };
-        self.doc.handle_ui_event(UiEvent::new(data, now));
+        self.doc
+            .borrow_mut()
+            .handle_ui_event(UiEvent::new(data, now));
+        if !pressed {
+            let target = {
+                let doc = self.doc.borrow();
+                let scroll = doc.viewport_scroll();
+                doc.hit(x + scroll.x as f32, y + scroll.y as f32)
+                    .map(|hit| hit.node_id)
+            };
+            self.dispatch_script_event(target, "click");
+        }
         self.shell_sink.dirty.store(true, Ordering::Relaxed);
+    }
+
+    fn dispatch_script_event(
+        &mut self,
+        mut target: Option<blitz_dom::NodeId>,
+        event: &'static str,
+    ) {
+        let Some(realm) = &mut self.realm else { return };
+        for _ in 0..64 {
+            let Some(id) = target else { break };
+            target = self.doc.borrow().get_node(id).and_then(|node| node.parent);
+            if let Err(error) = realm.dispatch(id.as_u64(), event) {
+                eprintln!("Page event: {error}");
+                break;
+            }
+        }
     }
 
     /// Forward a text/key event to the focused element in the document (e.g. `<input>`).
@@ -333,18 +435,49 @@ impl WebPage {
         } else {
             UiEventData::KeyUp(event)
         };
-        self.doc.handle_ui_event(UiEvent::new(data, now));
+        self.doc
+            .borrow_mut()
+            .handle_ui_event(UiEvent::new(data, now));
         self.shell_sink.dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// Deliver a logical key from a frontend to the focused page control.
+    pub fn press_key(&mut self, value: &str, shift: bool, control: bool) {
+        let Ok(key) = value.parse::<keyboard_types::Key>() else {
+            return;
+        };
+        let text = match &key {
+            keyboard_types::Key::Character(text) if !control => Some(text.as_str().into()),
+            _ => None,
+        };
+        let mut modifiers = Modifiers::empty();
+        modifiers.set(Modifiers::SHIFT, shift);
+        modifiers.set(Modifiers::CONTROL, control);
+        let event = BlitzKeyEvent {
+            key,
+            text,
+            modifiers,
+            code: keyboard_types::Code::Unidentified,
+            location: keyboard_types::Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+        };
+        self.handle_key_event(event.clone(), true);
+        self.handle_key_event(event, false);
+        let target = self.doc.borrow().get_focussed_node_id();
+        self.dispatch_script_event(target, "input");
     }
 
     /// Return the resolved `href` of an `<a href>` ancestor under `(x, y)`, if any.
     #[must_use]
     pub fn hovered_link(&self, x: f32, y: f32) -> Option<String> {
-        let scroll = self.doc.viewport_scroll();
-        let hit = self.doc.hit(x + scroll.x as f32, y + scroll.y as f32)?;
+        let scroll = self.doc.borrow().viewport_scroll();
+        let doc = self.doc.borrow();
+        let hit = doc.hit(x + scroll.x as f32, y + scroll.y as f32)?;
         let mut curr = Some(hit.node_id);
         while let Some(id) = curr {
-            let node = self.doc.get_node(id)?;
+            let node = doc.get_node(id)?;
             if let Some(el) = node.element_data()
                 && el.name.local == blitz_dom::local_name!("a")
                 && let Some(href) = el.attr(blitz_dom::local_name!("href"))
@@ -362,12 +495,14 @@ impl WebPage {
     }
 
     /// Drain any link clicks or form submissions queued by user interaction.
-    pub fn take_pending_navigations(&self) -> Vec<NavigationOptions> {
+    pub fn take_pending_navigation(&self) -> Option<Url> {
         self.nav_sink
             .pending
             .lock()
-            .map(|mut g| std::mem::take(&mut *g))
-            .unwrap_or_default()
+            .ok()
+            .and_then(|mut pending| std::mem::take(&mut *pending).pop())
+            .filter(|navigation| navigation.method == http::Method::GET)
+            .map(|navigation| navigation.url)
     }
 }
 
@@ -413,8 +548,7 @@ mod tests {
             height,
             1.0,
             Arc::new(DummyNetProvider),
-            fonts::build_font_context(),
-            true,
+            build_font_context(),
         )
     }
 
@@ -474,14 +608,14 @@ mod tests {
     #[test]
     fn scroll_is_clamped_to_content() {
         let mut page = page(
-            r#"<html><body style="margin:0"><div style="height:1000px">tall</div></body></html>"#,
+            r#"<html style="height:200px"><body style="margin:0"><div style="height:1000px">tall</div></body></html>"#,
             320,
             200,
         );
         page.scroll_by(0.0, -500.0);
-        assert!(page.doc.viewport_scroll().y.abs() < f64::EPSILON);
+        assert!(page.doc.borrow().viewport_scroll().y.abs() < f64::EPSILON);
         page.scroll_by(0.0, 1.0e9);
-        let y = page.doc.viewport_scroll().y;
+        let y = page.doc.borrow().viewport_scroll().y;
         assert!((y - 800.0).abs() < 1.0, "expected about 800, got {y}");
     }
 }

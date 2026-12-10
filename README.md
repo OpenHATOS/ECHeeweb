@@ -9,13 +9,13 @@ ECHeeweb is a free, open-source, private web browser written in Rust.
 
 ECHeeweb protects your privacy by default. It gives developers and test engineers useful tools. It does not need a server of its own.
 
-> **Status: early MVP.** The browser opens a window, loads secure web pages and renders them on the CPU, for example `https://slashdot.org/`. Many web features are not ready yet. See the [browsing guide](https://openhatos.github.io/ECHeeweb/browsing/overview/).
+> **Status: early development.** The x86-64 preview can open pages in a window or without a display. Use it with trusted pages.
 
 ## ✨ Features
 
 - 🔒 **Privacy by default** (planned). No telemetry. Each optional feature has a visible setting.
 - 🧑‍💻 **Developer tools** (planned). Inspect pages, network requests, storage and scripts.
-- 🤖 **Optional automation** (planned). An API server, an MCP server and headless mode. All are off until you turn them on.
+- 🤖 **Optional automation.** The headless CLI is available. The local WebDriver BiDi and MCP subsets start with an explicit flag.
 - 🧪 **Playwright compatibility** (planned) for browser tests in CI.
 - 🦀 **Pure Rust, checked.** Native code is listed in a register. CI fails when the list and the dependencies do not match.
 - 🧩 **Optional Zorva integration.** Extra functions appear when Zorva runs on the same system. ECHeeweb never needs Zorva.
@@ -25,12 +25,13 @@ ECHeeweb protects your privacy by default. It gives developers and test engineer
 ```bash
 git clone https://github.com/OpenHATOS/ECHeeweb.git
 cd ECHeeweb
-cargo run -p echeeweb --release -- https://slashdot.org/
+cargo run -p echeeweb --
+cargo run -p echeeweb -- --headless --screenshot page.png http://127.0.0.1:8000/
 cargo test --workspace
 cargo xtask native-check
 ```
 
-The first command builds the browser and opens a window at the address. The build takes several minutes the first time.
+The first command opens the window. The second captures a page from a local HTTP server. See the [workstation and automation guide](https://openhatos.github.io/ECHeeweb/automation/overview/).
 
 ## 📋 Table of Contents
 
@@ -59,7 +60,6 @@ HATOS is the first platform for ECHeeweb. Linux, Windows and macOS also work.
 ### Prerequisites
 
 - **Rust** from [rustup](https://rustup.rs/). The file `rust-toolchain.toml` pins Rust 1.100.0. rustup installs it the first time you use it.
-- **Python 3**, for the build script of the `stylo` crate. It runs at build time only.
 - **cargo-deny** for the license and advisory check: `cargo install cargo-deny`.
 - **Node.js 24** for the documentation website only.
 
@@ -77,7 +77,7 @@ cargo build --workspace
 
   ```bash
   rustup target add x86_64-unknown-linux-musl
-  cargo build --workspace --exclude xtask --target x86_64-unknown-linux-musl
+  cargo build -p echeeweb --no-default-features --target x86_64-unknown-linux-musl
   ```
 
 </details>

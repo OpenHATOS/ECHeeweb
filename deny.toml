@@ -24,8 +24,6 @@ allow = [
     "Zlib",
     "Unicode-3.0",
     "CC0-1.0",
-    # Boost Software License 1.0 (OSI-approved permissive; used by iced's Windows clipboard dep).
-    "BSL-1.0",
     # Permissive license for data. webpki-roots uses it for the Mozilla root certificates.
     "CDLA-Permissive-2.0",
     # File-level copyleft. It does not change ECHeeweb's license. Servo and Stylo crates use it.
@@ -33,18 +31,22 @@ allow = [
 ]
 # GPL, LGPL and AGPL are not in the allowlist, so they fail the check.
 
+# The window backend uses these two packages for the Windows clipboard.
+exceptions = [
+    { name = "clipboard-win", allow = ["BSL-1.0"] },
+    { name = "error-code", allow = ["BSL-1.0"] },
+]
+
+[advisories]
+# These are maintenance advisories. Remove the entries when the dependencies go away.
+ignore = [
+    { id = "RUSTSEC-2024-0436", reason = "paste only expands macros at build time" },
+    { id = "RUSTSEC-2026-0192", reason = "Iced and Winit require ttf-parser for window text and icons" },
+]
+
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-
-[advisories]
-# Only "unmaintained" notices are listed. No known vulnerability is ignored.
-# Each entry is a temporary MVP exception. Remove it when the upstream crate
-# drops the dependency.
-ignore = [
-    { id = "RUSTSEC-2024-0436", reason = "paste is a compile-time macro crate with no run-time code. boa_engine and rustls-rustcrypto depend on it. Remove when they drop it." },
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained. iced (through cosmic-text and fontdb) and winit (through ab_glyph) depend on it. Remove when iced moves to skrifa." },
-]
 
 [bans]
 multiple-versions = "warn"
