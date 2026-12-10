@@ -1,0 +1,8 @@
+[submodule "references/v8"]
+	path = references/v8
+	url = https://github.com/v8/v8.git
+	shallow = true
+[submodule "references/firefox"]
+	path = references/firefox
+	url = https://github.com/mozilla-firefox/firefox.git
+	shallow = true
