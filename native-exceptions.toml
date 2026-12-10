@@ -1,3 +1,13 @@
 # Register of native (non-Rust) code in ECHeeweb. See AGENTS.md, rule 1,
 # and the wiki page ADR-0002.
 schema = 1
+
+[[exception]]
+id = "NX-0001"
+crate = "windows-sys"
+versions = "0.61"
+kind = "platform-api"
+platforms = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
+reason = "Windows system DLL import library. tokio and mio use it for socket I/O on Windows. It is not part of the HATOS build."
+replacement = "none known"
+added = "2026-12-10"

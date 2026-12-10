@@ -12,6 +12,7 @@ ECHeeweb is written in Rust. This page lists each native (non-Rust) part of the 
 
 | ID | Crate | Versions | Kind | Platforms | Reason | Issue |
 |----|-------|----------|------|-----------|--------|-------|
+| NX-0001 | windows-sys | ^0.61 | platform-api | x86_64-pc-windows-msvc, aarch64-pc-windows-msvc | Windows system DLL import library. tokio and mio use it for socket I/O on Windows. It is not part of the HATOS build. | none |
 
 ## Not native
 
