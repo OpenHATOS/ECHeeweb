@@ -24,6 +24,8 @@ allow = [
     "Zlib",
     "Unicode-3.0",
     "CC0-1.0",
+    # Permissive license for data. webpki-roots uses it for the Mozilla root certificates.
+    "CDLA-Permissive-2.0",
     # File-level copyleft. It does not change ECHeeweb's license. Servo and Stylo crates use it.
     "MPL-2.0",
 ]
