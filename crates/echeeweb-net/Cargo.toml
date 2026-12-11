@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 ruzstd = "0.9"
-brotli = "8"
+brotli = "9"
 bytes = "1"
 cookie_store = "0.22"
 flate2 = "1"
