@@ -804,7 +804,7 @@ name = "compat-boa-shell"
 version = "0.1.0"
 dependencies = [
  "cargo_metadata",
- "echeewb_engine",
+ "echeeweb_engine",
  "serde_json",
 ]
 
@@ -1397,55 +1397,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "echeewb_engine"
-version = "0.22.0"
-dependencies = [
- "aligned-vec",
- "arrayvec",
- "async-channel",
- "bitflags 2.13.2",
- "boa_ast",
- "boa_gc",
- "boa_interner",
- "boa_macros",
- "boa_string",
- "bytemuck",
- "cfg-if",
- "cow-utils",
- "dashmap",
- "dynify",
- "echeeweb_parser",
- "fast-float2",
- "futures-concurrency",
- "futures-lite",
- "hashbrown 0.17.2",
- "icu_normalizer",
- "indexmap",
- "intrusive-collections",
- "itertools 0.15.0",
- "num-bigint",
- "num-integer",
- "num-traits",
- "num_enum",
- "oneshot",
- "pastey",
- "portable-atomic",
- "rand 0.10.5",
- "regress",
- "rustc-hash 2.1.4",
- "ryu-js",
- "serde",
- "serde_json",
- "small_btree",
- "static_assertions",
- "tag_ptr",
- "tap",
- "thin-vec",
- "thiserror 2.0.21",
- "time",
-]
-
-[[package]]
 name = "echeeweb"
 version = "0.1.0"
 dependencies = [
@@ -1504,7 +1455,7 @@ dependencies = [
 name = "echeeweb-js"
 version = "0.1.0"
 dependencies = [
- "echeewb_engine",
+ "echeeweb_engine",
 ]
 
 [[package]]
@@ -1545,6 +1496,55 @@ dependencies = [
  "anyrender",
  "anyrender_vello_cpu",
  "png",
+]
+
+[[package]]
+name = "echeeweb_engine"
+version = "0.22.0"
+dependencies = [
+ "aligned-vec",
+ "arrayvec",
+ "async-channel",
+ "bitflags 2.13.2",
+ "boa_ast",
+ "boa_gc",
+ "boa_interner",
+ "boa_macros",
+ "boa_string",
+ "bytemuck",
+ "cfg-if",
+ "cow-utils",
+ "dashmap",
+ "dynify",
+ "echeeweb_parser",
+ "fast-float2",
+ "futures-concurrency",
+ "futures-lite",
+ "hashbrown 0.17.2",
+ "icu_normalizer",
+ "indexmap",
+ "intrusive-collections",
+ "itertools 0.15.0",
+ "num-bigint",
+ "num-integer",
+ "num-traits",
+ "num_enum",
+ "oneshot",
+ "pastey",
+ "portable-atomic",
+ "rand 0.10.5",
+ "regress",
+ "rustc-hash 2.1.4",
+ "ryu-js",
+ "serde",
+ "serde_json",
+ "small_btree",
+ "static_assertions",
+ "tag_ptr",
+ "tap",
+ "thin-vec",
+ "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]

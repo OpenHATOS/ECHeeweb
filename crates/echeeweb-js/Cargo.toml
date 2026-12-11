@@ -11,4 +11,4 @@ publish = false
 workspace = true
 
 [dependencies]
-boa_engine = { package = "echeewb_engine", version = "=0.22.0", path = "../../vendor/echeewb_engine", default-features = false, features = ["fuzz"] }
+boa_engine = { package = "echeeweb_engine", version = "=0.22.0", path = "../../vendor/echeeweb_engine", default-features = false, features = ["fuzz"] }

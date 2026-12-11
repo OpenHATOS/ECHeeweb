@@ -102,7 +102,7 @@ mod tests {
             package
                 .dependencies
                 .iter()
-                .find(|d| d.name == "echeewb_engine")
+                .find(|d| d.name == "echeeweb_engine")
                 .unwrap()
         };
         let shipped = dependency("echeeweb-js");

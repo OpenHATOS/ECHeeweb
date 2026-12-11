@@ -60,7 +60,7 @@ const OWNED_FAMILIES: &[(&str, &str, &str)] = &[
         "RFC-0001-R2, ADR-0007, ADR-0010",
     ),
     ("boa_", "echeeweb-js", "RFC-0001-R4, ADR-0009"),
-    ("echeewb_engine", "echeeweb-js", "RFC-0001-R4, ADR-0009"),
+    ("echeeweb_engine", "echeeweb-js", "RFC-0001-R4, ADR-0009"),
     ("echeeweb_parser", "echeeweb-js", "RFC-0001-R4, ADR-0009"),
 ];
 
@@ -252,7 +252,7 @@ mod tests {
 
     #[test]
     fn boa_forks_only_in_js() {
-        for package in ["echeewb_engine", "echeeweb_parser"] {
+        for package in ["echeeweb_engine", "echeeweb_parser"] {
             assert!(check(&ws(&[("echeeweb-js", &[package])])).is_empty());
             let m = ws(&[("echeeweb-net", &[package])]);
             assert!(matches!(&check(&m)[..], [Problem::Owned { from, to, .. }]

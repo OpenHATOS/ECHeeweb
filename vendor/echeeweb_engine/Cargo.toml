@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 rust-version = "1.91.0"
-name = "echeewb_engine"
+name = "echeeweb_engine"
 version = "0.22.0"
 publish = false
 authors = ["boa-dev"]

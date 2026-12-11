@@ -1,4 +1,4 @@
-# echeewb_engine: ECHeeweb fork of boa_engine
+# echeeweb_engine: ECHeeweb fork of boa_engine
 
 ECHeeweb maintains this fork of `boa_engine` 0.22.0.
 The [Boa project](https://github.com/boa-dev/boa) and its contributors
@@ -11,7 +11,7 @@ wrote the original code. The fork retains the original license
 | Source repository | <https://github.com/boa-dev/boa>, commit `337a3668a0dc86dd401ea20906e782249a64a228` (see `.cargo_vcs_info.json`) |
 | SHA-256 of the `.crate` file | `5d6aaf7fdc4299df68adb67e1a5440a51d34630a1f5271b9698fd74bc97b60d9` (the same as the crates.io index) |
 | Vendored | 2026-12-10 |
-| Package name | `echeewb_engine`. The library name stays `boa_engine`, so code and the Boa macros use the same paths. |
+| Package name | `echeeweb_engine`. The library name stays `boa_engine`, so code and the Boa macros use the same paths. |
 
 ## Why
 
@@ -32,7 +32,7 @@ the license files and this file are added.
  edition = "2024"
  rust-version = "1.91.0"
 -name = "boa_engine"
-+name = "echeewb_engine"
++name = "echeeweb_engine"
  version = "0.22.0"
 +publish = false
  authors = ["boa-dev"]

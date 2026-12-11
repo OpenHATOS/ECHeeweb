@@ -26,7 +26,7 @@ The wiki page ADR-0010 gives the rules for vendored crates
 
 | Package | Upstream crate | Provenance |
 |---|---|---|
-| `echeewb_engine` | `boa_engine` 0.22.0 | [Engine source and changes](echeewb_engine/VENDORED.md) |
+| `echeeweb_engine` | `boa_engine` 0.22.0 | [Engine source and changes](echeeweb_engine/VENDORED.md) |
 | `echeeweb_parser` | `boa_parser` 0.22.0 | [Parser source and changes](echeeweb_parser/VENDORED.md) |
 
 The [Boa project](https://github.com/boa-dev/boa) and its contributors wrote
@@ -38,7 +38,7 @@ library names remain `boa_engine` and `boa_parser` for compatibility with
 Boa's code and macros. The engine fork uses the parser fork by path.
 
 ```toml
-boa_engine = { package = "echeewb_engine", version = "=0.22.0", path = "../../vendor/echeewb_engine" }
+boa_engine = { package = "echeeweb_engine", version = "=0.22.0", path = "../../vendor/echeeweb_engine" }
 ```
 
 Review upstream releases and security fixes for both forks together. Record
