@@ -57,6 +57,16 @@ fn run(source: &str, prelude: &str) {
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == "--build-info" {
+        println!(
+            "{} target={} profile={} opt-level={}",
+            env!("SHELL_RUSTC"),
+            env!("SHELL_TARGET"),
+            env!("SHELL_PROFILE"),
+            env!("SHELL_OPT_LEVEL")
+        );
+        return ExitCode::SUCCESS;
+    }
     if args.len() == 1 && args[0] == "--version" {
         println!("compat-boa-shell 0.1.0");
         return ExitCode::SUCCESS;
