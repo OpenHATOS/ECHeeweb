@@ -4,16 +4,17 @@ sidebar:
   order: 5
 ---
 
-Issue #80 defines the offline data contract. The shell runner has limited script support.
+Issue #80 defines the offline data contract. Issue #81 adds the shell suite.
 Reference acquisition, result publication and CI integration are not yet implemented.
 Normal builds and the pin check do not access the network.
 
-The experimental `compat-boa-shell` package can execute one local script.
+The experimental `compat-boa-shell` package can execute one local script or module.
 Build it with `cargo build --offline -p compat-boa-shell`.
-Give the script path and an optional prelude path.
-The host reports the parse, evaluation, and job stages.
-The host accepts a separate prelude; the runner composes the supported Test262 harness files.
-The host does not itself write compatibility run records or support modules.
+Use `compat-boa-shell [--module] [--async] SCRIPT [PRELUDE]`.
+The host reports the parse, module resolution, evaluation and job stages.
+The runner prepares the Test262 harness files and writes the records.
+The Boa module loader accepts relative paths inside the directory of the entry file.
+It rejects import attributes.
 The package is tooling and does not ship with the browser.
 
 A bounded shell run needs a pinned Test262 checkout and an explicit shell path.
@@ -35,10 +36,14 @@ It records the probe results and the hashes of bounded output in `capabilities.j
 | --- | --- | --- |
 | `prelude_delivery_calibrated` | The test can read a variable and a lexical declaration from the prelude. | All cases get `fixture_failure`. |
 | `script_semantics_calibrated` | A strict script creates a global property for `var`. A script cannot delete a global `var` property. A conflicting declaration gives a syntax error. | All cases get `fixture_failure`. |
-| `script_phase_calibrated` | The shell can distinguish a parse error from a runtime exception of the same type. | Negative cases get `fixture_failure`. |
+| `script_phase_calibrated` | The shell can distinguish a parse error from a runtime exception of the same type. | Negative script cases get `fixture_failure`. |
+| `module` | A module can import a value from a local file. | Module cases get `fixture_failure`. |
+| `module_phase_calibrated` | Parse, resolution and evaluation errors have separate stages. | Negative module cases get `fixture_failure`. |
+| `async` | The shell accepts one completion and rejects a failure, no completion or two completions. | Async cases get `fixture_failure`. |
 
-The d8 driver uses `d8.file.execute` twice in the same realm.
+For classic scripts, the d8 driver uses `d8.file.execute` twice in the same realm.
 The prelude and the test each run as a separate script.
+For modules, d8 uses `import()`.
 The combined `parse-or-evaluate` stage can show a declaration conflict.
 It cannot identify the error phase. The phase check stays false for d8.
 
@@ -47,10 +52,46 @@ The case limit counts variants and never splits a strict and sloppy pair.
 The input configuration records matched and excluded paths and exact omitted path and variant counts.
 Test and harness files must match tracked blobs at the pinned revision.
 Failure details retain hashes of bounded stdout and stderr, not their contents.
-Module and async cases also have the outcome `fixture_failure` at this time.
+The runner can copy sibling `*_FIXTURE.js` files for literal relative imports.
+It keeps the entry name for module cycles.
+The scan for fixture names uses quoted text. It cannot resolve computed paths.
+Async tests use `doneprintHandle.js` and must call `$DONE()` once without an error.
+Raw scripts have no harness or strict prefix.
+The runner records the flags, feature tags and host requirements in `input.json` under `paths`.
+It checks selected harness files and test sources for `$262`, agents and realms.
+Cases that need `$262` or a specified `CanBlock` value get `fixture_failure`.
 The metadata parser accepts only part of the Test262 format.
 An unsupported metadata form has the outcome `fixture_failure`.
 The runner does not yet produce an aggregate or a complete provenance record.
+
+## Run the shell suite
+
+The suite in `xtask/compat/shell.toml` uses Test262, two upstream regression tests and a local test for garbage collection.
+The local test checks that a promise callback retains a cyclic object across two collections.
+Use trusted inputs only. The reference shells have file access.
+
+1. Check out the Test262 revision in `xtask/compat/pins.toml`.
+2. Copy the three files below to one cache directory. Use the file names without the directory names.
+3. Build the local shell with `cargo build --locked -p compat-boa-shell`.
+4. Run the command below for each shell. Use a new output directory each time.
+
+| File | Source at the revision in `pins.toml` |
+| --- | --- |
+| `regress-array-pop-nonconfigurable.js` | [V8 array regression](https://raw.githubusercontent.com/v8/v8/f2f87d7723b08e31fde6cca9148937ce907309cf/test/mjsunit/regress/regress-array-pop-nonconfigurable.js) |
+| `closure-plusplus.js` | [SpiderMonkey closure regression](https://raw.githubusercontent.com/mozilla-firefox/firefox/e1faf9f52600559fe0ac1366c4f05c58cf746cd7/js/src/jit-test/tests/closures/closure-plusplus.js) |
+| `mpl.html` | [Mozilla license](https://raw.githubusercontent.com/mozilla-firefox/firefox/e1faf9f52600559fe0ac1366c4f05c58cf746cd7/toolkit/content/licenses/mpl.html) |
+
+```sh
+cargo xtask compat-run shell --runner boa --binary target/debug/compat-boa-shell \
+  --test262 /path/to/test262 --suite /path/to/cache \
+  --max-cases 32 --out /path/to/new-output
+```
+
+For each reference, set `--runner` to `spidermonkey` or `d8` and set `--binary` to the shell path.
+Use either `--suite` or one or more `--select` options.
+The suite stops if the case limit excludes a variant or a file hash differs.
+The runner keeps the source files and notices in `inputs/`, `NOTICE.md` and `LICENSE-Test262`.
+The upstream scripts use local helpers for their assertions.
 
 ## How to read a shell run
 
@@ -67,7 +108,7 @@ See [issue #106](https://github.com/OpenHATOS/ECHeeweb/issues/106) for the two r
 5. Compare each case ID and outcome in `rep-1.jsonl`, `rep-2.jsonl` and `rep-3.jsonl`.
 
 One file can supply two variants. The three repetitions use the same cases.
-The feature list is empty. The runner excludes tests with feature tags if the metadata parser succeeds.
+Each tag must occur in `test262_features`. Check `unknown_features` for exclusions.
 A pass rate for this selection does not measure full Test262 coverage.
 
 ## Version 2 records
@@ -76,7 +117,7 @@ The shell runner writes `echeeweb.compat.shell-input/2` and `echeeweb.compat.run
 The SHA-256 of the exact bytes in `input.json` identifies the configuration.
 The run header and the configuration contain the same runner, command, seed and host data.
 
-- `command` gives the shell arguments in order. The runner replaces local paths with `$BINARY`, `$DRIVER`, `$TEST` and `$PRELUDE`.
+- `command` gives the base command. Each case in `input.json` gives the command for its mode. The runner replaces local paths with `$BINARY`, `$DRIVER`, `$TEST` and `$PRELUDE`.
 - `runner.artifact_sha256` identifies the executable. The version probe uses `--version`.
 - The Boa shell also reports the Rust compiler, target, profile and optimization level with `--build-info`.
   Rebuild the shell if this probe fails.
@@ -89,7 +130,7 @@ The run header and the configuration contain the same runner, command, seed and 
   The record uses `$TMP` for this directory.
 
 For d8, `{"mode":"configured","value":1}` records the option `--random-seed=1`.
-The validator accepts only one d8 option in the form `--random-seed=N` before the driver path.
+The runner adds `--expose-gc` after the seed for the collection test. The validator also accepts older records with the seed alone.
 For an uncontrolled d8 run, omit all options.
 On Linux, the host library field uses the result of `getconf GNU_LIBC_VERSION`.
 If this check fails, the field contains `unknown`.

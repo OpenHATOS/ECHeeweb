@@ -1,0 +1,45 @@
+# Test262 supplies flags, expected phases and harness assertions in each source.
+test262 = [
+  "built-ins/BigInt/asIntN/arithmetic.js",
+  "language/types/reference/put-value-prop-base-primitive.js",
+  "language/module-code/instn-iee-bndng-let.js",
+  "language/module-code/top-level-await/await-awaits-thenables.js",
+  "language/module-code/top-level-await/module-import-rejection-body.js",
+  "language/statements/break/S12.8_A6.js",
+  "language/directive-prologue/10.1.1-2gs.js",
+  "language/expressions/addition/S11.6.1_A1.js",
+  "built-ins/Array/prototype/map/15.4.4.19-1-1.js",
+  "built-ins/Promise/prototype/then/S25.4.4_A1.1_T1.js",
+  "language/module-code/instn-star-props-dflt-keep-local.js",
+  "language/module-code/instn-named-err-not-found-as.js",
+]
+
+# These are unmodified classic scripts. The local preludes implement only
+# the assertions these specific files use. Revisions come from pins.toml.
+[[regression]]
+runner = "d8"
+path = "test/mjsunit/regress/regress-array-pop-nonconfigurable.js"
+sha256 = "a9224b1d42380ebb7b2ed34953b83063be1854178e76e25784d707fe5321bfc1"
+feature = "Array.prototype.pop"
+assertion = "Removal of a non-configurable element throws."
+license = "BSD-3-Clause (embedded)"
+prelude = """
+function assertThrows(fn) {
+  try { fn(); } catch (_) { return; }
+  throw new Error('expected exception');
+}
+"""
+
+[[regression]]
+runner = "spidermonkey"
+path = "js/src/jit-test/tests/closures/closure-plusplus.js"
+sha256 = "7f74221ad243a0039733df18f35b108fc67e64cf941c896c71e918dd071c373c"
+feature = "closures"
+assertion = "The shared index advances once per call."
+license = "MPL-2.0"
+notice = "toolkit/content/licenses/mpl.html"
+notice_sha256 = "a8b35804c6636d8560317d739411452503f987e23f5b0824ed1b719ca8e9a992"
+prelude = """
+function appendToActual(value) { actual += value + ','; }
+function assertEq(a, b) { if (!Object.is(a, b)) throw new Error('values differ'); }
+"""

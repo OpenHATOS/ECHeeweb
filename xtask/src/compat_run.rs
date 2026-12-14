@@ -1,4 +1,5 @@
-//! Bounded, offline script-only Test262 execution. Unsupported cases fail closed.
+//! Bounded, offline shell characterization. Unsupported cases fail closed.
+mod suite;
 use crate::compat;
 use crate::compat::hash;
 use serde_json::{Value, json};
@@ -14,7 +15,45 @@ use std::{
 
 const MAX_OUTPUT: usize = 128 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
-const CALIBRATION: [(&str, &str, &str, &str); 6] = [
+const CALIBRATION: [(&str, &str, &str, &str); 14] = [
+    (
+        "module-import",
+        "import {value} from './dep.js'; if(value!==42 || this!==undefined) throw new Error();",
+        "",
+        "done",
+    ),
+    ("module-parse", "export const = ;", "", "parse-root"),
+    (
+        "module-resolution",
+        "import {absent} from './dep.js';",
+        "",
+        "resolution",
+    ),
+    (
+        "module-runtime",
+        "export {}; throw new SyntaxError();",
+        "",
+        "evaluate",
+    ),
+    (
+        "async-success",
+        "Promise.resolve().then(()=>print('Test262:AsyncTestComplete'));",
+        "",
+        "done",
+    ),
+    ("async-missing", "void 0;", "", "jobs"),
+    (
+        "async-failure",
+        "print('Test262:AsyncTestFailure:Error: fail'); print('Test262:AsyncTestComplete');",
+        "",
+        "jobs",
+    ),
+    (
+        "async-duplicate",
+        "print('Test262:AsyncTestComplete'); Promise.resolve().then(()=>print('Test262:AsyncTestComplete'));",
+        "",
+        "jobs",
+    ),
     ("parse", "let = ;", "", "parse-root"),
     (
         "runtime",
@@ -53,6 +92,7 @@ fn probe_passed(observed: &Stage, healthy: bool, expected: &str) -> bool {
     healthy
         && match (observed, expected) {
             (Stage::Done, "done") => true,
+            (Stage::Throw(st, Some(ctor)), "jobs") => st == "jobs" && ctor == "Test262Error",
             (Stage::Throw(st, Some(ctor)), "declaration") => {
                 matches!(st.as_str(), "parse-root" | "evaluate" | "parse-or-evaluate")
                     && ctor == "SyntaxError"
@@ -467,7 +507,7 @@ enum Stage {
     Throw(String, Option<String>),
     Bad,
 }
-fn stage(output: &[u8]) -> Stage {
+fn stage(output: &[u8], module: bool) -> Stage {
     let Ok(s) = std::str::from_utf8(output) else {
         return Stage::Bad;
     };
@@ -498,23 +538,32 @@ fn stage(output: &[u8]) -> Stage {
         return Stage::Bad;
     };
     if let Some((st, ctor)) = parse_throw(line) {
-        return if lines.next().is_none() {
+        return if matches!(st.as_str(), "parse-root" | "parse-or-evaluate")
+            && lines.next().is_none()
+        {
             Stage::Throw(st, ctor)
         } else {
             Stage::Bad
         };
     }
     if line == "@@STAGE parse-or-evaluate ok" {
-        return if lines.next() == Some("@@DONE {}") && lines.next().is_none() {
-            Stage::Done
-        } else {
-            Stage::Bad
+        return match (lines.next(), lines.next()) {
+            (Some("@@DONE {}"), None) => Stage::Done,
+            (Some(line), None) => match parse_throw(line) {
+                Some((st, ctor)) if st == "jobs" => Stage::Throw(st, ctor),
+                _ => Stage::Bad,
+            },
+            _ => Stage::Bad,
         };
     }
     if line != "@@STAGE parse-root ok" {
         return Stage::Bad;
     }
-    for name in ["evaluate", "jobs"] {
+    for name in module
+        .then_some("resolution")
+        .into_iter()
+        .chain(["evaluate", "jobs"])
+    {
         let Some(l) = lines.next() else {
             return Stage::Bad;
         };
@@ -543,6 +592,7 @@ fn command(runner: &str) -> (compat::SeedPolicy, Vec<String>, Vec<String>) {
     let seed = if runner == "d8" {
         let value = 1;
         flags.push(format!("--random-seed={value}"));
+        flags.push("--expose-gc".into());
         compat::SeedPolicy::Configured { value }
     } else {
         compat::SeedPolicy::Uncontrolled {}
@@ -594,6 +644,35 @@ fn shell_host() -> Value {
     })
 }
 
+#[derive(Default)]
+struct Mode {
+    entry: Option<String>,
+    module: bool,
+    asynchronous: bool,
+    dependencies: BTreeMap<String, Vec<u8>>,
+}
+impl Mode {
+    fn directory(&self) -> &'static str {
+        match (self.module, self.asynchronous) {
+            (true, true) => "module-async",
+            (true, false) => "module",
+            (false, true) => "script-async",
+            (false, false) => "script",
+        }
+    }
+    fn template(&self, runner: &str) -> Vec<String> {
+        let (_, _, mut args) = command(runner);
+        if runner == "boa" {
+            if self.asynchronous {
+                args.insert(1, "--async".into());
+            }
+            if self.module {
+                args.insert(1, "--module".into());
+            }
+        }
+        args
+    }
+}
 fn invoke_source(
     binary: &Path,
     runner: &str,
@@ -601,14 +680,18 @@ fn invoke_source(
     root: &Path,
     source: &str,
     prelude: &str,
+    mode: &Mode,
 ) -> Result<Output, String> {
-    let cwd = root.join("invocation");
+    let cwd = root.join(mode.directory());
     fs::create_dir(&cwd).map_err(err)?;
-    let test = cwd.join("test.js");
-    let pre = cwd.join("prelude.js");
+    let test = cwd.join(mode.entry.as_deref().unwrap_or("test.js"));
+    let pre = cwd.join("prelude.harness");
     fs::write(&test, source).map_err(err)?;
     fs::write(&pre, prelude).map_err(err)?;
-    let (_, _, template) = command(runner);
+    for (file, bytes) in &mode.dependencies {
+        fs::write(cwd.join(file), bytes).map_err(err)?;
+    }
+    let template = mode.template(runner);
     let args: Vec<_> = template[1..]
         .iter()
         .map(|arg| match arg.as_str() {
@@ -631,6 +714,7 @@ fn classify(
     output: Output,
     negative: Option<&(String, String)>,
     calibrated: bool,
+    module: bool,
 ) -> (&'static str, &'static str, Option<String>) {
     if output.overflow {
         return ("fixture_failure", "none", Some("limit: output".into()));
@@ -641,7 +725,7 @@ fn classify(
     if !output.status.is_some_and(|s| s.success()) {
         return ("crash", "none", Some("shell exited unsuccessfully".into()));
     }
-    let stage = stage(&output.stdout);
+    let stage = stage(&output.stdout, module);
     if matches!(&stage, Stage::Throw(s,_) if s=="prelude") {
         return ("fixture_failure", "none", Some("prelude".into()));
     }
@@ -652,12 +736,24 @@ fn classify(
             Some("phase-unclassifiable: calibration".into()),
         );
     }
+    // A harness completion failure cannot satisfy a negative runtime test.
+    if matches!(&stage,Stage::Throw(st,Some(ctor)) if st=="jobs" && ctor=="Test262Error") {
+        return (
+            "incorrect_result",
+            "runtime",
+            Some("async completion failed".into()),
+        );
+    }
     match (stage, negative) {
         (Stage::Done, None) => ("pass", "none", None),
         (Stage::Done, Some(_)) => ("incorrect_result", "none", None),
-        (Stage::Throw(s, c), n) if s == "parse-root" || s == "evaluate" || s == "jobs" => {
+        (Stage::Throw(s, c), n)
+            if s == "parse-root" || s == "resolution" || s == "evaluate" || s == "jobs" =>
+        {
             let phase = if s == "parse-root" {
                 "parse"
+            } else if s == "resolution" {
+                "resolution"
             } else {
                 "runtime"
             };
@@ -689,6 +785,7 @@ fn classify(
     }
 }
 struct Case {
+    mode: Mode,
     id: String,
     strict: bool,
     flags: Vec<String>,
@@ -699,11 +796,25 @@ struct Case {
     failure: Option<String>,
     fixture: String,
 }
+fn host_requirements(source: &str, requirements: &mut BTreeSet<&'static str>) {
+    for (token, capability) in [
+        ("$262", "$262"),
+        ("$262.agent", "agents"),
+        ("$262.createRealm", "realms"),
+        ("$262.gc", "gc"),
+    ] {
+        if source.contains(token) {
+            requirements.insert(capability);
+        }
+    }
+}
 fn variants(flags: &[String]) -> Vec<bool> {
     let has = |flag: &str| flags.iter().any(|f| f == flag);
-    if has("module") || has("onlyStrict") {
+    if has("raw") {
+        vec![false]
+    } else if has("module") || has("onlyStrict") {
         vec![true]
-    } else if has("raw") || has("noStrict") {
+    } else if has("noStrict") {
         vec![false]
     } else {
         vec![false, true]
@@ -718,6 +829,7 @@ fn test_source(source: &str, strict: bool, module: bool) -> String {
     test
 }
 struct Options {
+    cache: Option<PathBuf>,
     runner: String,
     binary: PathBuf,
     corpus: PathBuf,
@@ -743,6 +855,7 @@ fn argmap(args: &[String]) -> Result<Options, String> {
             "--runner",
             "--binary",
             "--test262",
+            "--suite",
             "--out",
             "--max-cases",
             "--repetitions",
@@ -763,6 +876,13 @@ fn argmap(args: &[String]) -> Result<Options, String> {
     let binary = PathBuf::from(opts.remove("--binary").ok_or("missing --binary")?);
     let test262 = PathBuf::from(opts.remove("--test262").ok_or("missing --test262")?);
     let out = PathBuf::from(opts.remove("--out").ok_or("missing --out")?);
+    let cache = opts.remove("--suite").map(PathBuf::from);
+    if cache.is_some() {
+        if !selects.is_empty() {
+            return Err("choose --suite or --select".into());
+        }
+        selects = suite::Suite::load()?.test262;
+    }
     if selects.is_empty() {
         return Err("at least one --select is required in this bounded slice".into());
     }
@@ -778,6 +898,7 @@ fn argmap(args: &[String]) -> Result<Options, String> {
         return Err("exactly three repetitions are required".into());
     }
     Ok(Options {
+        cache,
         runner,
         binary,
         corpus: test262,
@@ -797,6 +918,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
 }
 fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
     let Options {
+        cache,
         runner,
         binary,
         corpus,
@@ -893,6 +1015,10 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
     files(&corpus.join("test"), &corpus.join("test"), &mut paths)?;
     paths.sort();
     let mut cases = vec![];
+    let license = tracked_input(&corpus, Path::new("LICENSE"))?;
+    let license_hash = retain(&out, &license)?;
+    fs::write(out.join("LICENSE-Test262"), license).map_err(err)?;
+    let mut selection_report = vec![];
     let mut excluded = 0u64;
     let mut matched = 0u64;
     let mut omitted_paths = 0u64;
@@ -907,22 +1033,36 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
             Ok(m) => (m.flags, m.features, m.includes, m.negative, None),
             Err(e) => (vec![], vec![], vec![], None, Some(format!("metadata: {e}"))),
         };
-        if failure.is_none()
-            && (features.iter().any(|feature| !allowed.contains(feature))
-                || path.starts_with("staging/"))
-        {
+        let has = |s: &str| flags.iter().any(|f| f == s);
+        let mut requirements = BTreeSet::new();
+        for key in ["module", "async", "CanBlockIsFalse", "CanBlockIsTrue"] {
+            if has(key) {
+                requirements.insert(key);
+            }
+        }
+        host_requirements(&source, &mut requirements);
+        let unknown: Vec<_> = features.iter().filter(|f| !allowed.contains(*f)).collect();
+        let skip = failure.is_none() && (!unknown.is_empty() || path.starts_with("staging/"));
+        let mut report = json!({"path":path,"features":features,"unknown_features":unknown,
+            "flags":flags,"includes":includes,"negative":negative,"requirements":requirements,
+            "staging":path.starts_with("staging/"),"excluded":skip});
+        if skip {
+            selection_report.push(report);
             excluded += 1;
             continue;
         }
-        let has = |s: &str| flags.iter().any(|f| f == s);
-        if has("module") || has("async") || has("CanBlockIsFalse") || has("CanBlockIsTrue") {
-            failure = Some("capability missing: module, async, or canBlock".into());
+        if has("raw")
+            && (has("module") || has("onlyStrict") || has("async") || !includes.is_empty())
+        {
+            failure = Some("metadata: raw requires an unmodified script".into());
         }
-        if source.contains("$262") {
-            failure = Some("capability missing: $262".into());
+        if has("CanBlockIsFalse") || has("CanBlockIsTrue") {
+            failure = Some("capability missing: CanBlock".into());
         }
         let variants = variants(&flags);
         if truncated || cases.len() + variants.len() > max {
+            report["omitted"] = json!(true);
+            selection_report.push(report);
             truncated = true;
             omitted_paths += 1;
             omitted_variants += variants.len() as u64;
@@ -933,6 +1073,7 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
         if !has("raw") {
             for name in ["assert.js", "sta.js"]
                 .into_iter()
+                .chain(has("async").then_some("doneprintHandle.js"))
                 .chain(includes.iter().map(String::as_str))
             {
                 if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
@@ -940,9 +1081,7 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
                     continue;
                 }
                 let bytes = tracked_input(&corpus, &Path::new("harness").join(name))?;
-                if String::from_utf8_lossy(&bytes).contains("$262") {
-                    failure = Some("capability missing: $262".into());
-                }
+                host_requirements(&String::from_utf8_lossy(&bytes), &mut requirements);
                 let h = retain(&out, &bytes)?;
                 parts.push(json!(["harness", name, h]));
                 match String::from_utf8(bytes) {
@@ -954,6 +1093,42 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
                 }
             }
         }
+        let mut dependencies = BTreeMap::new();
+        let entry = has("module").then(|| path.rsplit('/').next().unwrap_or(path).to_owned());
+        if has("module") {
+            let dir = Path::new(path).parent().ok_or("missing parent")?;
+            // Stage the pinned sibling fixtures referenced by the root or another fixture.
+            let mut pending = vec![source.clone()];
+            while let Some(text) = pending.pop() {
+                for part in text.split(['\'', '"', '`']) {
+                    let Some(file) = part.strip_prefix("./") else {
+                        continue;
+                    };
+                    if Some(file) == entry.as_deref() || dependencies.contains_key(file) {
+                        continue;
+                    }
+                    if !file.ends_with("_FIXTURE.js")
+                        || !file
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+                    {
+                        failure = Some("unsupported module dependency".into());
+                        continue;
+                    }
+                    let relative = dir.join(file);
+                    let data = tracked_input(&corpus, &Path::new("test").join(&relative))?;
+                    host_requirements(&String::from_utf8_lossy(&data), &mut requirements);
+                    pending.push(String::from_utf8(data.clone()).map_err(err)?);
+                    parts.push(json!(["module", relative, retain(&out, &data)?]));
+                    dependencies.insert(file.to_owned(), data);
+                }
+            }
+        }
+        if requirements.contains("$262") {
+            failure = Some("capability missing: $262".into());
+        }
+        report["requirements"] = json!(requirements);
+        selection_report.push(report);
         let src_hash = retain(&out, source.as_bytes())?;
         for strict in variants {
             let test = test_source(&source, strict, has("module"));
@@ -969,6 +1144,12 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
             let fixture_bytes = serde_json::to_vec(&composition).map_err(err)?;
             let fixture = retain(&out, &fixture_bytes)?;
             cases.push(Case {
+                mode: Mode {
+                    entry: entry.clone(),
+                    module: has("module"),
+                    asynchronous: has("async"),
+                    dependencies: dependencies.clone(),
+                },
                 id: format!(
                     "test262/{path}#{}",
                     if strict { "strict" } else { "sloppy" }
@@ -984,6 +1165,16 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
             });
         }
     }
+    let mut notices = format!(
+        "Retained Test262 files: BSD-3-Clause, https://github.com/tc39/test262/tree/{pin}. See LICENSE-Test262.\nDrivers, roots.js, regression preludes and generated strict prefix: MIT OR Apache-2.0.\n"
+    );
+    if let Some(dir) = &cache {
+        cases.extend(suite::Suite::load()?.cases(dir, &out, &mut notices)?);
+        if matched != selects.len() as u64 || excluded != 0 || truncated || cases.len() > max {
+            return Err("incomplete shell suite: check --max-cases and Test262 selection".into());
+        }
+    }
+    fs::write(out.join("NOTICE.md"), notices).map_err(err)?;
     if matched == 0 {
         return Err("selection matched no test files".into());
     }
@@ -1009,15 +1200,15 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
         "artifact_sha256":binary_hash,"flags":flags,"version_probe":probe.trim(),"toolchain":toolchain
     });
     let config = json!({
-        "schema":"echeeweb.compat.shell-input/2", "pins_toml":compat::MANIFEST,
+        "schema":"echeeweb.compat.shell-input/2","suite":cache.as_ref().map(|_|suite::MANIFEST), "pins_toml":compat::MANIFEST,
         "candidate_rev":revision,"dirty":dirty,"runner":info,
         "command":command,"seed":seed,"host":host,"driver_sha256":driver_hash,
-        "test262_revision":pin,"selection":selects,"max_cases":max,
+        "test262_revision":pin,"test262_license_sha256":license_hash,"paths":selection_report,"selection":selects,"max_cases":max,
         "excluded":excluded,"matched_paths":matched,"truncated":truncated,
         "omitted_paths":omitted_paths,"omitted_variants":omitted_variants,
         "repetitions":3,"timeout_ms":TIMEOUT.as_millis(),"output_limit":MAX_OUTPUT,
         "features":allowed,"calibration":CALIBRATION,"environment":environment,
-        "cases":cases.iter().map(|c|json!({"id":c.id,"fixture_sha256":c.fixture,"failure":c.failure})).collect::<Vec<_>>()
+        "cases":cases.iter().map(|c|json!({"id":c.id,"fixture_sha256":c.fixture,"failure":c.failure,"command":c.mode.template(&runner),"directory":c.mode.directory(),"entry":c.mode.entry.as_deref().unwrap_or("test.js"),"features":c.features,"flags":c.flags,"negative":c.negative})).collect::<Vec<_>>()
     });
     let input = compat::canonical_bytes(config)?;
     let input_hash = hash(&input);
@@ -1029,8 +1220,18 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
         let mut results = Vec::new();
         let mut probes = Vec::new();
         for (name, src, pre, expected) in CALIBRATION {
-            let o = invoke_source(&binary, &runner, &driver, &work, src, pre)?;
-            let observed = stage(&o.stdout);
+            let module = name.starts_with("module-");
+            let mut mode = Mode {
+                module,
+                asynchronous: name.starts_with("async-"),
+                ..Mode::default()
+            };
+            if module {
+                mode.dependencies
+                    .insert("dep.js".into(), b"export const value=42;".to_vec());
+            }
+            let o = invoke_source(&binary, &runner, &driver, &work, src, pre, &mode)?;
+            let observed = stage(&o.stdout, module);
             let passed = probe_passed(&observed, o.healthy(), expected);
             results.push((name, passed));
             let observed_phase = match &observed {
@@ -1052,15 +1253,26 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
             .as_ref()
             .is_some_and(|previous| previous != &probes)
         {
-            return Err("capability drift: script calibration changed".into());
+            return Err("capability drift: shell calibration changed".into());
         }
         previous_calibration = Some(probes.clone());
+        let passed = |name| results.contains(&(name, true));
+        let module_ok = passed("module-import");
+        let module_phase = module_ok
+            && runner != "d8"
+            && passed("module-parse")
+            && passed("module-resolution")
+            && passed("module-runtime");
+        let async_ok = passed("async-success")
+            && passed("async-failure")
+            && passed("async-missing")
+            && passed("async-duplicate");
         capabilities.push(json!({
             "repetition": repetition,
             "script_phase_calibrated": phase_ok,
             "script_semantics_calibrated": script_ok,
             "prelude_delivery_calibrated": delivery_ok,
-            "probes": probes, "module_phase_calibrated": false, "async": false
+            "probes": probes, "module_phase_calibrated":module_phase,"module":module_ok, "async":async_ok
         }));
         let mut records = vec![];
         let mut counts: BTreeMap<String, u64> = BTreeMap::new();
@@ -1080,21 +1292,31 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
                     "none",
                     Some("prelude delivery calibration failed".into()),
                 )
-            } else if c.negative.as_ref().is_some_and(|n| n.0 == "resolution") {
+            } else if (c.mode.module && !module_ok) || (c.mode.asynchronous && !async_ok) {
                 (
                     "fixture_failure",
                     "none",
-                    Some("phase-unclassifiable: module".into()),
+                    Some("calibration: required execution mode unavailable".into()),
                 )
             } else {
-                let output =
-                    invoke_source(&binary, &runner, &driver, &work, &c.source, &c.prelude)?;
+                let output = invoke_source(
+                    &binary, &runner, &driver, &work, &c.source, &c.prelude, &c.mode,
+                )?;
                 let evidence = format!(
                     "stdout_sha256={} stderr_sha256={}",
                     hash(&output.stdout),
                     hash(&output.stderr)
                 );
-                let (outcome, phase, detail) = classify(output, c.negative.as_ref(), phase_ok);
+                let (outcome, phase, detail) = classify(
+                    output,
+                    c.negative.as_ref(),
+                    if c.mode.module {
+                        module_phase
+                    } else {
+                        phase_ok
+                    },
+                    c.mode.module,
+                );
                 let detail = if outcome == "pass" {
                     detail
                 } else {
@@ -1143,7 +1365,6 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
         serde_json::to_vec_pretty(&capabilities).map_err(err)?,
     )
     .map_err(err)?;
-    fs::write(out.join("NOTICE.md"),format!("Retained Test262 files: BSD-3-Clause, https://github.com/tc39/test262/tree/{pin}.\nDrivers and generated strict prefix: MIT OR Apache-2.0.\n")).map_err(err)?;
     fs::remove_dir_all(work).map_err(err)?;
     println!(
         "compat-run: {} variants, {excluded} excluded, {omitted_paths} paths / {omitted_variants} variants omitted; truncated={truncated}; input {input_hash}",
@@ -1158,12 +1379,13 @@ mod tests {
     fn command_records_match_the_shell_protocol() {
         let (seed, flags, args) = command("d8");
         assert_eq!(seed, compat::SeedPolicy::Configured { value: 1 });
-        assert_eq!(flags, ["--random-seed=1"]);
+        assert_eq!(flags, ["--random-seed=1", "--expose-gc"]);
         assert_eq!(
             args,
             [
                 "$BINARY",
                 "--random-seed=1",
+                "--expose-gc",
                 "$DRIVER",
                 "--",
                 "$TEST",
@@ -1209,7 +1431,28 @@ mod tests {
     #[test]
     fn protocol_does_not_use_message() {
         assert!(
-            matches!(stage(b"@@STAGE prelude ok\n@@STAGE parse-root ok\n@@STAGE evaluate throw {\"ctor\":\"SyntaxError\",\"message\":\"parse error\"}\n"),Stage::Throw(s,_) if s=="evaluate")
+            matches!(stage(b"@@STAGE prelude ok\n@@STAGE parse-root ok\n@@STAGE evaluate throw {\"ctor\":\"SyntaxError\",\"message\":\"parse error\"}\n",false),Stage::Throw(s,_) if s=="evaluate")
+        );
+    }
+    #[test]
+    fn module_resolution_requires_a_parsed_root_and_module_goal() {
+        let output=b"@@STAGE prelude ok\n@@STAGE parse-root ok\n@@STAGE resolution throw {\"ctor\":\"SyntaxError\"}\n";
+        assert!(
+            matches!(stage(output,true),Stage::Throw(st,Some(ctor)) if st=="resolution" && ctor=="SyntaxError")
+        );
+        assert!(matches!(stage(output, false), Stage::Bad));
+        assert!(matches!(
+            stage(b"@@STAGE prelude ok\n@@STAGE resolution throw {}\n", true),
+            Stage::Bad
+        ));
+        let mode = Mode {
+            module: true,
+            asynchronous: true,
+            ..Mode::default()
+        };
+        assert_eq!(
+            mode.template("boa"),
+            ["$BINARY", "--module", "--async", "$TEST", "$PRELUDE"]
         );
     }
     #[test]
@@ -1234,8 +1477,12 @@ mod tests {
         );
         let mut results = Vec::new();
         for (name, src, pre, expected) in CALIBRATION {
-            let output = invoke_source(&binary, "d8", &driver, &root, src, pre).unwrap();
-            let observed = stage(&output.stdout);
+            if name.starts_with("module-") || name.starts_with("async-") {
+                continue;
+            }
+            let output =
+                invoke_source(&binary, "d8", &driver, &root, src, pre, &Mode::default()).unwrap();
+            let observed = stage(&output.stdout, false);
             let healthy = output.healthy();
             let passed = probe_passed(&observed, healthy, expected);
             println!("{name}: {observed:?}");
@@ -1305,7 +1552,10 @@ mod tests {
             timed_out: false,
         };
         let negative = ("parse".to_owned(), "SyntaxError".to_owned());
-        assert_eq!(classify(out, Some(&negative), true).0, "fixture_failure");
+        assert_eq!(
+            classify(out, Some(&negative), true, false).0,
+            "fixture_failure"
+        );
     }
     #[cfg(unix)]
     #[test]
@@ -1318,7 +1568,7 @@ mod tests {
         )
         .unwrap();
         assert!(o.timed_out);
-        assert_eq!(classify(o, None, false).0, "timeout");
+        assert_eq!(classify(o, None, false, false).0, "timeout");
     }
     #[cfg(unix)]
     #[test]
@@ -1331,7 +1581,7 @@ mod tests {
         )
         .unwrap();
         assert!(o.overflow);
-        assert_eq!(classify(o, None, false).0, "fixture_failure");
+        assert_eq!(classify(o, None, false, false).0, "fixture_failure");
     }
     #[cfg(unix)]
     #[test]
@@ -1345,18 +1595,22 @@ mod tests {
         let repo = root.join("corpus");
         fs::create_dir_all(repo.join("test")).unwrap();
         fs::create_dir_all(repo.join("harness")).unwrap();
+        fs::write(repo.join("LICENSE"), "fixture").unwrap();
         fs::write(repo.join("harness/assert.js"), "// assert fixture\n").unwrap();
         fs::write(repo.join("harness/sta.js"), "// sta fixture\n").unwrap();
-        fs::write(
-            repo.join("test/positive.js"),
-            "/*---\ndescription: fixture\n---*/\nlet ok = 1;\n",
-        )
-        .unwrap();
         fs::write(
             repo.join("test/negative.js"),
             "/*---\nnegative:\n  phase: parse\n  type: SyntaxError\n---*/\nlet = ;\n",
         )
         .unwrap();
+        fs::write(repo.join("test/mixed.js"), "/*---\nfeatures: [Promise, unknown]\nflags: [async, CanBlockIsTrue]\n---*/\n$262.agent.start(); $262.createRealm();").unwrap();
+        fs::write(
+            repo.join("test/positive.js"),
+            "/*---\nfeatures: [BigInt, Promise]\n---*/\nlet ok = 1;",
+        )
+        .unwrap();
+        let raw_source = "/*---\nflags: [raw]\n---*/\nvoid 0;";
+        fs::write(repo.join("test/raw.js"), raw_source).unwrap();
         for args in [
             &["init", "-q"][..],
             &["add", "."][..],
@@ -1423,6 +1677,15 @@ esac
             let bytes = fs::read(output.join("input.json")).unwrap();
             let config: Value = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(records[0]["input_sha256"], hash(&bytes));
+            assert_eq!(config["excluded"], 1);
+            assert_eq!(config["paths"][0]["unknown_features"], json!(["unknown"]));
+            assert_eq!(
+                config["paths"][0]["requirements"],
+                json!(["$262", "CanBlockIsTrue", "agents", "async", "realms"])
+            );
+            assert_eq!(config["cases"][2]["features"], json!(["BigInt", "Promise"]));
+            assert_eq!(config["cases"][2]["id"], "test262/positive.js#sloppy");
+            assert_eq!(config["cases"][3]["id"], "test262/positive.js#strict");
             assert_eq!(config["schema"], "echeeweb.compat.shell-input/2");
             assert_eq!(records[0]["schema"], compat::RUN_SCHEMA);
             for key in ["seed", "host", "runner", "command"] {
@@ -1461,8 +1724,8 @@ esac
         let cfg: Value =
             serde_json::from_slice(&fs::read(root.join("limited/input.json")).unwrap()).unwrap();
         assert_eq!(cfg["truncated"], true);
-        assert_eq!(cfg["omitted_paths"], 1);
-        assert_eq!(cfg["omitted_variants"], 2);
+        assert_eq!(cfg["omitted_paths"], 2);
+        assert_eq!(cfg["omitted_variants"], 3);
         assert_eq!(cfg["cases"].as_array().unwrap().len(), 2);
         let mut absent = limited.clone();
         let select_index = absent.iter().position(|v| v == "--select").unwrap() + 1;
@@ -1472,6 +1735,22 @@ esac
             run_at_pin(&absent, &revision)
                 .unwrap_err()
                 .contains("matched no test")
+        );
+        let mut raw = args.clone();
+        let raw_out = root.join("raw");
+        raw[select_index] = "raw.js".into();
+        raw[out_index] = raw_out.to_str().unwrap().into();
+        run_at_pin(&raw, &revision).unwrap();
+        let cfg: Value =
+            serde_json::from_slice(&fs::read(raw_out.join("input.json")).unwrap()).unwrap();
+        assert_eq!(cfg["cases"].as_array().unwrap().len(), 1);
+        let fixture = cfg["cases"][0]["fixture_sha256"].as_str().unwrap();
+        let parts: Value =
+            serde_json::from_slice(&fs::read(raw_out.join("inputs").join(fixture)).unwrap())
+                .unwrap();
+        assert_eq!(
+            parts,
+            json!([["test", "raw.js", hash(raw_source.as_bytes())]])
         );
         // Fail only the strict global check. Neither positive nor negative
         // cases may pass, even with delivery and phase probes intact.

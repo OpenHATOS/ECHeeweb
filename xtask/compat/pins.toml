@@ -3,7 +3,25 @@ ecmascript = "ES2026"
 spec_tag = "es2026-errata"
 # Test262 tags not explicitly listed are excluded, not assumed to be standard.
 test262_untagged = "include"
-test262_features = []
+test262_features = [
+  { name = "Promise", reason = "ECMA-262 (2026), Promise Objects" },
+  { name = "Symbol", reason = "ECMA-262 (2026), Symbol Objects" },
+  { name = "BigInt", reason = "ECMA-262 (2026), BigInt Objects" },
+  { name = "async-functions", reason = "ECMA-262 (2026), Async Function Definitions" },
+  { name = "generators", reason = "ECMA-262 (2026), Generator Function Definitions" },
+  { name = "let", reason = "ECMA-262 (2026), Let and Const Declarations" },
+  { name = "const", reason = "ECMA-262 (2026), Let and Const Declarations" },
+  { name = "class", reason = "ECMA-262 (2026), Class Definitions" },
+  { name = "top-level-await", reason = "ECMA-262 (2026), Await and AsyncModuleExecutionFulfilled" },
+  { name = "WeakMap", reason = "ECMA-262 (2026), WeakMap Objects" },
+  { name = "TypedArray", reason = "ECMA-262 (2026), TypedArray Objects" },
+  { name = "Proxy", reason = "ECMA-262 (2026), Proxy Objects" },
+  { name = "WeakRef", reason = "ECMA-262 (2026), WeakRef Objects" },
+  { name = "FinalizationRegistry", reason = "ECMA-262 (2026), FinalizationRegistry Objects" },
+  { name = "async-iteration", reason = "ECMA-262 (2026), Async Iterator Objects" },
+  { name = "Atomics", reason = "ECMA-262 (2026), The Atomics Object" },
+  { name = "SharedArrayBuffer", reason = "ECMA-262 (2026), SharedArrayBuffer Objects" },
+]
 
 [[runner]]
 id = "chrome"
