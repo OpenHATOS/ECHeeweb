@@ -1,0 +1,11 @@
+<!doctype html>
+<p id="trace">start</p>
+<script>
+  const trace = document.getElementById("trace");
+  Promise.resolve().then(() => { trace.textContent += "-job"; });
+  trace.textContent += "-throw";
+  throw new Error("checkpoint-test");
+</script>
+<script>
+  trace.textContent += "-next";
+</script>

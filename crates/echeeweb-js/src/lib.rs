@@ -76,6 +76,11 @@ impl Realm {
     }
 
     /// Evaluate one script and run its queued microtasks on the page thread.
+    ///
+    /// The microtask checkpoint runs whether the script returns or throws, as
+    /// in the HTML clean-up after running script. If the script throws, its
+    /// error is returned and an error from the checkpoint is discarded. The
+    /// instruction and loop limits of the context apply to the checkpoint too.
     pub fn evaluate(&mut self, source: &str) -> Result<ScriptValue, String> {
         if source.len() > 128 * 1024 {
             return Err("Script exceeds 128 KiB".into());
@@ -87,11 +92,15 @@ impl Realm {
             *active = Some(self.host.clone());
             Ok(HostScope)
         })?;
-        let value = self
+        // Capture the error text before the checkpoint, so that microtasks
+        // cannot change the message of a thrown error object.
+        let result = self
             .context
             .eval(Source::from_bytes(source))
-            .map_err(|error| error.to_string())?;
-        self.context.run_jobs().map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string());
+        let checkpoint = self.context.run_jobs();
+        let value = result?;
+        checkpoint.map_err(|error| error.to_string())?;
         Ok(ScriptValue::from(value))
     }
 }
@@ -293,5 +302,66 @@ mod tests {
             realm.evaluate("value"),
             Ok(ScriptValue::Number(42.0))
         ));
+    }
+
+    #[test]
+    fn microtask_checkpoint_runs_after_a_throwing_script() {
+        let mut realm = Realm::new(Rc::new(EmptyDocument)).unwrap();
+        let error = realm
+            .evaluate("var x = 0; Promise.resolve().then(() => x = 1); throw Error('oops');")
+            .unwrap_err();
+        assert!(error.contains("oops"), "{error}");
+        assert!(matches!(realm.evaluate("x"), Ok(ScriptValue::Number(1.0))));
+    }
+
+    #[test]
+    fn microtask_checkpoint_runs_after_a_successful_script() {
+        let mut realm = Realm::new(Rc::new(EmptyDocument)).unwrap();
+        realm
+            .evaluate("var x = 0; Promise.resolve().then(() => x = 1);")
+            .unwrap();
+        assert!(matches!(realm.evaluate("x"), Ok(ScriptValue::Number(1.0))));
+    }
+
+    #[test]
+    fn microtask_checkpoint_runs_each_callback_once() {
+        let mut realm = Realm::new(Rc::new(EmptyDocument)).unwrap();
+        realm
+            .evaluate("var n = 0; Promise.resolve().then(() => n++); throw Error('oops');")
+            .unwrap_err();
+        assert!(matches!(realm.evaluate("n"), Ok(ScriptValue::Number(1.0))));
+        assert!(matches!(realm.evaluate("n"), Ok(ScriptValue::Number(1.0))));
+        realm
+            .evaluate("Promise.resolve().then(() => n++);")
+            .unwrap();
+        assert!(matches!(realm.evaluate("n"), Ok(ScriptValue::Number(2.0))));
+    }
+
+    #[test]
+    fn checkpoint_keeps_the_original_script_error() {
+        let mut realm = Realm::new(Rc::new(EmptyDocument)).unwrap();
+        let error = realm
+            .evaluate("Promise.resolve().then(() => { while (true) {} }); throw Error('first');")
+            .unwrap_err();
+        assert!(error.contains("first"), "{error}");
+        assert!(matches!(
+            realm.evaluate("1 + 2"),
+            Ok(ScriptValue::Number(3.0))
+        ));
+    }
+
+    #[test]
+    fn thrown_error_text_is_captured_before_the_checkpoint() {
+        let mut realm = Realm::new(Rc::new(EmptyDocument)).unwrap();
+        let error = realm
+            .evaluate(
+                "var e = Error('first'); Promise.resolve().then(() => e.message = 'changed'); throw e;",
+            )
+            .unwrap_err();
+        assert!(error.contains("first"), "{error}");
+        match realm.evaluate("e.message") {
+            Ok(ScriptValue::String(message)) => assert_eq!(message, "changed"),
+            other => panic!("unexpected result: {other:?}"),
+        }
     }
 }
