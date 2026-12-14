@@ -28,12 +28,20 @@ cargo xtask compat-run shell --runner boa --binary target/debug/compat-boa-shell
 The runner accepts `boa`, `spidermonkey`, or `d8`.
 It checks the full shell version and the Test262 revision.
 It records three repetitions and limits each process to ten seconds.
-The script calibration checks prelude delivery, parse errors, runtime errors, and global declarations.
-Each repetition records probe stages and bounded output hashes in `capabilities.json`.
-A declaration conflict may be reported at parse or evaluation.
-If phase calibration fails, negative cases have the outcome `fixture_failure`.
-If prelude delivery fails, all cases have the outcome `fixture_failure`.
-The d8 combined parse and evaluation stage cannot classify negative cases.
+The runner checks the shell before each repetition.
+It records the probe results and the hashes of bounded output in `capabilities.json`.
+
+| Check | What the probe tests | Result if the check fails |
+| --- | --- | --- |
+| `prelude_delivery_calibrated` | The test can read a variable and a lexical declaration from the prelude. | All cases get `fixture_failure`. |
+| `script_semantics_calibrated` | A strict script creates a global property for `var`. A script cannot delete a global `var` property. A conflicting declaration gives a syntax error. | All cases get `fixture_failure`. |
+| `script_phase_calibrated` | The shell can distinguish a parse error from a runtime exception of the same type. | Negative cases get `fixture_failure`. |
+
+The d8 driver uses `d8.file.execute` twice in the same realm.
+The prelude and the test each run as a separate script.
+The combined `parse-or-evaluate` stage can show a declaration conflict.
+It cannot identify the error phase. The phase check stays false for d8.
+
 The selection must match at least one test and yield at least one case.
 The case limit counts variants and never splits a strict and sloppy pair.
 The input configuration records matched and excluded paths and exact omitted path and variant counts.
@@ -47,9 +55,9 @@ The runner does not yet produce an aggregate or a complete provenance record.
 ## How to read a shell run
 
 :::caution
-The d8 driver uses indirect `eval` for the prelude and the test.
-This can change the result of a test for global variables when the test expects no error.
-Do not use d8 results as a reference until the script checks in [issue #106](https://github.com/OpenHATOS/ECHeeweb/issues/106) pass.
+Discard old d8 results that used indirect `eval`.
+Run the cases again to check global declarations.
+See [issue #106](https://github.com/OpenHATOS/ECHeeweb/issues/106) for the two regression tests.
 :::
 
 1. Open `input.json`.
@@ -176,15 +184,28 @@ Compare future downloads with a reviewed observation before trusting them. Do
 the same for its matching driver. A hash alone does not authenticate the first
 download.
 
-The d8 recipe pins V8 revision, depot_tools revision and GN arguments in the
-manifest. A future operator syncs V8 at that revision and its DEPS, disables
-depot_tools self-update, uses the DEPS-selected build tools and Clang, applies
-those GN arguments, and builds `d8` on x86-64 Linux. Record the exact host,
-build image, synced dependency revisions, compiler version, GN version,
-commands and output SHA-256 with each build. The resulting hash and toolchain
-are observations, not a universal hash or proof of reproducibility. No build
-or publication is required to use a local cache. Cached artifacts must match
-the observation selected for the run.
+### Check a local d8 build
+
+Use the V8 and depot_tools revisions in `xtask/compat/pins.toml` on x86-64 Linux.
+Set `DEPOT_TOOLS_UPDATE=0` before you sync the V8 dependencies.
+Use the build tools and Clang from the V8 dependency list.
+Put each GN argument from `d8_build.gn_args` on a separate line in `out/boacam/args.gn`.
+Build the `d8` target in this directory.
+
+From the ECHeeweb root, run the six probes without a Test262 checkout.
+
+```sh
+ECHEEWEB_D8=/path/to/v8/out/boacam/d8 cargo test -p xtask pinned_d8_classic_scripts -- --ignored --nocapture
+```
+
+The test checks the V8 revision, version header, build arguments and shell version.
+It prints the stage for each probe.
+The two global variable probes and the prelude probe must print `Done`.
+The other three probes must report `SyntaxError` at `parse-or-evaluate`.
+
+Record the host, build image, dependency revisions, compiler and GN versions, commands and executable SHA-256 for each build.
+The hash identifies one build. It does not prove that all builds give the same result.
+If you use a local cache, compare the executable hash with the record for that build.
 
 ## Future runner contract
 

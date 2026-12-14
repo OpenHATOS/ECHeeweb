@@ -14,7 +14,7 @@ use std::{
 
 const MAX_OUTPUT: usize = 128 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
-const CALIBRATION: [(&str, &str, &str, &str); 4] = [
+const CALIBRATION: [(&str, &str, &str, &str); 6] = [
     ("parse", "let = ;", "", "parse-root"),
     (
         "runtime",
@@ -30,11 +30,57 @@ const CALIBRATION: [(&str, &str, &str, &str); 4] = [
     ),
     (
         "prelude-delivery",
-        "if (delivery !== 42) throw new Error();",
-        "var delivery = 42;",
+        "if (delivery !== 42 || lexical !== 43) throw new Error();",
+        "var delivery = 42; let lexical = 43;",
+        "done",
+    ),
+    (
+        "strict-global-var",
+        "\"use strict\";\nvar x = 1;\nif (globalThis.x !== 1) throw new Error();",
+        "",
+        "done",
+    ),
+    (
+        "nonconfigurable-global-var",
+        "var y;\nif (delete globalThis.y) throw new Error();",
+        "",
         "done",
     ),
 ];
+/// Whether one calibration probe observed its expected behavior.
+/// A combined d8 stage can prove a declaration conflict, but never a parse or runtime phase.
+fn probe_passed(observed: &Stage, healthy: bool, expected: &str) -> bool {
+    healthy
+        && match (observed, expected) {
+            (Stage::Done, "done") => true,
+            (Stage::Throw(st, Some(ctor)), "declaration") => {
+                matches!(st.as_str(), "parse-root" | "evaluate" | "parse-or-evaluate")
+                    && ctor == "SyntaxError"
+            }
+            (Stage::Throw(st, Some(ctor)), phase) => st == phase && ctor == "SyntaxError",
+            _ => false,
+        }
+}
+#[derive(Debug, PartialEq, Eq)]
+struct Verdict {
+    /// Global Script semantics: strict var on globalThis, non-configurable var, declaration conflicts.
+    script: bool,
+    /// Parse and runtime phase separation. Never true for d8.
+    phase: bool,
+    delivery: bool,
+}
+fn verdict(runner: &str, results: &[(&str, bool)]) -> Verdict {
+    let passed = |probe| results.contains(&(probe, true));
+    Verdict {
+        script: passed("strict-global-var")
+            && passed("nonconfigurable-global-var")
+            && passed("declaration"),
+        // d8 reports a combined stage even when a syntax error occurs at runtime.
+        phase: runner != "d8" && passed("parse") && passed("runtime"),
+        delivery: passed("prelude-delivery"),
+    }
+}
+
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -283,6 +329,11 @@ struct Output {
     stderr: Vec<u8>,
     overflow: bool,
     timed_out: bool,
+}
+impl Output {
+    fn healthy(&self) -> bool {
+        !self.timed_out && !self.overflow && self.status.is_some_and(|s| s.success())
+    }
 }
 fn process(binary: &Path, args: &[&Path], cwd: &Path) -> Result<Output, String> {
     process_with_timeout(binary, args, cwd, TIMEOUT)
@@ -975,27 +1026,13 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
     let mut previous_calibration = None;
     for repetition in 1..=3 {
         let started = now()?;
-        let mut calibrated = true;
-        let mut delivery = false;
+        let mut results = Vec::new();
         let mut probes = Vec::new();
         for (name, src, pre, expected) in CALIBRATION {
             let o = invoke_source(&binary, &runner, &driver, &work, src, pre)?;
             let observed = stage(&o.stdout);
-            let healthy = !o.timed_out && !o.overflow && o.status.is_some_and(|s| s.success());
-            let passed = healthy
-                && match (&observed, expected) {
-                    (Stage::Done, "done") => true,
-                    (Stage::Throw(st, Some(ctor)), "declaration") => {
-                        (st == "parse-root" || st == "evaluate") && ctor == "SyntaxError"
-                    }
-                    (Stage::Throw(st, Some(ctor)), phase) => st == phase && ctor == "SyntaxError",
-                    _ => false,
-                };
-            if name == "prelude-delivery" {
-                delivery = passed;
-            } else {
-                calibrated &= passed;
-            }
+            let passed = probe_passed(&observed, o.healthy(), expected);
+            results.push((name, passed));
             let observed_phase = match &observed {
                 Stage::Done => "done",
                 Stage::Throw(st, _) => st.as_str(),
@@ -1006,7 +1043,11 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
                 "stdout_sha256":hash(&o.stdout),"stderr_sha256":hash(&o.stderr),
                 "output_limit":o.overflow,"timeout":o.timed_out,"exit_success":o.status.is_some_and(|s|s.success())}));
         }
-        calibrated &= delivery;
+        let Verdict {
+            script: script_ok,
+            phase: phase_ok,
+            delivery: delivery_ok,
+        } = verdict(&runner, &results);
         if previous_calibration
             .as_ref()
             .is_some_and(|previous| previous != &probes)
@@ -1014,14 +1055,26 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
             return Err("capability drift: script calibration changed".into());
         }
         previous_calibration = Some(probes.clone());
-        capabilities.push(json!({"repetition":repetition,"script_phase_calibrated":calibrated,"prelude_delivery_calibrated":delivery,"probes":probes,"module_phase_calibrated":false,"async":false}));
+        capabilities.push(json!({
+            "repetition": repetition,
+            "script_phase_calibrated": phase_ok,
+            "script_semantics_calibrated": script_ok,
+            "prelude_delivery_calibrated": delivery_ok,
+            "probes": probes, "module_phase_calibrated": false, "async": false
+        }));
         let mut records = vec![];
         let mut counts: BTreeMap<String, u64> = BTreeMap::new();
         for c in &cases {
             let t = Instant::now();
             let (outcome, phase, detail) = if let Some(f) = &c.failure {
                 ("fixture_failure", "none", Some(f.clone()))
-            } else if !delivery {
+            } else if !script_ok {
+                (
+                    "fixture_failure",
+                    "none",
+                    Some("calibration: script semantics not calibrated".into()),
+                )
+            } else if !delivery_ok {
                 (
                     "fixture_failure",
                     "none",
@@ -1041,7 +1094,7 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
                     hash(&output.stdout),
                     hash(&output.stderr)
                 );
-                let (outcome, phase, detail) = classify(output, c.negative.as_ref(), calibrated);
+                let (outcome, phase, detail) = classify(output, c.negative.as_ref(), phase_ok);
                 let detail = if outcome == "pass" {
                     detail
                 } else {
@@ -1163,6 +1216,96 @@ mod tests {
     fn glob_selection() {
         assert!(glob("built-ins/Array/**", "built-ins/Array/prototype/a.js"));
         assert!(!glob("language/**", "built-ins/a.js"));
+    }
+    #[test]
+    #[ignore = "requires ECHEEWEB_D8 in the pinned V8 checkout"]
+    fn pinned_d8_classic_scripts() {
+        let binary = fs::canonicalize(std::env::var_os("ECHEEWEB_D8").unwrap()).unwrap();
+        let pins = compat::pins().unwrap();
+        let runner = pins.runner.iter().find(|r| r.id == "d8").unwrap();
+        verify_d8(&binary, runner, &pins.d8_build).unwrap();
+        let root = std::env::temp_dir().join(format!("echeeweb-d8-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let driver = Path::new(env!("CARGO_MANIFEST_DIR")).join("compat/harness/driver-d8.js");
+        let version_probe = process(&binary, &[Path::new("--version")], &root).unwrap();
+        assert!(
+            version_probe.healthy()
+                && version(runner, std::str::from_utf8(&version_probe.stdout).unwrap())
+        );
+        let mut results = Vec::new();
+        for (name, src, pre, expected) in CALIBRATION {
+            let output = invoke_source(&binary, "d8", &driver, &root, src, pre).unwrap();
+            let observed = stage(&output.stdout);
+            let healthy = output.healthy();
+            let passed = probe_passed(&observed, healthy, expected);
+            println!("{name}: {observed:?}");
+            results.push((name, passed));
+            if matches!(name, "parse" | "runtime") {
+                assert!(
+                    healthy
+                        && matches!(observed, Stage::Throw(ref s, Some(ref ctor))
+                    if s == "parse-or-evaluate" && ctor == "SyntaxError")
+                );
+            }
+        }
+        fs::remove_dir(root).unwrap();
+        assert_eq!(
+            verdict("d8", &results),
+            Verdict {
+                script: true,
+                delivery: true,
+                phase: false
+            }
+        );
+    }
+
+    #[test]
+    fn d8_combined_declaration_conflict_calibrates_as_syntax_error() {
+        let combined = Stage::Throw("parse-or-evaluate".into(), Some("SyntaxError".into()));
+        assert!(probe_passed(&combined, true, "declaration"));
+        let wrong_ctor = Stage::Throw("parse-or-evaluate".into(), Some("Error".into()));
+        assert!(!probe_passed(&wrong_ctor, true, "declaration"));
+    }
+    #[test]
+    fn script_probes_require_exact_observations() {
+        // The eval-based driver keeps `var` local, so the globalThis check throws Error.
+        let thrown = Stage::Throw("parse-or-evaluate".into(), Some("Error".into()));
+        assert!(!probe_passed(&thrown, true, "done"));
+        assert!(probe_passed(&Stage::Done, true, "done"));
+        assert!(!probe_passed(&Stage::Done, false, "done"));
+    }
+    #[test]
+    fn phase_and_script_checks_are_independent() {
+        let results = CALIBRATION.map(|(name, ..)| (name, true));
+        assert!(verdict("boa", &results).phase);
+        assert!(!verdict("d8", &results).phase);
+        assert!(verdict("d8", &results).script);
+        for failed in [
+            "strict-global-var",
+            "nonconfigurable-global-var",
+            "declaration",
+        ] {
+            let probes = results.map(|(name, _)| (name, name != failed));
+            let v = verdict("boa", &probes);
+            assert!(!v.script);
+            assert!(v.phase && v.delivery);
+        }
+        let missing = verdict("boa", &[]);
+        assert!(!missing.script && !missing.phase && !missing.delivery);
+    }
+    #[test]
+    fn combined_d8_stage_never_classifies_a_negative_as_pass() {
+        let out = Output {
+            status: Some(std::process::ExitStatus::default()),
+            stdout:
+                b"@@STAGE prelude ok\n@@STAGE parse-or-evaluate throw {\"ctor\":\"SyntaxError\"}\n"
+                    .to_vec(),
+            stderr: vec![],
+            overflow: false,
+            timed_out: false,
+        };
+        let negative = ("parse".to_owned(), "SyntaxError".to_owned());
+        assert_eq!(classify(out, Some(&negative), true).0, "fixture_failure");
     }
     #[cfg(unix)]
     #[test]
@@ -1330,6 +1473,38 @@ esac
                 .unwrap_err()
                 .contains("matched no test")
         );
+        // Fail only the strict global check. Neither positive nor negative
+        // cases may pass, even with delivery and phase probes intact.
+        let fake = fs::read_to_string(&shell).unwrap();
+        fs::write(&shell, fake.replace("case \"$src\" in", r#"case "$src" in
+  *'globalThis.x'*) echo '@@STAGE parse-root ok'; echo '@@STAGE evaluate throw {"ctor":"Error"}';;"#)).unwrap();
+        let mut broken = args.clone();
+        let failed = root.join("failed");
+        broken[out_index] = failed.to_str().unwrap().into();
+        run_at_pin(&broken, &revision).unwrap();
+        let capabilities: Vec<Value> =
+            serde_json::from_slice(&fs::read(failed.join("capabilities.json")).unwrap()).unwrap();
+        assert_eq!(capabilities.len(), 3);
+        for (rep, probes) in capabilities.iter().enumerate() {
+            assert_eq!(probes["script_semantics_calibrated"], false);
+            assert_eq!(probes["script_phase_calibrated"], true);
+            assert_eq!(probes["prelude_delivery_calibrated"], true);
+            let log = fs::read_to_string(failed.join(format!("rep-{}.jsonl", rep + 1))).unwrap();
+            let records: Vec<Value> = log
+                .lines()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(records[5]["counts"]["fixture_failure"], 4);
+            for case in &records[1..5] {
+                assert_eq!(case["outcome"], "fixture_failure");
+                assert!(
+                    case["detail"]
+                        .as_str()
+                        .unwrap()
+                        .contains("script semantics")
+                );
+            }
+        }
         fs::write(repo.join("harness/untracked.js"), "secret").unwrap();
         let mut dirty = limited.clone();
         dirty[out_index] = root.join("dirty").to_str().unwrap().into();
