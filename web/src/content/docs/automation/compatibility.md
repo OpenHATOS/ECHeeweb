@@ -1,5 +1,7 @@
 ---
 title: Compatibility test contract
+sidebar:
+  order: 5
 ---
 
 Issue #80 defines the offline data contract. The shell runner has limited script support.
@@ -41,6 +43,31 @@ Module and async cases also have the outcome `fixture_failure` at this time.
 The metadata parser accepts only part of the Test262 format.
 An unsupported metadata form has the outcome `fixture_failure`.
 The runner does not yet produce an aggregate or a complete provenance record.
+
+## How to read a shell run
+
+:::caution
+The d8 driver uses indirect `eval` for the prelude and the test.
+This can change the result of a test for global variables when the test expects no error.
+Do not use d8 results as a reference until the script checks in [issue #106](https://github.com/OpenHATOS/ECHeeweb/issues/106) pass.
+:::
+
+1. Open `input.json`.
+2. Compare `matched_paths`, `excluded` and `omitted_paths` with the scope of your test.
+3. Count the entries in `cases` to get the number of selected variants.
+4. Check the probes for each repetition in `capabilities.json`.
+5. Compare each case ID and outcome in `rep-1.jsonl`, `rep-2.jsonl` and `rep-3.jsonl`.
+
+One file can supply two variants. The three repetitions use the same cases.
+The feature list is empty. The runner excludes tests with feature tags if the metadata parser succeeds.
+A pass rate for this selection does not measure full Test262 coverage.
+
+The run header shows `seed: 0`. The runner does not set a shell seed.
+The case records contain no typed observations. Two tests can pass with different values or a different sequence of events.
+The browser has a separate [microtask defect after a script exception](https://github.com/OpenHATOS/ECHeeweb/issues/107).
+A shell test does not check the browser task order.
+
+## Offline checks and reference pins
 
 `xtask/compat/pins.toml` pins the release references and corpus revisions.
 Run `cargo xtask compat-pins --check` to validate the embedded manifest offline.
