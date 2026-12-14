@@ -92,9 +92,14 @@ impl Realm {
             *active = Some(self.host.clone());
             Ok(HostScope)
         })?;
-        let result = self.context.eval(Source::from_bytes(source));
+        // Capture the error text before the checkpoint, so that microtasks
+        // cannot change the message of a thrown error object.
+        let result = self
+            .context
+            .eval(Source::from_bytes(source))
+            .map_err(|error| error.to_string());
         let checkpoint = self.context.run_jobs();
-        let value = result.map_err(|error| error.to_string())?;
+        let value = result?;
         checkpoint.map_err(|error| error.to_string())?;
         Ok(ScriptValue::from(value))
     }
@@ -343,5 +348,20 @@ mod tests {
             realm.evaluate("1 + 2"),
             Ok(ScriptValue::Number(3.0))
         ));
+    }
+
+    #[test]
+    fn thrown_error_text_is_captured_before_the_checkpoint() {
+        let mut realm = Realm::new(Rc::new(EmptyDocument)).unwrap();
+        let error = realm
+            .evaluate(
+                "var e = Error('first'); Promise.resolve().then(() => e.message = 'changed'); throw e;",
+            )
+            .unwrap_err();
+        assert!(error.contains("first"), "{error}");
+        match realm.evaluate("e.message") {
+            Ok(ScriptValue::String(message)) => assert_eq!(message, "changed"),
+            other => panic!("unexpected result: {other:?}"),
+        }
     }
 }
