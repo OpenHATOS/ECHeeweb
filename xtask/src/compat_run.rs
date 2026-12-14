@@ -1259,16 +1259,6 @@ mod tests {
         );
     }
 
-    #[cfg(unix)]
-    fn ok_output(stdout: &[u8]) -> Output {
-        Output {
-            status: Some(Command::new("/bin/true").status().unwrap()),
-            stdout: stdout.to_vec(),
-            stderr: vec![],
-            overflow: false,
-            timed_out: false,
-        }
-    }
     #[test]
     fn d8_combined_declaration_conflict_calibrates_as_syntax_error() {
         let combined = Stage::Throw("parse-or-evaluate".into(), Some("SyntaxError".into()));
@@ -1303,12 +1293,17 @@ mod tests {
         let missing = verdict("boa", &[]);
         assert!(!missing.script && !missing.phase && !missing.delivery);
     }
-    #[cfg(unix)]
     #[test]
     fn combined_d8_stage_never_classifies_a_negative_as_pass() {
-        let out = ok_output(
-            b"@@STAGE prelude ok\n@@STAGE parse-or-evaluate throw {\"ctor\":\"SyntaxError\"}\n",
-        );
+        let out = Output {
+            status: Some(std::process::ExitStatus::default()),
+            stdout:
+                b"@@STAGE prelude ok\n@@STAGE parse-or-evaluate throw {\"ctor\":\"SyntaxError\"}\n"
+                    .to_vec(),
+            stderr: vec![],
+            overflow: false,
+            timed_out: false,
+        };
         let negative = ("parse".to_owned(), "SyntaxError".to_owned());
         assert_eq!(classify(out, Some(&negative), true).0, "fixture_failure");
     }
