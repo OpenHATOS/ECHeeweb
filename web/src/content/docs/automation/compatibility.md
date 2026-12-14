@@ -64,8 +64,13 @@ A pass rate for this selection does not measure full Test262 coverage.
 
 The run header shows `seed: 0`. The runner does not set a shell seed.
 The case records contain no typed observations. Two tests can pass with different values or a different sequence of events.
-The browser has a separate [microtask defect after a script exception](https://github.com/OpenHATOS/ECHeeweb/issues/107).
-A shell test does not check the browser task order.
+## Check the browser after a script exception
+
+Run `cargo test -p echeeweb --test local_preview exception_does_not_delay_promise`.
+The test serves `crates/echeeweb/tests/fixtures/checkpoint.html` on a loopback address.
+The first script schedules a promise callback and throws an exception.
+The browser reports the exception and runs the callback before the next script.
+The paragraph shows `start-throw-job-next`. The test also checks the error message.
 
 ## Offline checks and reference pins
 
