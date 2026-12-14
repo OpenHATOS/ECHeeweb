@@ -516,7 +516,7 @@ fn shell_host() -> Value {
             (key.trim() == "model name").then_some(value.trim())
         })
     });
-    let libc = if cfg!(all(target_os = "linux", target_env = "gnu")) {
+    let libc = if cfg!(target_os = "linux") {
         Command::new("getconf")
             .arg("GNU_LIBC_VERSION")
             .output()
@@ -524,9 +524,14 @@ fn shell_host() -> Value {
             .filter(|o| o.status.success())
             .and_then(|o| String::from_utf8(o.stdout).ok())
             .map(|v| v.trim().to_owned())
-            .unwrap_or_else(|| "glibc unknown".into())
-    } else if cfg!(target_env = "musl") {
-        "musl unknown".into()
+            .filter(|v| {
+                v.strip_prefix("glibc ").is_some_and(|version| {
+                    version
+                        .split('.')
+                        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                })
+            })
+            .unwrap_or_else(|| "unknown".into())
     } else {
         "unknown".into()
     };

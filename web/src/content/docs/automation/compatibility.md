@@ -81,6 +81,10 @@ The run header and the configuration contain the same runner, command, seed and 
   The record uses `$TMP` for this directory.
 
 For d8, `{"mode":"configured","value":1}` records the option `--random-seed=1`.
+The validator accepts only one d8 option in the form `--random-seed=N` before the driver path.
+For an uncontrolled d8 run, omit all options.
+On Linux, the host library field uses the result of `getconf GNU_LIBC_VERSION`.
+If this check fails, the field contains `unknown`.
 For Boa and SpiderMonkey, `{"mode":"uncontrolled"}` means that the runner does not set a seed.
 A test can give different results with the same seed.
 

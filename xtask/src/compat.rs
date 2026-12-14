@@ -337,18 +337,19 @@ pub fn validate_log(input: &str) -> Result<(), String> {
             return Err("shell command does not match flags".into());
         }
         if runner.id == "d8" {
-            let flags: Vec<_> = command
-                .iter()
-                .filter_map(|arg| arg.strip_prefix("--random-seed="))
-                .collect();
+            // Only accept the canonical v2 invocation. Other V8 spellings
+            // (including split arguments) cannot silently override the seed.
+            let operands = &command[1 + runner.flags.len()..];
+            if operands != ["$DRIVER", "--", "$TEST", "$PRELUDE"] {
+                return Err("invalid d8 operands".into());
+            }
             let valid = match seed {
                 Seed::Policy(SeedPolicy::Configured { value })
                     if (1..=i32::MAX as u64).contains(value) =>
                 {
-                    flags == [value.to_string()]
-                        && runner.flags.contains(&format!("--random-seed={value}"))
+                    runner.flags == [format!("--random-seed={value}")]
                 }
-                Seed::Policy(SeedPolicy::Uncontrolled {}) => flags.is_empty(),
+                Seed::Policy(SeedPolicy::Uncontrolled {}) => runner.flags.is_empty(),
                 _ => false,
             };
             if !valid {
@@ -539,6 +540,33 @@ mod tests {
         assert!(validate_log(&log.replace("run/2", "run/1")).is_err());
         assert!(validate_log(&log.replace("configured", "uncontrolled")).is_err());
         assert!(validate_log(&log.replace("--random-seed=1", "--random-seed=9")).is_err());
+        let mut altered = header.clone();
+        altered["runner"]["flags"] = json!(["--random-seed", "7"]);
+        altered["command"] = json!([
+            "$BINARY",
+            "--random-seed",
+            "7",
+            "$DRIVER",
+            "--",
+            "$TEST",
+            "$PRELUDE"
+        ]);
+        altered["seed"] = json!({"mode":"uncontrolled"});
+        assert!(validate_log(&format!("{altered}\n{case}\n{summary}")).is_err());
+        altered["runner"]["flags"] = json!([]);
+        altered["command"] = json!(["$BINARY", "$DRIVER", "--", "$TEST", "$PRELUDE"]);
+        validate_log(&format!("{altered}\n{case}\n{summary}")).unwrap();
+        altered["command"] = json!([
+            "$BINARY",
+            "$DRIVER",
+            "--",
+            "--random-seed=7",
+            "$TEST",
+            "$PRELUDE"
+        ]);
+        altered["seed"] = json!({"mode":"configured","value":7});
+        assert!(validate_log(&format!("{altered}\n{case}\n{summary}")).is_err());
+
         assert!(
             validate_log(&log.replace(
                 "\"observed_phase\":\"runtime\"",
