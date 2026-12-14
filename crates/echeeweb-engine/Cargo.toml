@@ -10,6 +10,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Local characterization only. Do not enable in distribution builds.
+compat-fixtures = ["echeeweb-net/compat-fixtures"]
+
 [dependencies]
 echeeweb-net = { path = "../echeeweb-net", version = "0.1.0" }
 echeeweb-js = { path = "../echeeweb-js", version = "0.1.0" }

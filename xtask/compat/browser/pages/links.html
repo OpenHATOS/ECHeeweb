@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>links fixture</title>
+<style>
+html, body { margin: 0; padding: 0; background: #ffffff; }
+a { position: absolute; left: 20px; display: block; width: 240px; height: 24px; margin: 0; font: 16px sans-serif; line-height: 24px; color: #0000ee; }
+#fallback { top: 20px; }
+#publisher { top: 60px; }
+#tab { top: 100px; }
+#trace { position: absolute; left: 20px; top: 160px; margin: 0; font: 16px sans-serif; color: #000000; }
+#http { top: 200px; }
+#html { top: 240px; }
+#script { top: 280px; }
+</style>
+</head>
+<body>
+<a id="fallback" href="/result.html">Fallback link</a>
+<a id="publisher" href="{{PUBLISHER}}/result.html">Publisher link</a>
+<a id="tab" href="{{PUBLISHER}}/result.html" target="_blank" rel="noopener">New tab link</a>
+<a id="http" href="/redirect">HTTP redirect</a>
+<a id="html" href="/meta.html">HTML redirect</a>
+<a id="script" href="/script.html">Script redirect</a>
+<p id="trace">links-ok</p>
+</body>
+</html>

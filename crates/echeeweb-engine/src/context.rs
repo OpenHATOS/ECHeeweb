@@ -21,6 +21,8 @@ pub enum PageCommand {
     Scroll(f64, f64),
     Key(String, bool, bool),
     SavePng(PathBuf),
+    #[cfg(feature = "compat-fixtures")]
+    FixtureSnapshot(PathBuf, usize),
 }
 
 #[derive(Default)]
@@ -112,6 +114,12 @@ fn run(
                             PageCommand::Scroll(x, y) => page.scroll_by(x, y),
                             PageCommand::Key(key, shift, control) => {
                                 page.press_key(&key, shift, control)
+                            }
+                            #[cfg(feature = "compat-fixtures")]
+                            PageCommand::FixtureSnapshot(dir, tabs) => {
+                                if let Err(error) = page.fixture_snapshot(&dir, tabs) {
+                                    eprintln!("Fixture capture: {error}");
+                                }
                             }
                             PageCommand::SavePng(path) => {
                                 if let Err(error) = page.save_png(&path) {

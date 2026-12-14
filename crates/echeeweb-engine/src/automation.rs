@@ -144,6 +144,15 @@ impl Browser {
     }
 
     pub fn screenshot(&mut self, id: u32) -> Result<Vec<u8>, String> {
+        #[cfg(feature = "compat-fixtures")]
+        if let Some(dir) = std::env::var_os("ECHEEWEB_FIXTURE_CAPTURE") {
+            let tabs = self.contexts.len();
+            return self
+                .record_mut(id)?
+                .page
+                .fixture_snapshot(std::path::Path::new(&dir), tabs)
+                .map_err(|error| error.to_string());
+        }
         let page = &mut self.record_mut(id)?.page;
         page.poll_and_resolve();
         page.screenshot().map_err(|error| error.to_string())

@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>script fixture</title>
+<style>
+html, body { margin: 0; padding: 0; background: #ffffff; }
+#trace { position: absolute; left: 20px; top: 20px; margin: 0; font: 16px sans-serif; color: #000000; }
+</style>
+</head>
+<body>
+<p id="trace">script-pending</p>
+<script>
+(function () {
+  var trace = document.getElementById('trace');
+  if (trace === null) {
+    return;
+  }
+  location.href = '/result.html';
+  trace.textContent = 'script-ok';
+})();
+</script>
+</body>
+</html>

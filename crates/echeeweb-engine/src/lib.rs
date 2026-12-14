@@ -260,6 +260,19 @@ impl WebPage {
         (self.width, self.height)
     }
 
+    #[cfg(feature = "compat-fixtures")]
+    fn fixture_snapshot(&mut self, dir: &std::path::Path, tabs: usize) -> std::io::Result<Vec<u8>> {
+        // Same page and tick for DOM, URL and pixels. Publish the marker last.
+        self.poll_and_resolve();
+        std::fs::write(dir.join("dom.html"), self.dump_dom())?;
+        std::fs::write(dir.join("url"), self.url().as_str())?;
+        let png = self.screenshot()?;
+        std::fs::write(dir.join("paint.png"), &png)?;
+        std::fs::write(dir.join("tabs.tmp"), tabs.to_string())?;
+        std::fs::rename(dir.join("tabs.tmp"), dir.join("tabs"))?;
+        Ok(png)
+    }
+
     pub fn dump_dom(&self) -> String {
         self.doc.borrow().root_element().outer_html()
     }

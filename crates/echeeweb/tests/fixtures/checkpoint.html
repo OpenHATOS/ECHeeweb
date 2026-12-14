@@ -1,7 +1,13 @@
 <!doctype html>
+<style>body { font: 16px sans-serif; color: black; background: white; }</style>
 <p id="trace">start</p>
 <script>
   const trace = document.getElementById("trace");
+  if (typeof window.addEventListener === "function") {
+    window.addEventListener("error", event => {
+      trace.setAttribute("data-error", event.message);
+    });
+  }
   Promise.resolve().then(() => { trace.textContent += "-job"; });
   trace.textContent += "-throw";
   throw new Error("checkpoint-test");
