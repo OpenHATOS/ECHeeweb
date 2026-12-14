@@ -819,22 +819,18 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
                     failure = Some("metadata: unsafe include".into());
                     continue;
                 }
-                match tracked_input(&corpus, &Path::new("harness").join(name)) {
-                    Ok(bytes) => {
-                        if String::from_utf8_lossy(&bytes).contains("$262") {
-                            failure = Some("capability missing: $262".into());
-                        }
-                        let h = retain(&out, &bytes)?;
-                        parts.push(json!(["harness", name, h]));
-                        match String::from_utf8(bytes) {
-                            Ok(s) => {
-                                prelude.push_str(&s);
-                                prelude.push('\n');
-                            }
-                            Err(_) => failure = Some("harness is not UTF-8".into()),
-                        }
+                let bytes = tracked_input(&corpus, &Path::new("harness").join(name))?;
+                if String::from_utf8_lossy(&bytes).contains("$262") {
+                    failure = Some("capability missing: $262".into());
+                }
+                let h = retain(&out, &bytes)?;
+                parts.push(json!(["harness", name, h]));
+                match String::from_utf8(bytes) {
+                    Ok(s) => {
+                        prelude.push_str(&s);
+                        prelude.push('\n');
                     }
-                    Err(e) => return Err(e),
+                    Err(_) => failure = Some("harness is not UTF-8".into()),
                 }
             }
         }

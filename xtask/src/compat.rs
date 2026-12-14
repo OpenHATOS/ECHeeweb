@@ -350,7 +350,7 @@ mod tests {
     }
     #[test]
     fn invalid_pins_fail() {
-        let pins = include_str!("../compat/pins.toml");
+        let pins = include_str!("../compat/pins.toml").replace("\r\n", "\n");
         let chrome_hash =
             "sha256 = \"90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423\"\n";
         assert!(validate_pins(&pins.replace(chrome_hash, "")).is_ok());
