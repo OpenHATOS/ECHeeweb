@@ -348,6 +348,7 @@ pub fn validate_log(input: &str) -> Result<(), String> {
                     if (1..=i32::MAX as u64).contains(value) =>
                 {
                     runner.flags == [format!("--random-seed={value}")]
+                        || runner.flags == [format!("--random-seed={value}"), "--expose-gc".into()]
                 }
                 Seed::Policy(SeedPolicy::Uncontrolled {}) => runner.flags.is_empty(),
                 _ => false,
