@@ -15,8 +15,15 @@
       ctor: error && error.constructor ? error.constructor.name : null
     }));
   }
-  try { evaluate(read(scriptArgs[1])); }
+  try {
+    evaluate(read(scriptArgs[1]));
+    if (asyncTest) drain();
+  }
   catch (e) { fail('prelude', e); return; }
+  if (failed || completions !== 0) {
+    report('@@STAGE prelude throw {"ctor":"Test262Error"}');
+    return;
+  }
   report('@@STAGE prelude ok');
   let unit;
   try { unit = module ? parseModule(read(test), test) : compileToStencil(read(test)); }

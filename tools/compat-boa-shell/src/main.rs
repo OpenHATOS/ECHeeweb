@@ -182,6 +182,19 @@ fn run(options: Options, setup: Option<ModuleSetup>, source: &str, prelude: &str
         report_error("prelude", e, &mut context);
         return;
     }
+    if options.async_mode {
+        if let Err(error) = context.run_jobs() {
+            report_error("prelude", error, &mut context);
+            return;
+        }
+        if ASYNC_LOG.with(|log| {
+            let log = log.borrow();
+            log.failed || log.completed != 0
+        }) {
+            report_ctor("prelude", Some("Test262Error"));
+            return;
+        }
+    }
     println!("@@STAGE prelude ok");
 
     if let (Some(setup), Some(loader)) = (&setup, &loader) {

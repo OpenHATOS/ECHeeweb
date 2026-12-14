@@ -255,6 +255,21 @@ fn async_completion_is_checked_before_done() {
         failed
     );
 
+    for signal in ["$DONE();", "Promise.resolve().then(() => $DONE());"] {
+        let early = fixture.write(
+            "fixtures/early.js",
+            &format!("{DONE_PRINT_HANDLE}\n{signal}"),
+        );
+        let (_, stdout, _) = fixture.run(&[
+            "--async",
+            missing.to_str().unwrap(),
+            early.to_str().unwrap(),
+        ]);
+        assert_eq!(
+            stdout,
+            "@@STAGE prelude throw {\"ctor\":\"Test262Error\"}\n"
+        );
+    }
     let twice = fixture.write("fixtures/twice.js", "$DONE(); $DONE();");
     assert_eq!(
         fixture

@@ -15,7 +15,7 @@ use std::{
 
 const MAX_OUTPUT: usize = 128 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
-const CALIBRATION: [(&str, &str, &str, &str); 14] = [
+const CALIBRATION: [(&str, &str, &str, &str); 16] = [
     (
         "module-import",
         "import {value} from './dep.js'; if(value!==42 || this!==undefined) throw new Error();",
@@ -40,6 +40,18 @@ const CALIBRATION: [(&str, &str, &str, &str); 14] = [
         "Promise.resolve().then(()=>print('Test262:AsyncTestComplete'));",
         "",
         "done",
+    ),
+    (
+        "async-prelude",
+        "void 0;",
+        "print('Test262:AsyncTestComplete');",
+        "prelude",
+    ),
+    (
+        "async-prelude-job",
+        "void 0;",
+        "Promise.resolve().then(()=>print('Test262:AsyncTestComplete'));",
+        "prelude",
     ),
     ("async-missing", "void 0;", "", "jobs"),
     (
@@ -92,6 +104,7 @@ fn probe_passed(observed: &Stage, healthy: bool, expected: &str) -> bool {
     healthy
         && match (observed, expected) {
             (Stage::Done, "done") => true,
+            (Stage::Throw(st, Some(ctor)), "prelude") => st == "prelude" && ctor == "Test262Error",
             (Stage::Throw(st, Some(ctor)), "jobs") => st == "jobs" && ctor == "Test262Error",
             (Stage::Throw(st, Some(ctor)), "declaration") => {
                 matches!(st.as_str(), "parse-root" | "evaluate" | "parse-or-evaluate")
@@ -1265,6 +1278,8 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
             && passed("module-runtime");
         let async_ok = passed("async-success")
             && passed("async-failure")
+            && passed("async-prelude")
+            && passed("async-prelude-job")
             && passed("async-missing")
             && passed("async-duplicate");
         capabilities.push(json!({

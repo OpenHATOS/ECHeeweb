@@ -56,6 +56,7 @@ The runner can copy sibling `*_FIXTURE.js` files for literal relative imports.
 It keeps the entry name for module cycles.
 The scan for fixture names uses quoted text. It cannot resolve computed paths.
 Async tests use `doneprintHandle.js` and must call `$DONE()` once without an error.
+An early completion in the prelude or its promise jobs gives a fixture failure.
 Raw scripts have no harness or strict prefix.
 The runner records the flags, feature tags and host requirements in `input.json` under `paths`.
 It checks selected harness files and test sources for `$262`, agents and realms.
@@ -131,6 +132,8 @@ The run header and the configuration contain the same runner, command, seed and 
 
 For d8, `{"mode":"configured","value":1}` records the option `--random-seed=1`.
 The runner adds `--expose-gc` after the seed for the collection test. The validator also accepts older records with the seed alone.
+Use the validator from PR #111 or a later revision for logs with `--expose-gc`.
+Older validators reject this option. Keep the original log.
 For an uncontrolled d8 run, omit all options.
 On Linux, the host library field uses the result of `getconf GNU_LIBC_VERSION`.
 If this check fails, the field contains `unknown`.
