@@ -6312,6 +6312,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "cargo_metadata",
+ "ryu-js",
  "semver",
  "serde",
  "serde_json",

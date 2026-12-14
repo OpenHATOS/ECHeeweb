@@ -1,40 +1,74 @@
 //! Offline compatibility pin validation and result records.
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+#[cfg(test)]
+mod graph_tests;
+mod observation;
+
+pub const RUN_SCHEMA: &str = "echeeweb.compat.run/2";
+
+/// Schema 1 had no way to distinguish a placeholder zero from a real seed.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Seed {
+    Legacy(u64),
+    Policy(SeedPolicy),
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SeedPolicy {
+    Configured { value: u64 },
+    Uncontrolled {},
+}
+
+pub fn hash(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+pub fn canonical_bytes(mut value: serde_json::Value) -> Result<Vec<u8>, String> {
+    value.sort_all_objects();
+    serde_json::to_vec(&value).map_err(|e| e.to_string())
+}
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Pins {
+pub(crate) struct Pins {
     schema: String,
     ecmascript: String,
     spec_tag: String,
     test262_untagged: String,
-    test262_features: Vec<Feature>,
-    runner: Vec<Runner>,
-    corpus: Vec<Corpus>,
-    d8_build: D8Build,
+    pub(crate) test262_features: Vec<Feature>,
+    pub(crate) runner: Vec<Runner>,
+    pub(crate) corpus: Vec<Corpus>,
+    pub(crate) d8_build: D8Build,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct D8Build {
+pub(crate) struct D8Build {
     depot_tools_revision: String,
-    gn_args: String,
+    pub(crate) gn_args: String,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Feature {
-    name: String,
+pub(crate) struct Feature {
+    pub(crate) name: String,
     reason: String,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Runner {
-    id: String,
+pub(crate) struct Runner {
+    pub(crate) id: String,
     kind: String,
     role: String,
-    version: String,
+    pub(crate) version: String,
     source: String,
-    revision: String,
+    pub(crate) revision: String,
     platform: String,
     artifact: String,
     integrity: String,
@@ -42,10 +76,10 @@ struct Runner {
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Corpus {
-    id: String,
+pub(crate) struct Corpus {
+    pub(crate) id: String,
     repo: String,
-    revision: String,
+    pub(crate) revision: String,
     license: String,
 }
 fn hex(s: &str, n: usize) -> bool {
@@ -53,7 +87,7 @@ fn hex(s: &str, n: usize) -> bool {
         && s.bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
-fn validate_pins(input: &str) -> Result<(), String> {
+fn validate_pins(input: &str) -> Result<Pins, String> {
     let p: Pins = toml::from_str(input).map_err(|e| format!("invalid pins: {e}"))?;
     if p.schema != "echeeweb.compat.pins/1"
         || p.ecmascript != "ES2026"
@@ -73,10 +107,22 @@ fn validate_pins(input: &str) -> Result<(), String> {
     }
     let mut names = BTreeSet::new();
     for r in &p.runner {
+        let policy = match r.id.as_str() {
+            "chrome" => ("browser", "reference", "local-observation"),
+            "firefox" => ("browser", "reference", "mozilla-signed-sums"),
+            "spidermonkey" => ("shell", "reference", "mozilla-signed-sums"),
+            "d8" => ("shell", "reference", "build-observation"),
+            "boa" => ("shell", "candidate", "build-observation"),
+            "echeeweb" => ("browser", "candidate", "build-observation"),
+            _ => return Err("unknown runner".into()),
+        };
+        if (r.kind.as_str(), r.role.as_str(), r.integrity.as_str()) != policy {
+            return Err(format!(
+                "incorrect role, kind or integrity policy for {}",
+                r.id
+            ));
+        }
         if !names.insert(&r.id)
-            || r.id.is_empty()
-            || !["shell", "browser"].contains(&r.kind.as_str())
-            || !["reference", "candidate"].contains(&r.role.as_str())
             || r.version.is_empty()
             || r.source.is_empty()
             || r.platform.is_empty()
@@ -115,10 +161,16 @@ fn validate_pins(input: &str) -> Result<(), String> {
             return Err(format!("missing corpus {id}"));
         }
     }
-    Ok(())
+    Ok(p)
+}
+
+pub const MANIFEST: &str = include_str!("../compat/pins.toml");
+
+pub fn pins() -> Result<Pins, String> {
+    validate_pins(MANIFEST)
 }
 pub fn check() -> Result<(), String> {
-    validate_pins(include_str!("../compat/pins.toml"))
+    pins().map(|_| ())
 }
 
 /// Wire records are versioned and reject unknown fields.
@@ -131,7 +183,7 @@ pub enum Record {
         runner: Box<RunnerInfo>,
         mode: Mode,
         repetition: u8,
-        seed: u64,
+        seed: Seed,
         candidate_rev: String,
         dirty: bool,
         input_sha256: String,
@@ -219,7 +271,7 @@ pub enum Mode {
     Headless,
     Headed,
 }
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     None,
@@ -259,6 +311,9 @@ pub fn validate_log(input: &str) -> Result<(), String> {
     }
     let Some(Record::Run {
         schema,
+        seed,
+        mode,
+        command,
         runner,
         repetition,
         input_sha256,
@@ -267,8 +322,42 @@ pub fn validate_log(input: &str) -> Result<(), String> {
     else {
         return Err("first record must be run".into());
     };
-    if schema != "echeeweb.compat.run/1"
-        || !(1..=3).contains(repetition)
+    let v2 = match (schema.as_str(), seed) {
+        ("echeeweb.compat.run/1", Seed::Legacy(_)) => false,
+        (RUN_SCHEMA, Seed::Policy(_)) => true,
+        _ => return Err("unsupported run schema or seed policy".into()),
+    };
+    if v2 && (command.is_empty() || command.iter().any(String::is_empty)) {
+        return Err("missing command".into());
+    }
+    if v2 && matches!(mode, Mode::Shell) {
+        if command.first().map(String::as_str) != Some("$BINARY")
+            || !command[1..].starts_with(&runner.flags)
+        {
+            return Err("shell command does not match flags".into());
+        }
+        if runner.id == "d8" {
+            // Only accept the canonical v2 invocation. Other V8 spellings
+            // (including split arguments) cannot silently override the seed.
+            let operands = &command[1 + runner.flags.len()..];
+            if operands != ["$DRIVER", "--", "$TEST", "$PRELUDE"] {
+                return Err("invalid d8 operands".into());
+            }
+            let valid = match seed {
+                Seed::Policy(SeedPolicy::Configured { value })
+                    if (1..=i32::MAX as u64).contains(value) =>
+                {
+                    runner.flags == [format!("--random-seed={value}")]
+                }
+                Seed::Policy(SeedPolicy::Uncontrolled {}) => runner.flags.is_empty(),
+                _ => false,
+            };
+            if !valid {
+                return Err("d8 seed does not match command".into());
+            }
+        }
+    }
+    if !(1..=3).contains(repetition)
         || !hex(input_sha256, 64)
         || !hex(&runner.artifact_sha256, 64)
         || runner.version.is_empty()
@@ -281,10 +370,12 @@ pub fn validate_log(input: &str) -> Result<(), String> {
         return Err("last record must be summary".into());
     }
     let mut ids = BTreeSet::new();
+    let mut totals = BTreeMap::new();
     for record in &records[1..records.len() - 1] {
         let Record::Case {
             case_id,
             fixture_sha256,
+            observed_phase,
             observation,
             observation_sha256,
             outcome,
@@ -303,6 +394,19 @@ pub fn validate_log(input: &str) -> Result<(), String> {
         {
             return Err("invalid observation digest".into());
         }
+        if v2 {
+            let key = serde_json::to_value(outcome).map_err(|e| e.to_string())?;
+            *totals
+                .entry(key.as_str().ok_or("invalid outcome")?.to_owned())
+                .or_insert(0u64) += 1;
+            if let Some(graph) = observation {
+                observation::validate(graph, observed_phase)?;
+                let digest = hash(&canonical_bytes(graph.clone())?);
+                if observation_sha256.as_ref() != Some(&digest) {
+                    return Err("observation digest mismatch".into());
+                }
+            }
+        }
         if matches!(outcome, Outcome::FixtureFailure | Outcome::Unavailable)
             && detail.as_deref().is_none_or(str::is_empty)
         {
@@ -318,6 +422,9 @@ pub fn validate_log(input: &str) -> Result<(), String> {
                 return Err("invalid artifact".into());
             }
         }
+    }
+    if v2 && !matches!(records.last(), Some(Record::Summary { counts }) if counts == &totals) {
+        return Err("summary counts do not match cases".into());
     }
     Ok(())
 }
@@ -351,6 +458,10 @@ mod tests {
     #[test]
     fn invalid_pins_fail() {
         let pins = include_str!("../compat/pins.toml").replace("\r\n", "\n");
+        assert!(
+            validate_pins(&pins.replacen("role = \"reference\"", "role = \"candidate\"", 1))
+                .is_err()
+        );
         let chrome_hash =
             "sha256 = \"90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423\"\n";
         assert!(validate_pins(&pins.replace(chrome_hash, "")).is_ok());
@@ -382,5 +493,86 @@ mod tests {
             .is_err()
         );
         assert!(serde_json::from_str::<Outcome>("\"unavailable\"").is_ok());
+    }
+    #[test]
+    fn version_two_graph_round_trip_and_tamper_checks() {
+        use serde_json::json;
+        let graph = json!({
+            "root":{"kind":"throw", "phase":"runtime", "error_type":"TypeError",
+                    "value":{"kind":"object","id":0}},
+            "objects":[{"prototype":{"kind":"null"}, "properties":[
+                {"key":{"kind":"string","value":"d800"},"descriptor":{
+                    "kind":"data","value":{"kind":"number","value":"-0"},
+                    "enumerable":true,"writable":false,"configurable":false}},
+                {"key":{"kind":"symbol","id":0},"descriptor":{
+                    "kind":"accessor","get":{"kind":"object","id":0},"set":{"kind":"undefined"},
+                    "enumerable":false,"configurable":true}}
+            ]}],
+            "symbols":[{"description":null}]
+        });
+        let digest = hash(&canonical_bytes(graph.clone()).unwrap());
+        let sha = "a".repeat(64);
+        let header = json!({
+            "record":"run","schema":RUN_SCHEMA,"run_id":"test",
+            "runner":{"id":"d8","version":"x","source_rev":"x","artifact_sha256":sha,
+                "flags":["--random-seed=1"],"version_probe":"x","toolchain":null},
+            "mode":"shell","repetition":1,"seed":{"mode":"configured","value":1},
+            "candidate_rev":"x","dirty":false,"input_sha256":sha,
+            "command":["$BINARY","--random-seed=1","$DRIVER","--","$TEST","$PRELUDE"],"env":{},
+            "host":{"os":"x","kernel":"x","cpu":"x","arch":"x","libc":"x","display":"none"},
+            "started_at":"x","finished_at":"x"
+        });
+        let case = json!({
+            "record":"case","case_id":"test262/example.js#strict","fixture_sha256":sha,
+            "variant":{"kind":"shell","goal":"script","strict":true,"flags":[]},
+            "expected":{"phase":"runtime","error_type":"TypeError","assertion":null},
+            "features":[],"outcome":"pass","observed_phase":"runtime","detail":null,
+            "duration_ms":2,"observation":graph,"observation_sha256":digest,"trace":[],"artifacts":[]
+        });
+        let summary = json!({"record":"summary","counts":{"pass":1}});
+        let log = format!("{header}\n{case}\n{summary}");
+        validate_log(&log).unwrap();
+        let record: Record = serde_json::from_value(case.clone()).unwrap();
+        assert_eq!(serde_json::to_value(record).unwrap(), case);
+        assert!(validate_log(&log.replace(&digest, &sha)).is_err());
+        assert!(validate_log(&log.replace("d800", "d801")).is_err());
+        assert!(validate_log(&log.replace("run/2", "run/3")).is_err());
+        assert!(validate_log(&log.replace("run/2", "run/1")).is_err());
+        assert!(validate_log(&log.replace("configured", "uncontrolled")).is_err());
+        assert!(validate_log(&log.replace("--random-seed=1", "--random-seed=9")).is_err());
+        let mut altered = header.clone();
+        altered["runner"]["flags"] = json!(["--random-seed", "7"]);
+        altered["command"] = json!([
+            "$BINARY",
+            "--random-seed",
+            "7",
+            "$DRIVER",
+            "--",
+            "$TEST",
+            "$PRELUDE"
+        ]);
+        altered["seed"] = json!({"mode":"uncontrolled"});
+        assert!(validate_log(&format!("{altered}\n{case}\n{summary}")).is_err());
+        altered["runner"]["flags"] = json!([]);
+        altered["command"] = json!(["$BINARY", "$DRIVER", "--", "$TEST", "$PRELUDE"]);
+        validate_log(&format!("{altered}\n{case}\n{summary}")).unwrap();
+        altered["command"] = json!([
+            "$BINARY",
+            "$DRIVER",
+            "--",
+            "--random-seed=7",
+            "$TEST",
+            "$PRELUDE"
+        ]);
+        altered["seed"] = json!({"mode":"configured","value":7});
+        assert!(validate_log(&format!("{altered}\n{case}\n{summary}")).is_err());
+
+        assert!(
+            validate_log(&log.replace(
+                "\"observed_phase\":\"runtime\"",
+                "\"observed_phase\":\"parse\""
+            ))
+            .is_err()
+        );
     }
 }

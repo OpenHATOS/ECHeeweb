@@ -1,7 +1,7 @@
 //! Bounded, offline script-only Test262 execution. Unsupported cases fail closed.
 use crate::compat;
+use crate::compat::hash;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -12,7 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PIN: &str = "3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9";
 const MAX_OUTPUT: usize = 128 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const CALIBRATION: [(&str, &str, &str, &str); 4] = [
@@ -36,12 +35,6 @@ const CALIBRATION: [(&str, &str, &str, &str); 4] = [
         "done",
     ),
 ];
-fn hash(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
@@ -352,22 +345,27 @@ fn process_with_timeout(
         timed_out,
     })
 }
-fn version(runner: &str, output: &str) -> bool {
-    match runner {
-        "spidermonkey" => output.trim() == "JavaScript-C162.0",
-        "d8" => matches!(output.trim(), "V8 version 15.9.128.52" | "15.9.128.52"),
+fn version(runner: &compat::Runner, output: &str) -> bool {
+    let expected = &runner.version;
+    match runner.id.as_str() {
+        "spidermonkey" => output.trim() == format!("JavaScript-C{expected}"),
+        "d8" => output.trim() == expected || output.trim() == format!("V8 version {expected}"),
         "boa" => output.trim() == "compat-boa-shell 0.1.0",
         _ => false,
     }
 }
 
-fn verify_d8(binary: &Path) -> Result<(), String> {
+fn verify_d8(
+    binary: &Path,
+    runner: &compat::Runner,
+    recipe: &compat::D8Build,
+) -> Result<(), String> {
     let build = binary.parent().ok_or("missing d8 build directory")?;
     let source = build
         .parent()
         .and_then(Path::parent)
         .ok_or("missing V8 checkout")?;
-    if git(source, &["rev-parse", "HEAD"])? != "f2f87d7723b08e31fde6cca9148937ce907309cf" {
+    if git(source, &["rev-parse", "HEAD"])? != runner.revision {
         return Err("V8 revision mismatch".into());
     }
     if !git(
@@ -385,12 +383,17 @@ fn verify_d8(binary: &Path) -> Result<(), String> {
         return Err("V8 version header is dirty".into());
     }
     let header = fs::read_to_string(source.join("include/v8-version.h")).map_err(err)?;
-    for line in [
-        "#define V8_MAJOR_VERSION 15",
-        "#define V8_MINOR_VERSION 9",
-        "#define V8_BUILD_NUMBER 128",
-        "#define V8_PATCH_LEVEL 52",
-    ] {
+    let fields = [
+        "MAJOR_VERSION",
+        "MINOR_VERSION",
+        "BUILD_NUMBER",
+        "PATCH_LEVEL",
+    ];
+    if runner.version.split('.').count() != fields.len() {
+        return Err("invalid d8 version".into());
+    }
+    for (field, number) in fields.into_iter().zip(runner.version.split('.')) {
+        let line = format!("#define V8_{field} {number}");
         if !header.lines().any(|l| l.trim() == line) {
             return Err("V8 version header mismatch".into());
         }
@@ -401,13 +404,7 @@ fn verify_d8(binary: &Path) -> Result<(), String> {
         .map(|line| line.chars().filter(|c| !c.is_whitespace()).collect())
         .filter(|line: &String| !line.is_empty())
         .collect();
-    let expected = [
-        "is_debug=false",
-        "is_component_build=false",
-        "v8_monolithic=true",
-        "v8_use_external_startup_data=false",
-        "target_cpu=\"x64\"",
-    ];
+    let expected: Vec<_> = recipe.gn_args.split_whitespace().collect();
     if args.len() != expected.len() || expected.iter().any(|e| !args.iter().any(|a| a == e)) {
         return Err("d8 GN arguments mismatch".into());
     }
@@ -487,22 +484,65 @@ fn stage(output: &[u8]) -> Stage {
         Stage::Bad
     }
 }
-fn invoke(
-    binary: &Path,
-    runner: &str,
-    driver: &Path,
-    test: &Path,
-    prelude: &Path,
-    cwd: &Path,
-) -> Result<Output, String> {
-    if runner == "boa" {
-        process(binary, &[test, prelude], cwd)
-    } else if runner == "d8" {
-        process(binary, &[driver, Path::new("--"), test, prelude], cwd)
+/// The recorded command is the same template that launches the shell.
+/// Only fixture paths are substituted, so no local paths enter the log.
+fn command(runner: &str) -> (compat::SeedPolicy, Vec<String>, Vec<String>) {
+    let mut args = vec!["$BINARY".into()];
+    let mut flags = Vec::new();
+    let seed = if runner == "d8" {
+        let value = 1;
+        flags.push(format!("--random-seed={value}"));
+        compat::SeedPolicy::Configured { value }
     } else {
-        process(binary, &[driver, test, prelude], cwd)
+        compat::SeedPolicy::Uncontrolled {}
+    };
+    args.extend(flags.iter().cloned());
+    if runner != "boa" {
+        args.push("$DRIVER".into());
     }
+    if runner == "d8" {
+        args.push("--".into());
+    }
+    args.extend(["$TEST".into(), "$PRELUDE".into()]);
+    (seed, flags, args)
 }
+
+fn shell_host() -> Value {
+    let kernel = fs::read_to_string("/proc/sys/kernel/osrelease").ok();
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").ok();
+    let cpu = cpuinfo.as_deref().and_then(|text| {
+        text.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            (key.trim() == "model name").then_some(value.trim())
+        })
+    });
+    let libc = if cfg!(target_os = "linux") {
+        Command::new("getconf")
+            .arg("GNU_LIBC_VERSION")
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .map(|v| v.trim().to_owned())
+            .filter(|v| {
+                v.strip_prefix("glibc ").is_some_and(|version| {
+                    version
+                        .split('.')
+                        .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                })
+            })
+            .unwrap_or_else(|| "unknown".into())
+    } else {
+        "unknown".into()
+    };
+    json!({
+        "os":std::env::consts::OS,"arch":std::env::consts::ARCH,
+        "kernel":kernel.as_deref().unwrap_or("unknown").trim(),
+        "cpu":cpu.unwrap_or("unknown"),"libc":libc,"display":"none",
+        "viewport":null,"dpr":null,"color_scheme":null,"font_set_sha256":null
+    })
+}
+
 fn invoke_source(
     binary: &Path,
     runner: &str,
@@ -517,7 +557,17 @@ fn invoke_source(
     let pre = cwd.join("prelude.js");
     fs::write(&test, source).map_err(err)?;
     fs::write(&pre, prelude).map_err(err)?;
-    let result = invoke(binary, runner, driver, &test, &pre, &cwd);
+    let (_, _, template) = command(runner);
+    let args: Vec<_> = template[1..]
+        .iter()
+        .map(|arg| match arg.as_str() {
+            "$DRIVER" => driver,
+            "$TEST" => test.as_path(),
+            "$PRELUDE" => pre.as_path(),
+            literal => Path::new(literal),
+        })
+        .collect();
+    let result = process(binary, &args, &cwd);
     fs::remove_dir_all(&cwd).map_err(err)?;
     result
 }
@@ -686,7 +736,13 @@ fn argmap(args: &[String]) -> Result<Options, String> {
     })
 }
 pub fn run(args: &[String]) -> Result<(), String> {
-    run_at_pin(args, PIN)
+    let pins = compat::pins()?;
+    let pin = pins
+        .corpus
+        .iter()
+        .find(|c| c.id == "test262")
+        .ok_or("missing Test262")?;
+    run_at_pin(args, &pin.revision)
 }
 fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
     let Options {
@@ -701,8 +757,14 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
     if !binary.is_file() {
         return Err("binary must be a regular file".into());
     }
+    let pins = compat::pins()?;
+    let reference = pins
+        .runner
+        .iter()
+        .find(|r| r.id == runner)
+        .ok_or("unconfigured runner")?;
     if runner == "d8" {
-        verify_d8(&binary)?;
+        verify_d8(&binary, reference, &pins.d8_build)?;
     }
     let corpus = fs::canonicalize(corpus).map_err(err)?;
     if git(&corpus, &["rev-parse", "HEAD"])? != pin {
@@ -736,13 +798,34 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
     if vp.timed_out
         || vp.overflow
         || !vp.status.is_some_and(|s| s.success())
-        || !version(&runner, &probe)
+        || !version(reference, &probe)
     {
         return Err(format!(
             "runner version mismatch for {runner}: {:?}",
             probe.trim()
         ));
     }
+    let toolchain = if runner == "boa" {
+        let build = process(&binary, &[Path::new("--build-info")], &work)?;
+        let text = std::str::from_utf8(&build.stdout).map_err(err)?.trim();
+        if build.timed_out
+            || build.overflow
+            || !build.status.is_some_and(|s| s.success())
+            || !text.starts_with("rustc ")
+            || !text.contains(" target=")
+            || !text.contains(" profile=")
+            || !text.contains(" opt-level=")
+            || text.len() > 256
+            || !text
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b" ._()-=".contains(&b))
+        {
+            return Err("missing or invalid --build-info, rebuild compat-boa-shell".into());
+        }
+        Some(text.to_owned())
+    } else {
+        None
+    };
     let binary_hash = hash(&fs::read(&binary).map_err(err)?);
     let driver_content = if runner == "spidermonkey" {
         include_bytes!("../compat/harness/driver-spidermonkey.js").as_slice()
@@ -754,21 +837,7 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
     let driver = work.join("driver.js");
     fs::write(&driver, driver_content).map_err(err)?;
     let driver_hash = retain(&out, driver_content)?;
-    let pins = include_str!("../compat/pins.toml");
-    let pins_value: toml::Value = toml::from_str(pins).map_err(err)?;
-    let allowed: BTreeSet<String> = pins_value
-        .get("test262_features")
-        .and_then(toml::Value::as_array)
-        .ok_or("missing feature allowlist")?
-        .iter()
-        .map(|entry| {
-            entry
-                .get("name")
-                .and_then(toml::Value::as_str)
-                .map(str::to_owned)
-                .ok_or("invalid feature allowlist")
-        })
-        .collect::<Result<_, _>>()?;
+    let allowed: BTreeSet<String> = pins.test262_features.into_iter().map(|f| f.name).collect();
     let mut paths = vec![];
     files(&corpus.join("test"), &corpus.join("test"), &mut paths)?;
     paths.sort();
@@ -875,8 +944,31 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
         .ok_or("workspace root")?;
     let revision = git(project, &["rev-parse", "HEAD"])?;
     let dirty = !git(project, &["status", "--porcelain"])?.is_empty();
-    let config = json!({"schema":"echeeweb.compat.shell-input/1","pins_toml":pins,"candidate_rev":revision,"dirty":dirty,"runner":runner,"binary_sha256":binary_hash,"driver_sha256":driver_hash,"test262_revision":pin,"selection":selects,"max_cases":max,"excluded":excluded,"matched_paths":matched,"truncated":truncated,"omitted_paths":omitted_paths,"omitted_variants":omitted_variants,"repetitions":3,"timeout_ms":TIMEOUT.as_millis(),"output_limit":MAX_OUTPUT,"features":allowed,"calibration":CALIBRATION,"environment":{"HOME":"$TMP","LC_ALL":"C.UTF-8","TZ":"UTC"},"cases":cases.iter().map(|c|json!({"id":c.id,"fixture_sha256":c.fixture,"failure":c.failure})).collect::<Vec<_>>()});
-    let input = serde_json::to_vec(&config).map_err(err)?;
+    let (seed, flags, command) = command(&runner);
+    let host = shell_host();
+    let environment = json!({"HOME":"$TMP","LC_ALL":"C.UTF-8","TZ":"UTC"});
+    let source_rev = if runner == "boa" {
+        // A user-supplied shell need not be built from the current checkout.
+        "unknown"
+    } else {
+        &reference.revision
+    };
+    let info = json!({
+        "id":runner, "version":probe.trim(), "source_rev":source_rev,
+        "artifact_sha256":binary_hash,"flags":flags,"version_probe":probe.trim(),"toolchain":toolchain
+    });
+    let config = json!({
+        "schema":"echeeweb.compat.shell-input/2", "pins_toml":compat::MANIFEST,
+        "candidate_rev":revision,"dirty":dirty,"runner":info,
+        "command":command,"seed":seed,"host":host,"driver_sha256":driver_hash,
+        "test262_revision":pin,"selection":selects,"max_cases":max,
+        "excluded":excluded,"matched_paths":matched,"truncated":truncated,
+        "omitted_paths":omitted_paths,"omitted_variants":omitted_variants,
+        "repetitions":3,"timeout_ms":TIMEOUT.as_millis(),"output_limit":MAX_OUTPUT,
+        "features":allowed,"calibration":CALIBRATION,"environment":environment,
+        "cases":cases.iter().map(|c|json!({"id":c.id,"fixture_sha256":c.fixture,"failure":c.failure})).collect::<Vec<_>>()
+    });
+    let input = compat::canonical_bytes(config)?;
     let input_hash = hash(&input);
     fs::write(out.join("input.json"), &input).map_err(err)?;
     let mut capabilities = vec![];
@@ -969,12 +1061,17 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
             records.push(json!({"record":"case","case_id":c.id,"variant":{"kind":"shell","goal":if c.flags.iter().any(|f|f=="module") {"module"} else {"script"},"strict":c.strict,"flags":c.flags},"features":c.features,"fixture_sha256":c.fixture,"expected":{"phase":exp,"error_type":kind,"assertion":null},"observed_phase":phase,"outcome":outcome,"detail":detail,"duration_ms":t.elapsed().as_millis(),"observation":null,"observation_sha256":null,"trace":[],"artifacts":[]}));
         }
         let finished = now()?;
-        let info = json!({"id":runner,"version":probe.trim(),"source_rev":if runner=="spidermonkey" {"e1faf9f52600559fe0ac1366c4f05c58cf746cd7"} else if runner=="d8" {"f2f87d7723b08e31fde6cca9148937ce907309cf"} else {revision.as_str()},"artifact_sha256":binary_hash,"flags":[],"version_probe":probe.trim(),"toolchain":null});
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(err)?
             .as_nanos();
-        let header = json!({"record":"run","schema":"echeeweb.compat.run/1","run_id":format!("{}-{}-{unique}-{repetition}",&input_hash[..16],std::process::id()),"runner":info,"mode":"shell","repetition":repetition,"seed":0,"candidate_rev":revision,"dirty":dirty,"input_sha256":input_hash,"command":["compat-run","shell"],"env":{"HOME":"$TMP","LC_ALL":"C.UTF-8","TZ":"UTC"},"host":{"os":std::env::consts::OS,"arch":std::env::consts::ARCH,"kernel":"unknown","cpu":"unknown","libc":"unknown","display":"none","viewport":null,"dpr":null,"color_scheme":null,"font_set_sha256":null},"started_at":started,"finished_at":finished});
+        let header = json!({
+            "record":"run","schema":compat::RUN_SCHEMA,
+            "run_id":format!("{}-{}-{unique}-{repetition}",&input_hash[..16],std::process::id()),
+            "runner":info,"mode":"shell","repetition":repetition,"seed":seed,
+            "candidate_rev":revision,"dirty":dirty,"input_sha256":input_hash,
+            "command":command,"env":environment,"host":host,"started_at":started,"finished_at":finished
+        });
         let mut log = serde_json::to_string(&header).map_err(err)?;
         log.push('\n');
         for r in records {
@@ -1005,10 +1102,33 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn command_records_match_the_shell_protocol() {
+        let (seed, flags, args) = command("d8");
+        assert_eq!(seed, compat::SeedPolicy::Configured { value: 1 });
+        assert_eq!(flags, ["--random-seed=1"]);
+        assert_eq!(
+            args,
+            [
+                "$BINARY",
+                "--random-seed=1",
+                "$DRIVER",
+                "--",
+                "$TEST",
+                "$PRELUDE"
+            ]
+        );
+        let (seed, flags, args) = command("spidermonkey");
+        assert_eq!(seed, compat::SeedPolicy::Uncontrolled {});
+        assert!(flags.is_empty());
+        assert_eq!(args, ["$BINARY", "$DRIVER", "$TEST", "$PRELUDE"]);
+    }
+    #[test]
     fn versions_are_exact() {
-        assert!(version("d8", "V8 version 15.9.128.52\n"));
-        assert!(!version("d8", "V8 version 15.9.128.520"));
-        assert!(!version("d8", "V8 version 15.9"));
+        let pins = compat::pins().unwrap();
+        let d8 = pins.runner.iter().find(|r| r.id == "d8").unwrap();
+        assert!(version(d8, "V8 version 15.9.128.52\n"));
+        assert!(!version(d8, "V8 version 15.9.128.520"));
+        assert!(!version(d8, "V8 version 15.9"));
     }
     #[test]
     fn metadata_variants_and_failure() {
@@ -1121,6 +1241,7 @@ mod tests {
         let shell = root.join("fake-shell");
         fs::write(&shell, r##"#!/bin/sh
 if [ "$1" = --version ]; then echo 'compat-boa-shell 0.1.0'; exit; fi
+if [ "$1" = --build-info ]; then echo 'rustc 1.100.0 target=test profile=debug opt-level=0'; exit; fi
 src=$(/bin/cat "$1")
 echo '@@STAGE prelude ok'
 case "$src" in
@@ -1156,6 +1277,28 @@ esac
                 .map(|line| serde_json::from_str(line).unwrap())
                 .collect();
             assert_eq!(records.len(), 6);
+            let bytes = fs::read(output.join("input.json")).unwrap();
+            let config: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(records[0]["input_sha256"], hash(&bytes));
+            assert_eq!(config["schema"], "echeeweb.compat.shell-input/2");
+            assert_eq!(records[0]["schema"], compat::RUN_SCHEMA);
+            for key in ["seed", "host", "runner", "command"] {
+                assert_eq!(config[key], records[0][key]);
+            }
+            assert_eq!(config["seed"], json!({"mode":"uncontrolled"}));
+            assert_eq!(config["command"], json!(["$BINARY", "$TEST", "$PRELUDE"]));
+            assert_eq!(
+                config["runner"]["artifact_sha256"],
+                hash(&fs::read(&shell).unwrap())
+            );
+            assert_eq!(config["runner"]["source_rev"], "unknown");
+            assert_eq!(
+                config["runner"]["toolchain"],
+                "rustc 1.100.0 target=test profile=debug opt-level=0"
+            );
+            assert_eq!(records[0]["env"], config["environment"]);
+            assert!(!log.contains(root.to_str().unwrap()));
+            assert!(compat::validate_log(&log.replace("\"pass\":4", "\"pass\":5")).is_err());
             assert_eq!(records.last().unwrap()["counts"]["pass"], 4);
             for case in &records[1..5] {
                 assert!(

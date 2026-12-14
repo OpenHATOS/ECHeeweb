@@ -62,8 +62,81 @@ One file can supply two variants. The three repetitions use the same cases.
 The feature list is empty. The runner excludes tests with feature tags if the metadata parser succeeds.
 A pass rate for this selection does not measure full Test262 coverage.
 
-The run header shows `seed: 0`. The runner does not set a shell seed.
-The case records contain no typed observations. Two tests can pass with different values or a different sequence of events.
+## Version 2 records
+
+The shell runner writes `echeeweb.compat.shell-input/2` and `echeeweb.compat.run/2`.
+The SHA-256 of the exact bytes in `input.json` identifies the configuration.
+The run header and the configuration contain the same runner, command, seed and host data.
+
+- `command` gives the shell arguments in order. The runner replaces local paths with `$BINARY`, `$DRIVER`, `$TEST` and `$PRELUDE`.
+- `runner.artifact_sha256` identifies the executable. The version probe uses `--version`.
+- The Boa shell also reports the Rust compiler, target, profile and optimization level with `--build-info`.
+  Rebuild the shell if this probe fails.
+- `candidate_rev` identifies the project checkout at test time.
+  The Boa shell can come from a different checkout. Its `source_rev` is `unknown`.
+  The reference revisions come from the manifest. A version match alone cannot verify the source.
+- The reference shells have a null `toolchain` when the runner has no compiler information.
+  The host record uses `unknown` for missing system data. Display parameters do not apply to shell tests.
+- The runner sets `TZ=UTC`, `LC_ALL=C.UTF-8` and a temporary home directory for each test.
+  The record uses `$TMP` for this directory.
+
+For d8, `{"mode":"configured","value":1}` records the option `--random-seed=1`.
+The validator accepts only one d8 option in the form `--random-seed=N` before the driver path.
+For an uncontrolled d8 run, omit all options.
+On Linux, the host library field uses the result of `getconf GNU_LIBC_VERSION`.
+If this check fails, the field contains `unknown`.
+For Boa and SpiderMonkey, `{"mode":"uncontrolled"}` means that the runner does not set a seed.
+A test can give different results with the same seed.
+
+### How to use older records
+
+Keep version 1 logs with their original input files.
+The validator accepts the numeric seed in version 1. A zero can be a placeholder.
+Do not change the schema ID on an old log.
+Run the tests again to get version 2 evidence.
+The input format now puts the binary hash in `runner.artifact_sha256` and the runner name in `runner.id`.
+
+The shell currently reports stages and outcomes. It leaves `observation` and `observation_sha256` null.
+Two tests can pass with different values or a different sequence of events.
+
+### Typed observations
+
+An observation has a root value and two tables. This example keeps a lone UTF-16 surrogate.
+
+```json
+{"root":{"kind":"string","value":"d800"},"objects":[],"symbols":[]}
+```
+
+| `kind` | Other fields |
+| --- | --- |
+| `undefined`, `null` | None |
+| `boolean` | Boolean `value` |
+| `number` | ECMAScript number text in `value`. Keep `-0`, `NaN`, `Infinity` and `-Infinity`. |
+| `bigint` | Decimal text in `value`, without a suffix or extra zeros at the start |
+| `string` | Four lowercase hex digits per UTF-16 code unit in `value` |
+| `object`, `symbol` | Zero-based table index in `id` |
+| `throw` | Root only. Use `value`, `error_type` (name or null) and `phase`. Match `observed_phase` on the case. |
+
+Assign IDs in each table from zero, in the sequence of first use.
+Read the root first. Read objects in table order.
+Each object has a `prototype` (object reference or tagged null) and an array of `properties`.
+Read the prototype before the properties.
+Each property has a `key` (string or symbol) and a `descriptor`.
+Read the key first. Preserve property order.
+A reference can point back to an object that the reader already knows.
+
+Each descriptor has boolean `enumerable` and `configurable` fields.
+A `data` descriptor also has a tagged `value` and a boolean `writable` field.
+An `accessor` descriptor has `get` and `set`, in that order.
+Each is an object reference or tagged undefined. Use `kind` for the descriptor type.
+Each symbol has a `description` field with UTF-16 hex text or JSON null.
+Two symbols can have the same description and different IDs.
+
+Hash only the observation graph for `observation_sha256`.
+Sort JSON object keys recursively. Keep array order.
+Use compact UTF-8 JSON without a final line break.
+Use JSON null for both fields if the test gives no observation.
+
 ## Check the browser after a script exception
 
 Run `cargo test -p echeeweb --test local_preview exception_does_not_delay_promise`.
@@ -79,10 +152,11 @@ Run `cargo xtask compat-pins --check` to validate the embedded manifest offline.
 It validates its structure, required IDs, revisions and hash policies; it does
 not verify remote artifacts, signatures, source revisions or licenses.
 `cargo xtask compat-validate FILE` checks JSONL ordering, record shape, schema
-version, repetition, digest syntax, case IDs and artifact paths offline. It
-does not recalculate digests, check counts, inspect observations, enforce
-redaction or validate semantic expectations. The
-reading submodules are independent of the release pins and stay unchanged.
+version, repetition, digest syntax, case IDs and artifact paths offline.
+For version 2, it also checks typed observations, their SHA-256 digests and the exact counts of outcomes.
+Omit outcomes with zero cases from the summary.
+The validator does not check external files, redaction or the expected semantics.
+The source submodules for code study are independent of the release pins.
 
 Test262 selects untagged tests and tests whose **every** feature tag appears
 in `test262_features`. Each entry needs a name and a reason, including a spec
@@ -127,7 +201,7 @@ expected failures. Missing repetitions make the aggregate incomplete. A case
 is unstable if its outcome or canonical observation digest differs across
 repetitions. Do not approve an incomplete or unstable baseline.
 
-A `run` uses schema `echeeweb.compat.run/1`, a unique ID, runner ID, exact
+A `run` uses schema `echeeweb.compat.run/2`, a unique ID, runner ID, exact
 version, source revision, binary SHA-256, toolchain observation, flags and
 version probe, mode, repetition (1–3), seed, candidate revision and dirty
 state, command, allowlisted environment, host and UTC start/end times. Host
@@ -182,7 +256,6 @@ Omit content that cannot be safely redacted. Do not serialize the full process
 environment or rely on a blacklist alone. Record redaction markers consistently
 so digests remain meaningful. Live-site data is subject to the same rules.
 
-Version 1 readers reject unknown record kinds, fields and enum values. Writers
-must not change field meaning or silently add fields within version 1. Any
+Readers reject unknown record kinds, fields and enum values. Keep each version stable. Any
 incompatible field, encoding, canonicalization or digest change needs a new
 major schema ID and migration guidance. Readers reject unknown major versions.
