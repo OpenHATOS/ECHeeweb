@@ -21,75 +21,15 @@ impl Collation {
     }
 }
 
-fn lookup(tag: &str) -> Option<&'static str> {
-    let end = tag
-        .split('-')
-        .take_while(|s| s.len() > 1)
-        .map(|s| s.len() + 1)
-        .sum::<usize>()
-        .saturating_sub(1);
-    let mut base = &tag[..end];
-    loop {
-        if let Ok(index) = data::AVAILABLE.binary_search(&base) {
-            return Some(data::AVAILABLE[index]);
-        }
-        base = base.rsplit_once('-')?.0;
-    }
-}
-
-fn extension(locale: &icu_locale::Locale, key: &str) -> Option<String> {
-    let value = locale.extensions.unicode.keywords.get(&key.parse().ok()?)?;
-    Some(
-        value
-            .as_subtags_slice()
-            .iter()
-            .map(|s| s.as_str())
-            .collect::<Vec<_>>()
-            .join("-"),
-    )
-}
-
 impl Runtime {
-    fn collator_option(
-        &mut self,
-        options: Option<Key>,
-        name: &str,
-        allowed: &[&str],
-    ) -> Js<Option<String>> {
-        let Some(k) = options else { return Ok(None) };
-        let value = self.get(k, name)?;
-        if value == V::Undefined {
-            return Ok(None);
-        }
-        let value = self.text_value(value)?.display();
-        if !allowed.is_empty() && !allowed.contains(&value.as_str()) {
-            return Err(invalid());
-        }
-        Ok(Some(value))
-    }
-    fn collator_bool(&mut self, options: Option<Key>, name: &str) -> Js<Option<bool>> {
-        let Some(k) = options else { return Ok(None) };
-        let value = self.get(k, name)?;
-        Ok((value != V::Undefined).then(|| value.truth()))
-    }
-
-    fn collator_options(&mut self, input: V) -> Js<Option<Key>> {
-        if input == V::Undefined {
-            return Ok(None);
-        }
-        let k = self.box_value(input)?;
-        self.temporary.push(k);
-        Ok(Some(k))
-    }
-
     pub(in super::super) fn collation(&mut self, locales: V, input: V) -> Js<Rc<Collation>> {
         let requested = self.canonical_locales(locales)?;
-        let options = self.collator_options(input)?;
+        let options = self.intl_options(input)?;
         let usage = self
-            .collator_option(options, "usage", &["sort", "search"])?
+            .intl_option(options, "usage", &["sort", "search"])?
             .unwrap_or_else(|| "sort".into());
-        self.collator_option(options, "localeMatcher", &["lookup", "best fit"])?;
-        let co = self.collator_option(options, "collation", &[])?;
+        self.intl_option(options, "localeMatcher", &["lookup", "best fit"])?;
+        let co = self.intl_option(options, "collation", &[])?;
         if let Some(s) = &co
             && !s.split('-').all(|part| {
                 (3..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
@@ -98,7 +38,7 @@ impl Runtime {
             return Err(invalid());
         }
         let numeric = self.collator_bool(options, "numeric")?;
-        let first = self.collator_option(options, "caseFirst", &["upper", "lower", "false"])?;
+        let first = self.intl_option(options, "caseFirst", &["upper", "lower", "false"])?;
         let (base, tag) = requested
             .iter()
             .find_map(|tag| lookup(tag).map(|base| (base, tag.as_str())))
@@ -144,7 +84,7 @@ impl Runtime {
             resolved.push_str(&extensions);
         }
         let sensitivity = self
-            .collator_option(
+            .intl_option(
                 options,
                 "sensitivity",
                 &["base", "accent", "case", "variant"],
@@ -231,16 +171,6 @@ impl Runtime {
                 Some(proto),
                 ObjectKind::Collator(state, None),
             )))?));
-        }
-        if id == "Intl.Collator.supportedLocalesOf" {
-            let tags = self.canonical_locales(arg(args, 0))?;
-            let options = self.collator_options(arg(args, 1))?;
-            self.collator_option(options, "localeMatcher", &["lookup", "best fit"])?;
-            return self.array_of(
-                tags.iter()
-                    .filter(|s| lookup(s).is_some())
-                    .map(|s| V::text(s)),
-            );
         }
         let key = this.key()?;
         let ObjectKind::Collator(state, bound) = &self.object(key)?.kind else {

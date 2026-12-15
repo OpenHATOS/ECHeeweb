@@ -126,14 +126,53 @@ def generate(directory):
             hours[key] = [cycles[x[0]] for x in patterns]
         yield from table("hours", hours)
         systems = supplemental("numberingSystems")
+        yield "pub(super) fn digits(key: &str) -> Option<&'static str> {"
+        yield "    match key {"
+        for key, system in sorted(systems.items()):
+            if system["_type"] == "numeric":
+                digits = system["_digits"]
+                assert len(digits) == 10 and len(set(digits)) == 10
+                yield f'        "{key}" => Some("{digits}"),'
+        yield "        _ => None,"
+        yield "    }"
+        yield "}"
+        fractions = supplemental("currencyData")["fractions"]
+        grouped = {}
+        for code, value in fractions.items():
+            grouped.setdefault(int(value["_digits"]), []).append(code)
+        yield "pub(super) fn currency_digits(code: &str) -> i16 {"
+        yield "    match code {"
+        default = int(fractions["DEFAULT"]["_digits"])
+        for size, codes in sorted(grouped.items()):
+            if size != default:
+                keys = " | ".join(map(json.dumps, sorted(codes)))
+                yield f"        {keys} => {size},"
+        yield f"        _ => {default},"
+        yield "    }"
+        yield "}"
 
     with archive(directory, "cldr-numbers-full-49.0.0.tgz") as numbers:
         entries = {}
+        symbols = {}
         for member in numbers:
             if not member.name.endswith("/numbers.json"):
                 continue
             tag = member.name.split("/")[-2]
             data = json.load(numbers.extractfile(member))["main"][tag]["numbers"]
+            for k, sym in data.items():
+                if not k.startswith("symbols-numberSystem-"):
+                    continue
+                system = k.removeprefix("symbols-numberSystem-")
+                fields = ("decimal", "group", "minusSign", "plusSign", "nan",
+                          "infinity", "percentSign", "exponential")
+                row = [sym[name] for name in fields]
+                row.append(data["minimumGroupingDigits"])
+                for style in ("decimal", "percent", "currency"):
+                    formats = data[f"{style}Formats-numberSystem-{system}"]
+                    row.append(formats["standard"])
+                    if style == "currency":
+                        row.append(formats.get("accounting", formats["standard"]))
+                symbols[f"{tag}:{system}"] = row
             names = [data["defaultNumberingSystem"], *data.get("otherNumberingSystems", {}).values()]
             entries[tag] = [x for x in names if systems[x]["_type"] == "numeric"]
         # Drop only rows identical to their nearest available prefix.
@@ -154,6 +193,22 @@ def generate(directory):
             if distinct.get(prefix, ["latn"]) != list(dict.fromkeys(values)):
                 raise ValueError(f"Number system mismatch for {tag}")
         yield from table("numbers", distinct)
+        yield "#[rustfmt::skip]"
+        yield "pub(super) fn symbols(key: &str) -> Option<&'static [&'static str; 13]> {"
+        yield "    match key {"
+        groups = {}
+        for key, values in sorted(symbols.items()):
+            groups.setdefault(tuple(values), []).append(key)
+        for values, keys in sorted(groups.items()):
+            patterns = "\n        | ".join(
+                " | ".join(map(json.dumps, keys[i:i+6])) for i in range(0, len(keys), 6)
+            )
+            row = json.dumps(values, ensure_ascii=False)
+            row = "".join(f"\\u{{{ord(c):x}}}" if ord(c) > 127 and not c.isprintable() else c for c in row)
+            yield f"        {patterns} => Some(&{row}),"
+        yield "        _ => None,"
+        yield "    }"
+        yield "}"
 
     with archive(directory, "core.zip") as core:
         yield from table("collations", collations(core))

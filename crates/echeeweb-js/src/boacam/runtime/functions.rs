@@ -412,7 +412,7 @@ impl Runtime {
         new_target: Option<Key>,
     ) -> Js<V> {
         self.tick()?;
-        if self.nested >= 12 || self.calls >= self.limits.calls {
+        if self.nested >= self.limits.nested_callbacks.min(16) || self.calls >= self.limits.calls {
             return Err(Fault::Limit("nested callbacks"));
         }
         let start = self.temporary.len();
@@ -464,6 +464,10 @@ impl Runtime {
                 kind: ObjectKind::Proxy { .. },
                 ..
             })) => self.proxy_call(key, receiver, args, new_target),
+            Some(Cell::Object(JsObject {
+                kind: ObjectKind::FormatNumber(state),
+                ..
+            })) if !construct => self.format_number(state.clone(), builtin::arg(args, 0), false),
             Some(Cell::Object(JsObject {
                 kind: ObjectKind::Compare(state),
                 ..
@@ -648,7 +652,7 @@ impl Runtime {
 impl Runtime {
     fn parameter_default(&mut self, frame: Frame) -> Js<V> {
         // A default can call the same function before its body starts.
-        if self.nested >= 12 || self.calls >= self.limits.calls {
+        if self.nested >= self.limits.nested_callbacks.min(16) || self.calls >= self.limits.calls {
             return Err(Fault::Limit("nested callbacks"));
         }
         self.nested += 1;

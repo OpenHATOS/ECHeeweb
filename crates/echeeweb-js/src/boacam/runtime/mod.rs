@@ -50,6 +50,8 @@ use vm::{Frame, Move};
 pub struct Limits {
     pub instructions: usize,
     pub calls: usize,
+    /// Reentrant callbacks use the native stack. Capped at 16.
+    pub nested_callbacks: usize,
     pub frames: usize,
     pub loop_iterations: usize,
     pub live_cells: usize,
@@ -68,6 +70,7 @@ impl Default for Limits {
         Self {
             instructions: 1_000_000,
             calls: 64,
+            nested_callbacks: 12,
             frames: 2048,
             loop_iterations: 10_000,
             live_cells: 16384,

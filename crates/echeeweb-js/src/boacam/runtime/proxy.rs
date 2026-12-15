@@ -105,7 +105,7 @@ impl Runtime {
         run: impl FnOnce(&mut Self, Key, V, V) -> Js<T>,
     ) -> Js<T> {
         self.tick()?;
-        if self.nested >= 12 {
+        if self.nested >= self.limits.nested_callbacks.min(16) {
             return Err(Fault::Limit("nested callbacks"));
         }
         let Kind::Proxy { pair, .. } = self.object(k)?.kind else {

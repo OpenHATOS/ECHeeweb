@@ -5,6 +5,7 @@ use super::*;
 pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
     ("Intl.Collator", "Intl.Collator.prototype", 0),
+    ("Intl.NumberFormat", "Intl.NumberFormat.prototype", 0),
     ("Intl.Locale", "Intl.Locale.prototype", 1),
     ("String", "String.prototype", 1),
     ("RegExp", "RegExp.prototype", 2),
@@ -48,6 +49,12 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
 ];
 const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
 const METHODS: &[(&str, usize)] = &[
+    ("Intl.NumberFormat.prototype.format", 0),
+    ("Intl.NumberFormat.prototype.formatToParts", 1),
+    ("Intl.NumberFormat.prototype.resolvedOptions", 0),
+    ("Intl.NumberFormat.supportedLocalesOf", 1),
+    ("Number.prototype.toLocaleString", 0),
+    ("BigInt.prototype.toLocaleString", 0),
     ("Intl.Collator.prototype.compare", 0),
     ("Intl.Collator.prototype.resolvedOptions", 0),
     ("Intl.Collator.supportedLocalesOf", 1),
@@ -605,6 +612,7 @@ impl Runtime {
             let target = self.intrinsic(base)?;
             let getter = matches!(name, "size" | "description")
                 || id == "Intl.Collator.prototype.compare"
+                || id == "Intl.NumberFormat.prototype.format"
                 || views::is_getter(name)
                 || base == "RegExp.prototype" && regexp::getter(name)
                 || base == "Intl.Locale.prototype"
@@ -704,6 +712,20 @@ impl Runtime {
         }
         if id.ends_with("Error") || id == "Error.prototype.toString" {
             return self.error_builtin(id, this, args, new_target);
+        }
+        if matches!(
+            id,
+            "Intl.Collator.supportedLocalesOf" | "Intl.NumberFormat.supportedLocalesOf"
+        ) {
+            return self.supported_locales(args);
+        }
+        if id.starts_with("Intl.NumberFormat")
+            || matches!(
+                id,
+                "Number.prototype.toLocaleString" | "BigInt.prototype.toLocaleString"
+            )
+        {
+            return self.number_format_builtin(id, this, args, new_target);
         }
         if matches!(id.split('.').next(), Some("String" | "Boolean" | "Number")) {
             return self.primitive_builtin(id, this, args, new_target);

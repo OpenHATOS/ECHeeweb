@@ -226,6 +226,13 @@ fn resource_limits_are_host_errors() {
             },
             "try{while(true){}}catch(e){0}",
         ),
+        (
+            Limits {
+                nested_callbacks: 1,
+                ..base
+            },
+            "[1].forEach(function(){})",
+        ),
         (Limits { calls: 3, ..base }, "function f(){return f()} f()"),
         (Limits { calls: 3, ..base }, "function f(x=f()){} f()"),
         (Limits { frames: 2, ..base }, "1+(2*3)"),
@@ -2413,6 +2420,34 @@ fn collator_comparison_and_options() {
             "let c=new Intl.Collator('fr');let a=c.resolvedOptions();a.usage='other';c.resolvedOptions().usage==='sort'&&c.compare('é','e\\u0301')===0",
             "try{Intl.Collator.prototype.resolvedOptions.call({})}catch(e){e instanceof TypeError}",
             "let c=new Intl.Collator('en');let cmp=c.compare;cmp(3,2)>0&&Object.keys(c).length===0&&Object.getOwnPropertyNames(cmp).join()==='length,name'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn number_format_precision_locales_and_receivers() {
+    for stress in [false, true] {
+        for source in [
+            "let f=Intl.NumberFormat('zh-TW',{notation:'engineering'}).format;f(NaN)==='非數值'&&f(0.000345)==='345E-6'",
+            "let f=Intl.NumberFormat('en',{useGrouping:false}).format;f('+.5')==='0.5'&&f('-.5')==='-0.5'&&f('2.e+2')==='200'&&f('0x20000000000001')==='9007199254740993'",
+            "let n=new Intl.NumberFormat('en',{useGrouping:false});let f=n.format;f===n.format&&f.call(null,'9007199254740993.25')==='9007199254740993.25'",
+            "12345678901234567890n.toLocaleString('en-IN')==='1,23,45,67,89,01,23,45,67,890'",
+            "let n=new Intl.NumberFormat('en',{maximumFractionDigits:0,roundingMode:'halfEven'});n.format(2.5)==='2'&&n.format(-3.5)==='-4'",
+            "let f=Intl.NumberFormat('en',{maximumFractionDigits:2,minimumFractionDigits:2,roundingIncrement:5}).format;f('1.025')==='1.05'&&f(-0)==='-0.00'",
+            "let n=new Intl.NumberFormat('de',{style:'percent',minimumFractionDigits:1});let a=n.formatToParts(-12.345);a.map(p=>p.type).join()==='minusSign,integer,group,integer,decimal,fraction,literal,percentSign'&&a.map(p=>p.value).join('')===n.format(-12.345)",
+            "let n=new Intl.NumberFormat('en',{notation:'scientific',maximumFractionDigits:1});n.format(9.99)==='1E1'",
+            "try{Intl.NumberFormat.prototype.formatToParts.call({},1)}catch(e){e instanceof TypeError}",
+            "try{Number.prototype.toLocaleString.call(2n)}catch(e){e instanceof TypeError}",
+            "try{new Intl.NumberFormat('en',{minimumFractionDigits:4,maximumFractionDigits:2})}catch(e){e instanceof RangeError}",
         ] {
             let mut realm = runtime(stress).into_realm();
             assert_eq!(

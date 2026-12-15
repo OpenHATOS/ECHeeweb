@@ -639,13 +639,28 @@ The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and
 It excludes tests that require subclasses, generators or a second realm.
 The suite includes all 22 pinned scripts for `getTextInfo` and `getWeekInfo`.
 It also includes all 18 scripts for `getCalendars` and `getHourCycles` and eight of ten scripts for `getNumberingSystems`.
-The other two scripts require `Intl.NumberFormat.supportedLocalesOf()`.
+The number format suite includes the other two scripts. They require `Intl.NumberFormat.supportedLocalesOf()`.
 All six time zone list scripts and all 13 collation list scripts run.
 The suite includes 62 of 65 `Intl.Collator` scripts and all ten `String.prototype.localeCompare` scripts.
 Two collator scripts require a subclass or another realm.
 The third, `this-value-ignored.js`, also constructs `Intl.NumberFormat` and `Intl.DateTimeFormat`.
 The Rust tests check that a call to `Intl.Collator` ignores the receiver.
-Formatting services remain outside this suite.
+
+### Check Boacam number formats with Test262
+
+Use a new file for each run.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMBER_REPORT="$PWD/number.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_number_format -- --ignored --nocapture
+```
+
+The baseline workflow saves `number.tsv`. It runs 173 selected `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
+Each script runs in both strictness modes with normal and stress collection. The report contains 700 checks.
+The tests cover options, locale selection, decimal and percent output, rounding, signs, exponents and parts.
+The unit constructor and significant digit carry tests use up to four million instructions each.
+The mixed rounding priority test uses up to 16 million instructions and 16 nested callbacks.
+These larger limits apply only to the test harness.
 
 ### Use the Boacam interpreter from Rust
 
@@ -783,6 +798,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
+| `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
 | `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
@@ -844,6 +860,15 @@ The `compare` function retains its options when you pass it to `Array.prototype.
 Use `resolvedOptions()` to inspect the locale, usage, sensitivity, punctuation, collation, numeric order and case order.
 ICU4X 2.4.0 supplies sort data. For German search, Boacam uses the phonebook rules that CLDR specifies.
 Other search requests use the locale sort data. The compiled ICU4X data lacks dedicated search rules.
+
+Use `new Intl.NumberFormat('de').format(1234.5)` to get `1.234,5`.
+Use `formatToParts()` to get a list of type and value pairs for the same output.
+The bound `format` function retains the options of the formatter.
+The locale methods on numbers and BigInts use the same formatter. The default locale is `en-US`.
+CLDR 49 supplies the digits, signs, separators and group sizes. The Rust crate `fixed_decimal` 0.7.3 rounds the decimal digits.
+Boacam supports standard, scientific and engineering notation for decimal and percent output.
+The percent style multiplies the value by 100. The short and narrow percent unit uses the symbol without that step.
+Currency, other unit output, compact notation and ranges remain incomplete.
 
 Use `getTimeZones()` to list the time zones for an explicit region in alphabetical order.
 For example, `new Intl.Locale('en-GB').getTimeZones()` returns `['Europe/London']`.

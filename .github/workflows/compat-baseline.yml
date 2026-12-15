@@ -97,6 +97,12 @@ jobs:
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_intl -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/intl.tsv"
 
+      - name: Check Boacam number formats under normal and stress collection
+        run: |
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_NUMBER_REPORT="$RUNNER_TEMP/results/number.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_number_format -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/number.tsv"
+
       - name: Publish the comparison
         if: always()
         run: |
@@ -120,6 +126,7 @@ jobs:
             ${{ runner.temp }}/results/interpreter.tsv
             ${{ runner.temp }}/results/builtins.tsv
             ${{ runner.temp }}/results/intl.tsv
+            ${{ runner.temp }}/results/number.tsv
             ${{ runner.temp }}/results/*/input.json
             ${{ runner.temp }}/results/*/capabilities.json
             ${{ runner.temp }}/results/*/rep-*.jsonl

@@ -5,6 +5,8 @@ use std::collections::HashSet;
 mod collator;
 pub(super) use collator::Collation;
 mod data;
+mod number;
+pub(super) use number::NumberFormat;
 mod tag;
 
 impl Runtime {
@@ -400,5 +402,78 @@ impl Runtime {
         } else {
             Ok(V::Undefined)
         }
+    }
+}
+
+fn lookup(tag: &str) -> Option<&'static str> {
+    let end = tag
+        .split('-')
+        .take_while(|s| s.len() > 1)
+        .map(|s| s.len() + 1)
+        .sum::<usize>()
+        .saturating_sub(1);
+    let mut base = &tag[..end];
+    loop {
+        if let Ok(index) = data::AVAILABLE.binary_search(&base) {
+            return Some(data::AVAILABLE[index]);
+        }
+        base = base.rsplit_once('-')?.0;
+    }
+}
+
+fn extension(locale: &icu_locale::Locale, key: &str) -> Option<String> {
+    let value = locale.extensions.unicode.keywords.get(&key.parse().ok()?)?;
+    Some(
+        value
+            .as_subtags_slice()
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("-"),
+    )
+}
+
+impl Runtime {
+    fn intl_option(
+        &mut self,
+        options: Option<Key>,
+        name: &str,
+        allowed: &[&str],
+    ) -> Js<Option<String>> {
+        let Some(k) = options else { return Ok(None) };
+        let value = self.get(k, name)?;
+        if value == V::Undefined {
+            return Ok(None);
+        }
+        let value = self.text_value(value)?.display();
+        if !allowed.is_empty() && !allowed.contains(&value.as_str()) {
+            return Err(invalid());
+        }
+        Ok(Some(value))
+    }
+    fn collator_bool(&mut self, options: Option<Key>, name: &str) -> Js<Option<bool>> {
+        let Some(k) = options else { return Ok(None) };
+        let value = self.get(k, name)?;
+        Ok((value != V::Undefined).then(|| value.truth()))
+    }
+
+    fn intl_options(&mut self, input: V) -> Js<Option<Key>> {
+        if input == V::Undefined {
+            return Ok(None);
+        }
+        let k = self.box_value(input)?;
+        self.temporary.push(k);
+        Ok(Some(k))
+    }
+
+    pub(super) fn supported_locales(&mut self, args: &[V]) -> Js<V> {
+        let tags = self.canonical_locales(arg(args, 0))?;
+        let options = self.intl_options(arg(args, 1))?;
+        self.intl_option(options, "localeMatcher", &["lookup", "best fit"])?;
+        self.array_of(
+            tags.iter()
+                .filter(|s| lookup(s).is_some())
+                .map(|s| V::text(s)),
+        )
     }
 }
