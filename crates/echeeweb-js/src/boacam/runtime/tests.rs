@@ -838,3 +838,161 @@ fn buffer_growth_detachment_and_limits() {
         assert_eq!(monitor.stats().buffer_bytes, 8);
     }
 }
+
+#[test]
+fn keyed_collections_and_iteration() {
+    compare(&[
+        (
+            "let a={};let m=new Map([[a,1],[a,2]]);m.get(a)+m.size",
+            Number(3.),
+        ),
+        ("let s=new Set([NaN,NaN,-0,+0,1,'1']);s.size", Number(4.)),
+        (
+            "let m=new Map();m.set(-0,1);Object.is(m.keys().next().value,0)",
+            Boolean(true),
+        ),
+        (
+            "let m=new Map();m.set('a',1).set('b',2);m.delete('a');m.set('a',3);m.entries().next().value[0]",
+            ScriptValue::String("b".into()),
+        ),
+        (
+            "let s=new Set([1]);let i=s.keys();i.next();i.next();s.add(2);i.next().done",
+            Boolean(true),
+        ),
+        (
+            "let m=new Map([[1,2]]),n=0;m.forEach((v,k,t)=>{n+=v;if(k===1)t.set(2,4)});n",
+            Number(6.),
+        ),
+        ("let s=new Set('🚀🚀1');s.size", Number(2.)),
+        (
+            "let s=new Set([1,2,3]);let t=new Set(s);t.has(3)",
+            Boolean(true),
+        ),
+        ("let o={},m=new WeakMap([[o,9]]);m.get(o)", Number(9.)),
+        (
+            "let w=new WeakSet();let o={};w.add(o);w.delete(o)&&!w.has(o)",
+            Boolean(true),
+        ),
+        ("try{new WeakMap().set(0,1)}catch(e){42}", Number(42.)),
+        ("let x={};new WeakRef(x).deref()===x", Boolean(true)),
+        (
+            "let s=Symbol('x');typeof s==='symbol'&&s!==Symbol('x')&&s.description==='x'",
+            Boolean(true),
+        ),
+        (
+            "Symbol.for('x')===Symbol.for('x')&&Symbol.keyFor(Symbol.for('x'))==='x'",
+            Boolean(true),
+        ),
+        (
+            "let s=Symbol('s');let a={[s]:7,x:8};Reflect.ownKeys(a)[1]===s && Object.keys(a).length===1 && a[s]===7",
+            Boolean(true),
+        ),
+        (
+            "let o={};o[Symbol('k')]=1;typeof Object.getOwnPropertySymbols(o)[0]",
+            ScriptValue::String("symbol".into()),
+        ),
+        (
+            "let i=[3,5][Symbol.iterator]();i[Symbol.iterator]()===i&&i.next().value===3",
+            Boolean(true),
+        ),
+        (
+            "let threw=0;let it={ [Symbol.iterator](){return this}, next(){return {value:2,done:false}}, return(){threw++;return {}}};try{new Map(it)}catch(e){}threw",
+            Number(1.),
+        ),
+    ]);
+}
+
+#[test]
+fn weak_keys_and_finalizers_across_jobs() {
+    for stress in [false, true] {
+        let mut rt = runtime(stress);
+        rt.register("gc", |cb| {
+            cb.collect();
+            Response::Primitive(Undefined)
+        })
+        .unwrap();
+        let mut r = rt.into_realm();
+        let mut check = |s: &str, expected: ScriptValue| {
+            assert_eq!(
+                r.evaluate_script(s).unwrap_or_else(|e| panic!("{s} {e:?}")),
+                expected,
+                "{s}"
+            );
+        };
+        check(
+            "let a={},b={},c={x:7},m=new WeakMap(),n=new WeakMap();m.set(a,b);n.set(b,c);let w=new WeakRef(c);b=null;c=null;gc();w.deref().x",
+            Number(7.),
+        );
+        check("gc();n.get(m.get(a)).x", Number(7.));
+        check("a=null;gc();w.deref()", Undefined);
+        check(
+            "let q={},s=new WeakMap();s.set(q,{back:q});let wr=new WeakRef(q);q=null;gc();wr.deref()!==undefined",
+            Boolean(true),
+        );
+        check("wr.deref()", Undefined);
+        check(
+            "let key=Symbol('k'),wk=new WeakMap();wk.set(key,4);wk.get(key)",
+            Number(4.),
+        );
+        check(
+            "try{wk.set(Symbol.for('registered'),1)}catch(e){42}",
+            Number(42.),
+        );
+        check(
+            "let cleaned=0,reg=new FinalizationRegistry(h=>{gc();cleaned+=h.value});let t={};reg.register(t,{value:2});t=null;gc();cleaned",
+            Number(0.),
+        );
+        check("cleaned", Number(2.));
+        check(
+            "let token={};reg.register({}, {value:3},token);reg.unregister(token)",
+            Boolean(true),
+        );
+        check("cleaned", Number(2.));
+    }
+}
+
+// V8 14.6 and the specification preserve the cursor here. The current
+// Boa fork incorrectly reports exhaustion after clear and reinsertion.
+#[test]
+fn live_set_cursor_survives_clear() {
+    for stress in [false, true] {
+        let mut r = runtime(stress).into_realm();
+        assert_eq!(
+            r.evaluate_script(
+                "let s=new Set([1,2]);let i=s.values();i.next();s.clear();s.add(3);i.next().value"
+            )
+            .unwrap(),
+            Number(3.)
+        );
+    }
+}
+
+#[test]
+fn array_operations() {
+    compare(&[
+        (
+            "let a=[1,2,3]; a.map((v,i)=>{if(i===0)delete a[1];return v*2}).join('-')",
+            ScriptValue::String("2--6".into()),
+        ),
+        (
+            "let a=[2];a.unshift(0,1);a.push(3);a.shift()+a.pop()+a.reduce((a,b)=>a+b,0)",
+            Number(6.),
+        ),
+        (
+            "Array.from(new Set([2,3]),x=>x*2).join()",
+            ScriptValue::String("4,6".into()),
+        ),
+        (
+            "let a=[1];a.push(a);a.join()",
+            ScriptValue::String("1,".into()),
+        ),
+        (
+            "[1,[2,[3]]].flat(2).reverse().slice(1).join()",
+            ScriptValue::String("2,1".into()),
+        ),
+        (
+            "let a=[1,2,3];delete a[1]; a.includes(undefined)&&a.indexOf(undefined)===-1&&a.lastIndexOf(3,-1)===2",
+            Boolean(true),
+        ),
+    ])
+}

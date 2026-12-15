@@ -70,6 +70,7 @@ impl Runtime {
                     } else {
                         match self.read(target)? {
                             V::Undefined => "undefined",
+                            V::Symbol(_) => "symbol",
                             V::Big(_) => "bigint",
                             V::Number(_) => "number",
                             V::String(_) => "string",
@@ -186,12 +187,14 @@ impl Runtime {
                         V::Object(key) => f.result(V::Ref {
                             owner: Some(key),
                             member: true,
+                            symbol: self.symbols.resolve(&name),
                             name: name.into(),
                             strict: f.strict(),
                         }),
                         V::String(s) if name == "length" => f.result(V::StringLength(s.len())),
                         v => {
                             let id = match v {
+                                V::Symbol(_) => "Symbol.prototype",
                                 V::Big(_) => "BigInt.prototype",
                                 _ => return Err(Fault::Unsupported("primitive property access")),
                             };
@@ -202,6 +205,7 @@ impl Runtime {
                             f.result(V::Ref {
                                 owner: Some(key),
                                 member: true,
+                                symbol: self.symbols.resolve(&name),
                                 name: name.into(),
                                 strict: f.strict(),
                             })

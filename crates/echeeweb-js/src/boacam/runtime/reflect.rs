@@ -265,21 +265,32 @@ impl Runtime {
                 }
                 Ok(target)
             }
-            "keys" | "entries" | "values" | "ownKeys" | "getOwnPropertyNames" => {
+            "keys"
+            | "entries"
+            | "values"
+            | "ownKeys"
+            | "getOwnPropertyNames"
+            | "getOwnPropertySymbols" => {
                 let mut values = Vec::new();
                 for name in self.object(k)?.keys() {
-                    if !matches!(method, "ownKeys" | "getOwnPropertyNames")
-                        && !self.enumerable(k, &name)?
+                    let symbol = self.symbols.resolve(&name).is_some();
+                    if method != "ownKeys" && symbol != (method == "getOwnPropertySymbols") {
+                        continue;
+                    }
+                    if !matches!(
+                        method,
+                        "ownKeys" | "getOwnPropertyNames" | "getOwnPropertySymbols"
+                    ) && !self.enumerable(k, &name)?
                     {
                         continue;
                     }
                     values.push(match method {
                         "entries" => {
                             let value = self.get(k, &name)?;
-                            self.array_of([V::text(&name), value])?
+                            self.array_of([self.key_value(&name)?, value])?
                         }
                         "values" => self.get(k, &name)?,
-                        _ => V::text(&name),
+                        _ => self.key_value(&name)?,
                     });
                 }
                 self.array_of(values)

@@ -4,6 +4,13 @@ use super::*;
 
 const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
+    ("Symbol", "Symbol.prototype", 0),
+    ("Map", "Map.prototype", 0),
+    ("Set", "Set.prototype", 0),
+    ("WeakMap", "WeakMap.prototype", 0),
+    ("WeakSet", "WeakSet.prototype", 0),
+    ("WeakRef", "WeakRef.prototype", 1),
+    ("FinalizationRegistry", "FinalizationRegistry.prototype", 1),
     ("Function", "Function.prototype", 1),
     ("Array", "Array.prototype", 1),
     ("BigInt", "BigInt.prototype", 1),
@@ -63,6 +70,49 @@ const METHODS: &[(&str, usize)] = &[
     ("DataView.prototype.getBigUint64", 1),
     ("DataView.prototype.setBigUint64", 2),
     ("Object.create", 2),
+    ("Object.getOwnPropertySymbols", 1),
+    ("Symbol.for", 1),
+    ("Symbol.keyFor", 1),
+    ("Symbol.prototype.description", 0),
+    ("Symbol.prototype.valueOf", 0),
+    ("Symbol.prototype.toString", 0),
+    ("Map.prototype.get", 1),
+    ("Map.prototype.set", 2),
+    ("Map.prototype.has", 1),
+    ("Map.prototype.delete", 1),
+    ("Map.prototype.clear", 0),
+    ("Map.prototype.forEach", 1),
+    ("Map.prototype.keys", 0),
+    ("Map.prototype.entries", 0),
+    ("Map.prototype.values", 0),
+    ("Map.prototype.size", 0),
+    ("Set.prototype.has", 1),
+    ("Set.prototype.add", 1),
+    ("Set.prototype.delete", 1),
+    ("Set.prototype.clear", 0),
+    ("Set.prototype.forEach", 1),
+    ("Set.prototype.keys", 0),
+    ("Set.prototype.entries", 0),
+    ("Set.prototype.values", 0),
+    ("Set.prototype.size", 0),
+    ("WeakMap.prototype.get", 1),
+    ("WeakMap.prototype.set", 2),
+    ("WeakMap.prototype.has", 1),
+    ("WeakMap.prototype.delete", 1),
+    ("WeakSet.prototype.has", 1),
+    ("WeakSet.prototype.add", 1),
+    ("WeakSet.prototype.delete", 1),
+    ("WeakRef.prototype.deref", 0),
+    ("FinalizationRegistry.prototype.register", 2),
+    ("FinalizationRegistry.prototype.unregister", 1),
+    ("Iterator.prototype.next", 0),
+    ("Iterator.prototype.identity", 0),
+    ("Array.prototype.keys", 0),
+    ("Array.prototype.entries", 0),
+    ("Array.prototype.values", 0),
+    ("TypedArray.prototype.keys", 0),
+    ("TypedArray.prototype.entries", 0),
+    ("TypedArray.prototype.values", 0),
     ("Object.keys", 1),
     ("Object.entries", 1),
     ("Object.values", 1),
@@ -104,6 +154,34 @@ const METHODS: &[(&str, usize)] = &[
     ("Reflect.construct", 2),
     ("Array.isArray", 1),
     ("Array.of", 0),
+    ("Array.prototype.at", 1),
+    ("Array.prototype.every", 1),
+    ("Array.prototype.fill", 1),
+    ("Array.prototype.filter", 1),
+    ("Array.prototype.find", 1),
+    ("Array.prototype.findIndex", 1),
+    ("Array.prototype.findLast", 1),
+    ("Array.prototype.findLastIndex", 1),
+    ("Array.prototype.flat", 0),
+    ("Array.prototype.flatMap", 1),
+    ("Array.prototype.forEach", 1),
+    ("Array.prototype.includes", 1),
+    ("Array.prototype.indexOf", 1),
+    ("Array.prototype.join", 1),
+    ("Array.prototype.lastIndexOf", 1),
+    ("Array.prototype.map", 1),
+    ("Array.prototype.pop", 0),
+    ("Array.prototype.push", 1),
+    ("Array.prototype.reduce", 1),
+    ("Array.prototype.reduceRight", 1),
+    ("Array.prototype.reverse", 0),
+    ("Array.prototype.shift", 0),
+    ("Array.prototype.slice", 2),
+    ("Array.prototype.some", 1),
+    ("Array.prototype.toReversed", 0),
+    ("Array.prototype.toString", 0),
+    ("Array.prototype.unshift", 1),
+    ("Array.from", 1),
 ];
 
 pub(super) fn arg(args: &[V], index: usize) -> V {
@@ -196,12 +274,44 @@ impl Runtime {
             let k = self.install_cell(name, JsObject::new(Some(root), ObjectKind::Ordinary))?;
             self.install_global(name, k)?;
         }
+        self.install_cell(
+            "Iterator.prototype",
+            JsObject::new(Some(root), ObjectKind::Ordinary),
+        )?;
+        self.install_symbols()?;
         for &(id, length) in METHODS {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
             let func = self.install_function(id, name, length)?;
-            self.object_mut(target)?
-                .insert(name.into(), Property::hidden(V::Object(func)));
+            let desc = if matches!(name, "size" | "description") {
+                Property {
+                    enumerable: false,
+                    ..Property::accessor(V::Object(func), V::Undefined)
+                }
+            } else {
+                Property::hidden(V::Object(func))
+            };
+            if id != "Iterator.prototype.identity" {
+                self.object_mut(target)?.insert(name.into(), desc);
+            }
+        }
+        let iter = self.symbols.well_known("iterator")?;
+        for (class, method) in [
+            ("Map", "entries"),
+            ("Set", "values"),
+            ("Array", "values"),
+            ("TypedArray", "values"),
+            ("Iterator", "identity"),
+        ] {
+            let proto = self.intrinsic(&format!("{class}.prototype"))?;
+            let func = self.intrinsic(&format!("{class}.prototype.{method}"))?;
+            let target = self.object_mut(proto)?;
+            let name: Rc<str> = iter.symbol_name().into();
+            target.symbols.insert(name.clone(), iter);
+            target.insert(name, Property::hidden(V::Object(func)));
+            if class == "Set" {
+                target.insert("keys".into(), Property::hidden(V::Object(func)));
+            }
         }
         Ok(())
     }
@@ -212,8 +322,31 @@ impl Runtime {
         args: &[V],
         construct: bool,
     ) -> Js<V> {
-        if construct && (id == "BigInt" || !CONSTRUCTORS.iter().any(|(name, _, _)| *name == id)) {
+        if construct
+            && (matches!(id, "BigInt" | "Symbol")
+                || !CONSTRUCTORS.iter().any(|(name, _, _)| *name == id))
+        {
             return Err(Fault::error("TypeError: Not a constructor"));
+        }
+        if id.starts_with("Symbol") {
+            return self.symbol_builtin(id, this, args);
+        }
+        if matches!(
+            id.split('.').next(),
+            Some(
+                "Map"
+                    | "Set"
+                    | "WeakMap"
+                    | "WeakSet"
+                    | "WeakRef"
+                    | "FinalizationRegistry"
+                    | "Iterator"
+            )
+        ) || matches!(
+            id.split_once(".prototype."),
+            Some(("Array" | "TypedArray", "keys" | "values" | "entries"))
+        ) {
+            return self.collection_builtin(id, this, args, construct);
         }
         if matches!(
             id.split('.').next(),
@@ -221,6 +354,9 @@ impl Runtime {
         ) || views::element(id).is_some()
         {
             return self.buffer_builtin(id, this, args, construct);
+        }
+        if id.starts_with("Array.prototype.") || id == "Array.from" {
+            return self.array_builtin(id, this, args);
         }
         if id.starts_with("BigInt") {
             let this = match this {

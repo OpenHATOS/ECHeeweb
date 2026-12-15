@@ -654,6 +654,9 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Object`, `Reflect` | `descriptors_prototypes_and_reflection` | Descriptor flags, accessors, inheritance, key order, freeze and seal |
 | `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |
 | `Array` | `descriptors_prototypes_and_reflection` | Length changes, holes and index order |
+| `Array` | `array_operations` | Sparse arrays, callbacks, iterators, cyclic joins and element order |
+| `Symbol`, `Map`, `Set` | `keyed_collections_and_iteration`, `live_set_cursor_survives_clear` | Symbol keys, equality and changes during iteration |
+| `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry` | `weak_keys_and_finalizers_across_jobs` | Key lifetime, cycles, callback timing and cancellation |
 | `BigInt` | `bigint_semantics` | Arithmetic, conversions, signed and unsigned truncation, errors |
 | `ArrayBuffer`, `DataView`, typed arrays | `typed_arrays_and_data_views` | Byte order, alignment, shared storage, copies, overlap and bounds |
 | Resizable and shared buffers | `buffer_growth_detachment_and_limits` | Growth, transfer, view lengths and the byte limit |

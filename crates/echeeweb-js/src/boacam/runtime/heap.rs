@@ -30,10 +30,25 @@ pub(super) struct Key {
     generation: u64,
 }
 
+impl Key {
+    // String keys escape a zero code unit as two zeroes, so this prefix
+    // cannot collide with a user string. Never expose it as a property name.
+    pub(super) fn symbol_name(self) -> String {
+        format!("\0S{}:{}:{}", self.arena, self.index, self.generation)
+    }
+}
+
 /// A value that holds keys to other objects of the same arena.
 pub(super) trait Trace {
     /// Call `visit` once for each key that this value holds.
     fn trace(&self, visit: &mut dyn FnMut(Key));
+
+    /// Weak maps retain their values only when the key is independently live.
+    fn ephemerons(&self, _visit: &mut dyn FnMut(Key, Key)) {}
+    fn has_weak_edges(&self) -> bool {
+        false
+    }
+    fn clear_dead(&mut self, _live: &dyn Fn(Key) -> bool) {}
 }
 
 struct Slot<T> {
@@ -157,6 +172,10 @@ impl<T: Trace> Arena<T> {
 
         let mut worklist = Vec::new();
         let mut children: Vec<Key> = Vec::new();
+        // Index conditional edges by key. A key can become reachable
+        // through another map, so a single pass over the maps is insufficient.
+        let mut pending = std::collections::HashMap::<usize, Vec<Key>>::new();
+        let mut weak = Vec::new();
         for key in roots {
             if let Some(index) = self.index_of(key) {
                 self.mark_slot(index, &mut worklist);
@@ -166,10 +185,41 @@ impl<T: Trace> Arena<T> {
             children.clear();
             if let Some(value) = &self.slots[index].value {
                 value.trace(&mut |key: Key| children.push(key));
+                if value.has_weak_edges() {
+                    weak.push(index);
+                    value.ephemerons(&mut |key, child| {
+                        if let Some(slot) = self.index_of(key) {
+                            if self.slots[slot].marked {
+                                children.push(child)
+                            } else {
+                                pending.entry(slot).or_default().push(child)
+                            }
+                        }
+                    });
+                }
+                if let Some(waiting) = pending.remove(&index) {
+                    children.extend(waiting)
+                }
             }
             for key in children.drain(..) {
                 if let Some(child) = self.index_of(key) {
                     self.mark_slot(child, &mut worklist);
+                }
+            }
+        }
+        if !weak.is_empty() {
+            // Clear weak edges before a dead generation can be reused.
+            let live: Vec<_> = self
+                .slots
+                .iter()
+                .map(|slot| slot.marked.then_some(slot.generation))
+                .collect();
+            let arena = self.id;
+            for index in weak {
+                if let Some(value) = self.slots[index].value.as_mut() {
+                    value.clear_dead(&|k| {
+                        k.arena == arena && live.get(k.index) == Some(&Some(k.generation))
+                    });
                 }
             }
         }

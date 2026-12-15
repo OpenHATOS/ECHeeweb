@@ -13,8 +13,10 @@ pub(super) enum Value {
     Big(Rc<ibig::IBig>),
     String(Rc<[u16]>),
     Object(Key),
+    Symbol(Key),
     Ref {
         owner: Option<Key>,
+        symbol: Option<Key>,
         member: bool,
         name: Rc<str>,
         strict: bool,
@@ -62,7 +64,13 @@ impl Fault {
 }
 impl Trace for V {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
-        if let Self::Object(k) | Self::Ref { owner: Some(k), .. } = self {
+        if let Self::Ref {
+            symbol: Some(k), ..
+        } = self
+        {
+            visit(*k)
+        }
+        if let Self::Object(k) | Self::Symbol(k) | Self::Ref { owner: Some(k), .. } = self {
             visit(*k);
         }
     }
@@ -83,7 +91,7 @@ impl V {
             Self::Bool(b) => ScriptValue::Boolean(*b),
             Self::Number(n) => ScriptValue::Number(*n),
             Self::String(_) => ScriptValue::String(self.display()),
-            Self::Big(_) | Self::Object(_) => ScriptValue::Object,
+            Self::Symbol(_) | Self::Big(_) | Self::Object(_) => ScriptValue::Object,
             Self::Null => ScriptValue::Null,
             _ => ScriptValue::Undefined,
         }
@@ -91,6 +99,9 @@ impl V {
     /// Keep ordinary identifier spellings. Escape both the sentinel and
     /// isolated surrogates so an escaped code unit never aliases text.
     pub(super) fn property_key(&self) -> Js<String> {
+        if let Self::Symbol(k) = self {
+            return Ok(k.symbol_name());
+        }
         let Self::String(units) = self else {
             if matches!(self, Self::Object(_)) {
                 return Err(Fault::Unsupported("object property key conversion"));
@@ -139,7 +150,7 @@ impl V {
             Self::Big(n) => **n != ibig::IBig::from(0),
             Self::Number(n) => *n != 0.0 && !n.is_nan(),
             Self::String(s) => !s.is_empty(),
-            Self::Object(_) => true,
+            Self::Symbol(_) | Self::Object(_) => true,
             _ => false,
         }
     }
@@ -176,6 +187,9 @@ impl V {
                     _ if text.contains(['i', 'I']) => f64::NAN,
                     _ => text.parse().unwrap_or(f64::NAN),
                 }
+            }
+            Self::Symbol(_) => {
+                return Err(Fault::error("TypeError: Cannot convert symbol to number"));
             }
             Self::Big(_) => return Err(Fault::error("TypeError: BigInt to Number")),
             Self::Object(_) => return Err(Fault::Unsupported("object coercion")),
@@ -247,6 +261,8 @@ impl Runtime {
             if let V::String(units) = value {
                 self.charge_text(units.len())?;
                 result.extend_from_slice(units);
+            } else if matches!(value, V::Symbol(_)) {
+                return Err(Fault::error("TypeError: Cannot convert symbol to string"));
             } else if matches!(value, V::Object(_)) {
                 return Err(Fault::Unsupported("object coercion"));
             } else {

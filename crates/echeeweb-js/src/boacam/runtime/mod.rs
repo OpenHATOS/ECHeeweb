@@ -1,11 +1,14 @@
 //! Opt-in classic-script interpreter. The browser host still selects Boa.
 //! The only execution entry point accepts an immutable, verified unit.
+mod arrays;
 mod bigint;
 mod buffer;
 mod builtin;
+mod collections;
 mod control;
 mod object;
 mod reflect;
+mod symbols;
 use object::{Kind as ObjectKind, Object as JsObject, Property};
 mod functions;
 mod heap;
@@ -153,6 +156,19 @@ enum Cell {
     Native(usize, JsObject),
 }
 impl Trace for Cell {
+    fn has_weak_edges(&self) -> bool {
+        matches!(self,Self::Object(o) if o.kind.has_weak_edges())
+    }
+    fn ephemerons(&self, visit: &mut dyn FnMut(Key, Key)) {
+        if let Self::Object(o) = self {
+            o.kind.ephemerons(visit)
+        }
+    }
+    fn clear_dead(&mut self, live: &dyn Fn(Key) -> bool) {
+        if let Self::Object(o) = self {
+            o.kind.clear_dead(live)
+        }
+    }
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
         match self {
             Cell::Environment(e) => {
@@ -199,6 +215,10 @@ pub struct Runtime {
     temporary: Vec<Key>,
     nested: usize,
     active_operands: usize,
+    joining: Vec<Key>,
+    kept: std::collections::HashSet<Key>,
+    registries: Vec<Key>,
+    symbols: symbols::Symbols,
 }
 impl Runtime {
     pub fn new(limits: Limits) -> Result<Self, Exception> {
@@ -239,6 +259,10 @@ impl Runtime {
             temporary: Vec::new(),
             nested: 0,
             active_operands: 0,
+            joining: Vec::new(),
+            kept: Default::default(),
+            registries: Vec::new(),
+            symbols: Default::default(),
         };
         engine
             .global_property("globalThis".into(), V::Object(global))
@@ -348,6 +372,8 @@ impl Runtime {
         let mut keys = vec![self.lexical];
         keys.extend(self.intrinsics.values().copied());
         keys.extend(self.temporary.iter().copied());
+        keys.extend(self.kept.iter().copied());
+        self.symbols.roots(&mut keys);
         for frame in &self.frames {
             frame.trace(&mut |key| keys.push(key))
         }
@@ -418,12 +444,15 @@ impl Engine for Runtime {
         self.frames.clear();
         self.temporary.clear();
         self.active_operands = 0;
+        self.kept.clear();
         self.collect(&[]);
+        self.symbols.prune(&self.heap);
+        self.registries.retain(|k| self.heap.get(*k).is_some());
         self.publish();
         Run::Ran(result)
     }
     fn checkpoint(&mut self) -> Result<(), Exception> {
-        Ok(())
+        self.cleanup_registries().map_err(Fault::exception)
     }
     fn budget_remaining(&self) -> usize {
         self.limits.instructions.saturating_sub(self.stats.steps)

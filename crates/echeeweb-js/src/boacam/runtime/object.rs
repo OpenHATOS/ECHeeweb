@@ -5,6 +5,11 @@ use super::*;
 pub(super) enum Kind {
     Ordinary,
     Array,
+    Collection(collections::Table),
+    Cursor(collections::Cursor),
+    WeakRef(Option<Key>),
+    Registry(collections::Registry),
+    Symbol { description: V, registered: bool },
     Storage(views::Storage),
     View(views::View),
     Builtin(&'static str),
@@ -85,6 +90,7 @@ pub(super) struct Object {
     pub extensible: bool,
     pub fields: HashMap<Rc<str>, Property>,
     order: Vec<Rc<str>>,
+    pub symbols: HashMap<Rc<str>, Key>,
 }
 
 impl Object {
@@ -95,6 +101,7 @@ impl Object {
             extensible: true,
             fields: HashMap::new(),
             order: Vec::new(),
+            symbols: HashMap::new(),
         };
         if matches!(obj.kind, Kind::Array) {
             obj.insert(
@@ -118,6 +125,7 @@ impl Object {
             return false;
         }
         if self.fields.remove(name).is_some() {
+            self.symbols.remove(name);
             self.order.retain(|n| &**n != name);
         }
         true
@@ -125,13 +133,17 @@ impl Object {
     pub fn keys(&self) -> Vec<Rc<str>> {
         let mut keys = self.order.clone();
         // Stable sort preserves insertion order for the non-index keys.
-        keys.sort_by_key(|k| index(k).unwrap_or(u32::MAX));
+        keys.sort_by_key(|k| (self.symbols.contains_key(k), index(k).unwrap_or(u32::MAX)));
         keys
     }
 }
 
 impl Trace for Object {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        for key in self.symbols.values() {
+            visit(*key)
+        }
+        self.kind.trace(visit);
         if let Some(proto) = self.proto {
             visit(proto)
         }
@@ -307,7 +319,11 @@ impl Runtime {
         if fresh {
             self.charge_slot(&name)?
         }
+        let symbol = self.symbols.resolve(&name);
         let obj = self.object_mut(k)?;
+        if let Some(sym) = symbol {
+            obj.symbols.insert(name.clone(), sym);
+        }
         obj.insert(name, desc);
         if let Some(n) = grow {
             obj.fields.get_mut("length").ok_or(Fault::Internal)?.value = V::Number(n as f64);

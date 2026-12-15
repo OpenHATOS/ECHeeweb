@@ -391,6 +391,7 @@ impl Runtime {
         Ok(V::Ref {
             owner,
             member: false,
+            symbol: None,
             name: name.into(),
             strict,
         })
