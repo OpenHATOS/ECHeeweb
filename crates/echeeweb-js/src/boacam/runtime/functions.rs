@@ -275,7 +275,8 @@ impl Runtime {
         if let V::Object(key) = callee
             && matches!(self.heap.get(key), Some(Cell::Function { .. }))
         {
-            let (frame, expr) = self.function_frame(key, receiver, args, construct)?;
+            let (frame, expr) =
+                self.function_frame(key, receiver, args, construct.then_some(key))?;
             f.last = frame.receiver.clone();
             f.index = usize::from(expr);
             f.phase = 3;
@@ -309,6 +310,16 @@ impl Runtime {
     // Accessors and built-ins can call script code. Keep their input and
     // output values live across collections, even in a suspended VM step.
     pub(super) fn invoke(&mut self, callee: V, receiver: V, args: &[V], construct: bool) -> Js<V> {
+        let new_target = if construct { Some(callee.key()?) } else { None };
+        self.invoke_target(callee, receiver, args, new_target)
+    }
+    pub(super) fn invoke_target(
+        &mut self,
+        callee: V,
+        receiver: V,
+        args: &[V],
+        new_target: Option<Key>,
+    ) -> Js<V> {
         self.tick()?;
         if self.nested >= 12 || self.calls >= self.limits.calls {
             return Err(Fault::Limit("nested callbacks"));
@@ -317,8 +328,9 @@ impl Runtime {
         for v in [&callee, &receiver].into_iter().chain(args) {
             v.trace(&mut |k| self.temporary.push(k))
         }
+        self.temporary.extend(new_target);
         self.nested += 1;
-        let result = self.invoke_inner(callee, receiver, args, construct);
+        let result = self.invoke_inner(callee, receiver, args, new_target);
         self.nested -= 1;
         self.temporary.truncate(start);
         if let Ok(v) | Err(Fault::Throw(v)) = &result {
@@ -326,16 +338,31 @@ impl Runtime {
         }
         result
     }
-    fn invoke_inner(&mut self, callee: V, receiver: V, args: &[V], construct: bool) -> Js<V> {
+    fn invoke_inner(
+        &mut self,
+        callee: V,
+        receiver: V,
+        args: &[V],
+        new_target: Option<Key>,
+    ) -> Js<V> {
+        let construct = new_target.is_some();
         let key = callee.key()?;
         match self.heap.get(key) {
+            Some(Cell::Object(JsObject {
+                kind: ObjectKind::Proxy { .. },
+                ..
+            })) => self.proxy_call(key, receiver, args, new_target),
+            Some(Cell::Object(JsObject {
+                kind: ObjectKind::Revoker(_),
+                ..
+            })) if !construct => self.revoke(key),
             Some(Cell::Native(index, _)) if !construct => self.host(args, *index),
             Some(Cell::Object(JsObject {
                 kind: ObjectKind::Builtin(id),
                 ..
             })) => self.builtin(id, receiver, args, construct),
             Some(Cell::Function { .. }) => {
-                let (frame, expr) = self.function_frame(key, receiver, args, construct)?;
+                let (frame, expr) = self.function_frame(key, receiver, args, new_target)?;
                 let this = frame.receiver.clone();
                 let prior = self.calls;
                 self.calls += 1;
@@ -351,7 +378,7 @@ impl Runtime {
         key: Key,
         this_arg: V,
         args: &[V],
-        construct: bool,
+        new_target: Option<Key>,
     ) -> Js<(Frame, bool)> {
         let (unit, id, parent, receiver) = match self.heap.get(key) {
             Some(Cell::Function {
@@ -386,13 +413,12 @@ impl Runtime {
         };
         let params = child(&unit, id, arity - 2)?;
         let body = child(&unit, id, arity - 1)?;
-        let env = self.extend(parent)?;
         let strict = unit.metadata().scopes[unit.blocks()[body as usize].scope].strict;
-        let this = if construct {
+        let this = if let Some(new) = new_target {
             if receiver.is_some() {
                 return Err(Fault::error("TypeError: Arrow is not a constructor"));
             }
-            let proto = match self.get(key, "prototype")? {
+            let proto = match self.get(new, "prototype")? {
                 V::Object(k) => k,
                 _ => self.intrinsic("Object.prototype")?,
             };
@@ -404,6 +430,7 @@ impl Runtime {
         } else {
             this_arg
         };
+        let env = self.extend(parent)?;
         let Some((Action::Parameters, count)) = action(&unit, params) else {
             return Err(Fault::Internal);
         };
@@ -418,8 +445,8 @@ impl Runtime {
             self.define(env, name, value, true, false)?;
         }
         let mut frame = Frame::new(unit, body, env, env, this);
-        if construct {
-            frame.new_target = V::Object(key)
+        if let Some(new) = new_target {
+            frame.new_target = V::Object(new)
         }
         Ok((frame, expression))
     }

@@ -7,6 +7,7 @@ mod builtin;
 mod collections;
 mod control;
 mod object;
+mod proxy;
 mod reflect;
 mod symbols;
 use object::{Kind as ObjectKind, Object as JsObject, Property};

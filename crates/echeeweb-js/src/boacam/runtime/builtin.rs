@@ -2,7 +2,7 @@
 //! roots even when script code replaces the corresponding global property.
 use super::*;
 
-const CONSTRUCTORS: &[(&str, &str, usize)] = &[
+pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
     ("Symbol", "Symbol.prototype", 0),
     ("Map", "Map.prototype", 0),
@@ -152,6 +152,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Reflect.preventExtensions", 1),
     ("Reflect.apply", 3),
     ("Reflect.construct", 2),
+    ("Proxy.revocable", 2),
     ("Array.isArray", 1),
     ("Array.of", 0),
     ("Array.prototype.at", 1),
@@ -277,6 +278,8 @@ impl Runtime {
             }
             self.install_global(name, k)?;
         }
+        let proxy = self.install_function("Proxy", "Proxy", 2)?;
+        self.install_global("Proxy", proxy)?;
         for &name in NAMESPACES {
             let k = self.install_cell(name, JsObject::new(Some(root), ObjectKind::Ordinary))?;
             self.install_global(name, k)?;
@@ -329,6 +332,9 @@ impl Runtime {
         args: &[V],
         construct: bool,
     ) -> Js<V> {
+        if id == "Proxy" && construct || id == "Proxy.revocable" && !construct {
+            return self.new_proxy(args, !construct);
+        }
         if construct
             && (matches!(id, "BigInt" | "Symbol")
                 || !CONSTRUCTORS.iter().any(|(name, _, _)| *name == id))
@@ -390,9 +396,7 @@ impl Runtime {
                 Ok(V::Object(k))
             }
             "Array" | "Array.of" => self.array_of(args.iter().cloned()),
-            "Array.isArray" => Ok(V::Bool(
-                matches!(first,V::Object(k) if self.object(k).is_ok_and(|o|matches!(o.kind,ObjectKind::Array))),
-            )),
+            "Array.isArray" => Ok(V::Bool(self.is_array(&first)?)),
             "Function.prototype.call" => {
                 self.invoke(this, first, args.get(1..).unwrap_or_default(), false)
             }
@@ -402,12 +406,24 @@ impl Runtime {
                     "Reflect.construct" => (first, V::Undefined, arg(args, 1)),
                     _ => (this, first, arg(args, 1)),
                 };
+                let new_target = if id == "Reflect.construct" {
+                    let new = args.get(2).unwrap_or(&callee).key()?;
+                    if !self.constructor(callee.key()?) || !self.constructor(new) {
+                        return Err(Fault::error("TypeError: Not a constructor"));
+                    }
+                    Some(new)
+                } else {
+                    if !self.callable(&callee) {
+                        return Err(Fault::error("TypeError: Not callable"));
+                    }
+                    None
+                };
                 let values = if list.nullish() && id == "Function.prototype.apply" {
                     vec![]
                 } else {
                     self.list(list.key()?)?
                 };
-                self.invoke(callee, receiver, &values, id == "Reflect.construct")
+                self.invoke_target(callee, receiver, &values, new_target)
             }
             _ if id.starts_with("Object.") || id.starts_with("Reflect.") => {
                 self.object_builtin(id, this, args)
@@ -420,6 +436,12 @@ impl Runtime {
         if n > self.limits.operands {
             return Err(Fault::Limit("argument list"));
         }
-        (0..n).map(|i| self.get(k, &i.to_string())).collect()
+        (0..n)
+            .map(|i| {
+                let v = self.get(k, &i.to_string())?;
+                v.trace(&mut |key| self.temporary.push(key));
+                Ok(v)
+            })
+            .collect()
     }
 }

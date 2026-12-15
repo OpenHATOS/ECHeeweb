@@ -2,11 +2,63 @@
 use super::*;
 use builtin::arg;
 
+// Missing fields are observable by defineProperty traps. Keep them absent
+// until the operation reaches an ordinary object.
+#[derive(Default)]
+pub(super) struct Descriptor {
+    pub value: Option<V>,
+    pub writable: Option<bool>,
+    pub get: Option<V>,
+    pub set: Option<V>,
+    pub enumerable: Option<bool>,
+    pub configurable: Option<bool>,
+}
+impl From<Property> for Descriptor {
+    fn from(p: Property) -> Self {
+        let mut d = Self {
+            enumerable: Some(p.enumerable),
+            configurable: Some(p.configurable),
+            ..Self::default()
+        };
+        if let Some((get, set)) = p.access {
+            d.get = Some(get);
+            d.set = Some(set)
+        } else {
+            d.value = Some(p.value);
+            d.writable = Some(p.writable)
+        }
+        d
+    }
+}
+impl Descriptor {
+    pub fn complete(self, base: Option<Property>) -> Property {
+        let mut p = base.unwrap_or_else(|| Property::fixed(V::Undefined));
+        if let Some(flag) = self.configurable {
+            p.configurable = flag
+        }
+        if let Some(flag) = self.enumerable {
+            p.enumerable = flag
+        }
+        if self.get.is_some() || self.set.is_some() {
+            let (get, set) = p.access.unwrap_or((V::Undefined, V::Undefined));
+            p.access = Some((self.get.unwrap_or(get), self.set.unwrap_or(set)));
+            p.value = V::Undefined;
+            p.writable = false;
+        } else if self.value.is_some() || self.writable.is_some() {
+            p.access = None;
+            if let Some(v) = self.value {
+                p.value = v
+            }
+            if let Some(w) = self.writable {
+                p.writable = w
+            }
+        }
+        p
+    }
+}
 impl Runtime {
-    fn descriptor(&mut self, source: Key, base: Option<Property>) -> Js<Property> {
-        let mut desc = base.unwrap_or_else(|| Property::fixed(V::Undefined));
-        let mut data = false;
-        let mut accessor = false;
+    pub(super) fn descriptor(&mut self, source: Key) -> Js<Descriptor> {
+        let mut d = Descriptor::default();
         for name in [
             "enumerable",
             "configurable",
@@ -15,81 +67,78 @@ impl Runtime {
             "get",
             "set",
         ] {
-            if self.lookup(source, name)?.is_none() {
+            if !self.has(source, name)? {
                 continue;
             }
             let v = self.get(source, name)?;
+            v.trace(&mut |k| self.temporary.push(k));
             match name {
-                "enumerable" => desc.enumerable = v.truth(),
-                "configurable" => desc.configurable = v.truth(),
-                "value" | "writable" => {
-                    data = true;
-                    desc.access = None;
-                    if name == "value" {
-                        desc.value = v
-                    } else {
-                        desc.writable = v.truth()
-                    }
-                }
+                "enumerable" => d.enumerable = Some(v.truth()),
+                "configurable" => d.configurable = Some(v.truth()),
+                "value" => d.value = Some(v),
+                "writable" => d.writable = Some(v.truth()),
                 _ => {
-                    if data || (v != V::Undefined && !self.callable(&v)) {
-                        return Err(Fault::error("TypeError: Invalid descriptor"));
+                    if v != V::Undefined && !self.callable(&v) {
+                        return Err(Fault::error("TypeError: Invalid accessor"));
                     }
-                    accessor = true;
-                    let pair = desc.access.get_or_insert((V::Undefined, V::Undefined));
                     if name == "get" {
-                        pair.0 = v
+                        d.get = Some(v)
                     } else {
-                        pair.1 = v
+                        d.set = Some(v)
                     }
                 }
             }
         }
-        if accessor {
-            desc.value = V::Undefined;
-            desc.writable = false
+        if (d.value.is_some() || d.writable.is_some()) && (d.get.is_some() || d.set.is_some()) {
+            return Err(Fault::error("TypeError: Invalid descriptor"));
         }
-        Ok(desc)
+        Ok(d)
     }
-    fn describe(&mut self, p: Property) -> Js<V> {
+    pub(super) fn describe(&mut self, d: &Descriptor) -> Js<V> {
         let result = self.plain()?;
-        if let Some((get, set)) = p.access {
-            self.property(result, "get".into(), get)?;
-            self.property(result, "set".into(), set)?;
-        } else {
-            self.property(result, "value".into(), p.value)?;
-            self.property(result, "writable".into(), V::Bool(p.writable))?;
+        for (name, value) in [
+            ("value", d.value.clone()),
+            ("writable", d.writable.map(V::Bool)),
+            ("get", d.get.clone()),
+            ("set", d.set.clone()),
+            ("enumerable", d.enumerable.map(V::Bool)),
+            ("configurable", d.configurable.map(V::Bool)),
+        ] {
+            if let Some(v) = value {
+                self.property(result, name.into(), v)?
+            }
         }
-        self.property(result, "enumerable".into(), V::Bool(p.enumerable))?;
-        self.property(result, "configurable".into(), V::Bool(p.configurable))?;
         Ok(V::Object(result))
+    }
+    pub(super) fn define_descriptor(&mut self, k: Key, name: Rc<str>, d: Descriptor) -> Js<bool> {
+        if self.is_proxy(k) {
+            return self.proxy_define(k, name, d);
+        }
+        let p = d.complete(self.own(k, &name)?);
+        self.define_own(k, name, p)
     }
     fn define_many(&mut self, k: Key, props: Key) -> Js<()> {
         let mut pending = Vec::new();
-        for name in self.object(props)?.keys() {
+        for name in self.own_keys(props)? {
             if !self.enumerable(props, &name)? {
                 continue;
             }
             let d = self.get(props, &name)?.key()?;
-            let desc = self.descriptor(d, self.object(k)?.fields.get(&name).cloned())?;
+            let desc = self.descriptor(d)?;
             pending.push((name, desc));
         }
         for (name, desc) in pending {
-            if !self.define_own(k, name, desc)? {
+            if !self.define_descriptor(k, name, desc)? {
                 return Err(Fault::error("TypeError: Cannot define property"));
             }
         }
         Ok(())
     }
-    fn enumerable(&self, k: Key, name: &str) -> Js<bool> {
-        Ok(self
-            .object(k)?
-            .fields
-            .get(name)
-            .is_some_and(|p| p.enumerable))
+    fn enumerable(&mut self, k: Key, name: &str) -> Js<bool> {
+        Ok(self.own(k, name)?.is_some_and(|p| p.enumerable))
     }
     pub(super) fn inherits(&mut self, mut k: Key, proto: Key) -> Js<bool> {
-        while let Some(parent) = self.object(k)?.proto {
+        while let Some(parent) = self.prototype(k)? {
             self.tick()?;
             if parent == proto {
                 return Ok(true);
@@ -98,17 +147,26 @@ impl Runtime {
         }
         Ok(false)
     }
-    fn set_proto(&mut self, k: Key, proto: Option<Key>) -> Js<bool> {
+    pub(super) fn set_proto(&mut self, k: Key, proto: Option<Key>) -> Js<bool> {
+        if self.is_proxy(k) {
+            return self.proxy_set_proto(k, proto);
+        }
         if self.object(k)?.proto == proto {
             return Ok(true);
         }
         if !self.object(k)?.extensible {
             return Ok(false);
         }
-        if let Some(parent) = proto
-            && (parent == k || self.inherits(parent, k)?)
-        {
-            return Ok(false);
+        let mut next = proto;
+        while let Some(parent) = next {
+            self.tick()?;
+            if parent == k {
+                return Ok(false);
+            }
+            if self.is_proxy(parent) {
+                break;
+            }
+            next = self.object(parent)?.proto;
         }
         self.object_mut(k)?.proto = proto;
         Ok(true)
@@ -134,11 +192,9 @@ impl Runtime {
         if id.starts_with("Object.prototype.") {
             let k = this.key()?;
             return match id {
-                "Object.prototype.hasOwnProperty" => Ok(V::Bool(
-                    self.object(k)?
-                        .fields
-                        .contains_key(target.property_key()?.as_str()),
-                )),
+                "Object.prototype.hasOwnProperty" => {
+                    Ok(V::Bool(self.own(k, &target.property_key()?)?.is_some()))
+                }
                 "Object.prototype.propertyIsEnumerable" => {
                     Ok(V::Bool(self.enumerable(k, &target.property_key()?)?))
                 }
@@ -180,7 +236,7 @@ impl Runtime {
             }
         };
         match method {
-            "getPrototypeOf" => Ok(self.object(k)?.proto.map(V::Object).unwrap_or(V::Null)),
+            "getPrototypeOf" => Ok(self.prototype(k)?.map(V::Object).unwrap_or(V::Null)),
             "setPrototypeOf" => outcome(self.set_proto(
                 k,
                 if second == V::Null {
@@ -189,66 +245,71 @@ impl Runtime {
                     Some(second.key()?)
                 },
             )?),
-            "isExtensible" => Ok(V::Bool(self.object(k)?.extensible)),
-            "preventExtensions" => {
-                self.object_mut(k)?.extensible = false;
-                outcome(true)
-            }
+            "isExtensible" => Ok(V::Bool(self.extensible(k)?)),
+            "preventExtensions" => outcome(self.prevent_extensions(k)?),
             "isFrozen" | "isSealed" => {
-                let o = self.object(k)?;
-                Ok(V::Bool(
-                    !o.extensible
-                        && o.fields
-                            .values()
-                            .all(|p| !p.configurable && (method == "isSealed" || !p.writable)),
-                ))
+                if self.extensible(k)? {
+                    return Ok(V::Bool(false));
+                }
+                for name in self.own_keys(k)? {
+                    if let Some(p) = self.own(k, &name)?
+                        && (p.configurable || method == "isFrozen" && p.writable)
+                    {
+                        return Ok(V::Bool(false));
+                    }
+                }
+                Ok(V::Bool(true))
             }
             "freeze" | "seal" => {
-                let o = self.object_mut(k)?;
-                o.extensible = false;
-                for p in o.fields.values_mut() {
-                    p.configurable = false;
+                if !self.prevent_extensions(k)? {
+                    return outcome(false);
+                }
+                for name in self.own_keys(k)? {
+                    let mut d = Descriptor {
+                        configurable: Some(false),
+                        ..Descriptor::default()
+                    };
                     if method == "freeze" {
-                        p.writable = false
+                        let Some(p) = self.own(k, &name)? else {
+                            continue;
+                        };
+                        if p.access.is_none() {
+                            d.writable = Some(false)
+                        }
+                    }
+                    if !self.define_descriptor(k, name, d)? {
+                        return outcome(false);
                     }
                 }
                 Ok(target)
             }
             "defineProperty" => {
                 let name = second.property_key()?;
-                let base = self.object(k)?.fields.get(&*name).cloned();
-                let desc = self.descriptor(arg(args, 2).key()?, base)?;
-                outcome(self.define_own(k, name.into(), desc)?)
+                let desc = self.descriptor(arg(args, 2).key()?)?;
+                outcome(self.define_descriptor(k, name.into(), desc)?)
             }
             "defineProperties" => {
                 self.define_many(k, second.key()?)?;
                 Ok(target)
             }
-            "getOwnPropertyDescriptor" => match self
-                .object(k)?
-                .fields
-                .get(&*second.property_key()?)
-                .cloned()
-            {
-                Some(p) => self.describe(p),
+            "getOwnPropertyDescriptor" => match self.own(k, &second.property_key()?)? {
+                Some(p) => self.describe(&p.into()),
                 None => Ok(V::Undefined),
             },
             "getOwnPropertyDescriptors" => {
                 let out = self.plain()?;
-                for name in self.object(k)?.keys() {
-                    let p = self.object(k)?.fields[&name].clone();
-                    let d = self.describe(p)?;
+                for name in self.own_keys(k)? {
+                    let Some(p) = self.own(k, &name)? else {
+                        continue;
+                    };
+                    let d = self.describe(&p.into())?;
                     self.property(out, name, d)?;
                 }
                 Ok(V::Object(out))
             }
-            "deleteProperty" => Ok(V::Bool(self.object_mut(k)?.delete(&second.property_key()?))),
-            "hasOwn" => Ok(V::Bool(
-                self.object(k)?
-                    .fields
-                    .contains_key(&*second.property_key()?),
-            )),
-            "has" => Ok(V::Bool(self.lookup(k, &second.property_key()?)?.is_some())),
+            "deleteProperty" => Ok(V::Bool(self.delete_property(k, &second.property_key()?)?)),
+            "hasOwn" => Ok(V::Bool(self.own(k, &second.property_key()?)?.is_some())),
+            "has" => Ok(V::Bool(self.has(k, &second.property_key()?)?)),
             "get" => self.get_with_receiver(
                 k,
                 &second.property_key()?,
@@ -263,7 +324,7 @@ impl Runtime {
             "assign" => {
                 for source in args.iter().skip(1).filter(|v| !v.nullish()) {
                     let from = source.key()?;
-                    for name in self.object(from)?.keys() {
+                    for name in self.own_keys(from)? {
                         if self.enumerable(from, &name)? {
                             let v = self.get(from, &name)?;
                             if !self.set(k, name, v)? {
@@ -281,7 +342,7 @@ impl Runtime {
             | "getOwnPropertyNames"
             | "getOwnPropertySymbols" => {
                 let mut values = Vec::new();
-                for name in self.object(k)?.keys() {
+                for name in self.own_keys(k)? {
                     let symbol = self.symbols.resolve(&name).is_some();
                     if method != "ownKeys" && symbol != (method == "getOwnPropertySymbols") {
                         continue;

@@ -61,6 +61,21 @@ fn boacam_builtins() -> Result<(), String> {
         "Map/prototype/get/returns-value-different-key-types.js",
         "Map/prototype/set/append-new-values.js",
         "Object/keys/return-order.js",
+        "Proxy/apply/call-result.js",
+        "Proxy/construct/call-parameters-new-target.js",
+        "Proxy/construct/call-result.js",
+        "Proxy/defineProperty/call-parameters.js",
+        "Proxy/deleteProperty/boolean-trap-result-boolean-true.js",
+        "Proxy/get/return-trap-result.js",
+        "Proxy/getOwnPropertyDescriptor/resultdesc-return-configurable.js",
+        "Proxy/getPrototypeOf/extensible-target-return-handlerproto.js",
+        "Proxy/has/call-in-prototype-index.js",
+        "Proxy/isExtensible/return-same-result-from-target.js",
+        "Proxy/ownKeys/extensible-return-trap-result.js",
+        "Proxy/preventExtensions/return-false.js",
+        "Proxy/revocable/proxy.js",
+        "Proxy/set/boolean-trap-result-is-false-boolean-return-false.js",
+        "Proxy/setPrototypeOf/toboolean-trap-result-true-target-is-extensible.js",
         "Reflect/get/return-value-from-receiver.js",
         "Reflect/get/return-value-from-symbol-key.js",
         "Reflect/set/different-property-descriptors.js",
@@ -70,7 +85,7 @@ fn boacam_builtins() -> Result<(), String> {
         "Symbol/for/retrieve-value.js",
         "WeakMap/prototype/get/returns-value-with-symbol-key.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 108)
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 168)
 }
 
 fn run_suite(
@@ -104,7 +119,10 @@ fn run_suite(
         let meta = metadata(&source)?;
         assert!(
             meta.negative.is_none()
-                && meta.includes.iter().all(|f| f == "compareArray.js")
+                && meta
+                    .includes
+                    .iter()
+                    .all(|f| matches!(f.as_str(), "compareArray.js" | "proxyTrapsHelper.js"))
                 && meta
                     .flags
                     .iter()

@@ -4,12 +4,21 @@ use super::*;
 #[derive(Debug)]
 pub(super) enum Kind {
     Ordinary,
+    Proxy {
+        pair: Option<(Key, Key)>,
+        callable: bool,
+        constructor: bool,
+    },
+    Revoker(Option<Key>),
     Array,
     Collection(collections::Table),
     Cursor(collections::Cursor),
     WeakRef(Option<Key>),
     Registry(collections::Registry),
-    Symbol { description: V, registered: bool },
+    Symbol {
+        description: V,
+        registered: bool,
+    },
     Storage(views::Storage),
     View(views::View),
     Builtin(&'static str),
@@ -200,19 +209,28 @@ impl Runtime {
         Ok(V::Object(k))
     }
     pub(super) fn callable(&self, value: &V) -> bool {
-        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_),..}))))
+        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
     }
-    pub(super) fn lookup(&mut self, k: Key, name: &str) -> Js<Option<Property>> {
+    fn property_owner(&mut self, k: Key, name: &str) -> Js<Option<Key>> {
         let mut cursor = Some(k);
         while let Some(owner) = cursor {
             self.tick()?;
             let o = self.object(owner)?;
-            if let Some(p) = o.fields.get(name) {
-                return Ok(Some(p.clone()));
+            if matches!(o.kind, Kind::Proxy { .. }) || o.fields.contains_key(name) {
+                return Ok(Some(owner));
             }
             cursor = o.proto;
         }
         Ok(None)
+    }
+    pub(super) fn has(&mut self, k: Key, name: &str) -> Js<bool> {
+        if let Some(owner) = self.property_owner(k, name)? {
+            if self.is_proxy(owner) {
+                return self.proxy_has(owner, name);
+            }
+            return Ok(true);
+        }
+        Ok(self.view_read(k, name)?.is_some())
     }
     pub(super) fn get(&mut self, k: Key, name: &str) -> Js<V> {
         self.get_with_receiver(k, name, V::Object(k))
@@ -229,9 +247,18 @@ impl Runtime {
         if let Some(value) = self.view_read(k, name)? {
             return Ok(value);
         }
-        let Some(p) = self.lookup(k, name)? else {
+        let Some(owner) = self.property_owner(k, name)? else {
             return Ok(V::Undefined);
         };
+        if self.is_proxy(owner) {
+            return self.proxy_get(owner, name, receiver);
+        }
+        let p = self
+            .object(owner)?
+            .fields
+            .get(name)
+            .cloned()
+            .ok_or(Fault::Internal)?;
         match p.access {
             None => Ok(p.value),
             Some((V::Undefined, _)) => Ok(V::Undefined),
@@ -259,7 +286,16 @@ impl Runtime {
         } else if self.view_read(k, &name)?.is_some() {
             return Ok(false);
         }
-        if let Some(p) = self.lookup(k, &name)? {
+        if let Some(owner) = self.property_owner(k, &name)? {
+            if self.is_proxy(owner) {
+                return self.proxy_set(owner, name, value, receiver);
+            }
+            let p = self
+                .object(owner)?
+                .fields
+                .get(&name)
+                .cloned()
+                .ok_or(Fault::Internal)?;
             if let Some((_, set)) = p.access {
                 if set == V::Undefined {
                     return Ok(false);
@@ -283,12 +319,18 @@ impl Runtime {
             self.view_write(v, i as usize, &value)?;
             return Ok(true);
         }
-        if let Some(mut own) = self.object(dest)?.fields.get(&name).cloned() {
+        if let Some(own) = self.own(dest, &name)? {
             if own.access.is_some() || !own.writable {
                 return Ok(false);
             }
-            own.value = value;
-            return self.define_own(dest, name, own);
+            return self.define_descriptor(
+                dest,
+                name,
+                reflect::Descriptor {
+                    value: Some(value),
+                    ..Default::default()
+                },
+            );
         }
         self.define_own(dest, name, Property::data(value))
     }
@@ -299,6 +341,9 @@ impl Runtime {
         Ok(())
     }
     pub(super) fn define_own(&mut self, k: Key, name: Rc<str>, mut desc: Property) -> Js<bool> {
+        if self.is_proxy(k) {
+            return self.proxy_define(k, name, desc.into());
+        }
         let o = self.object(k)?;
         let previous = o.fields.get(&name);
         if previous.map_or(!o.extensible, |p| !p.compatible(&desc)) {

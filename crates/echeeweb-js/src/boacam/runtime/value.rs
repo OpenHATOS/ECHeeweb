@@ -275,9 +275,7 @@ impl Runtime {
     }
     pub(super) fn binary(&mut self, op: &str, a: &V, b: &V) -> Js<V> {
         if op == "in" {
-            return Ok(V::Bool(
-                self.lookup(b.key()?, &a.property_key()?)?.is_some(),
-            ));
+            return Ok(V::Bool(self.has(b.key()?, &a.property_key()?)?));
         }
         if op == "instanceof" {
             if !self.callable(b) {

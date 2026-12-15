@@ -87,13 +87,9 @@ impl Runtime {
                             name,
                             ..
                         } => match self.heap.get_mut(k) {
-                            Some(
-                                Cell::Object(props)
-                                | Cell::Function {
-                                    properties: props, ..
-                                }
-                                | Cell::Native(_, props),
-                            ) => props.delete(&name),
+                            Some(Cell::Object(_) | Cell::Function { .. } | Cell::Native(..)) => {
+                                self.delete_property(k, &name)?
+                            }
                             Some(Cell::Environment(env)) if k == self.global => {
                                 if env.slots.get(&name).is_some_and(|s| !s.configurable) {
                                     false

@@ -598,9 +598,9 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-This check runs 27 scripts in the same four modes as the interpreter check.
-It uses the original `compareArray.js` file when a script specifies that file.
-The 108 runs check selected operations on arrays, collections, symbols, objects, BigInt and DataView.
+This check runs 42 scripts in the same four modes as the interpreter check.
+It loads the original `compareArray.js` and `proxyTrapsHelper.js` files when a script specifies them.
+The 168 runs check selected operations on arrays, collections, symbols, objects, proxies, BigInt and DataView.
 The path in each row identifies the Test262 case under `test/built-ins`.
 
 ### Use the Boacam interpreter from Rust
@@ -643,7 +643,7 @@ Set `Limits::stress_gc` to collect before each interpreter step.
 | Operand values | 65,536 |
 | Iterations per loop | 10,000 |
 | Live heap cells, except the fixed built-in objects | 16,384 |
-| Nested calls through built-ins and accessors | 12 |
+| Nested calls through built-ins, accessors and proxy operations | 12 |
 | Buffer allocations per realm, including growth | 16 MiB |
 | BigInt magnitude | 262,144 bits |
 | Root handles | 4,096 |
@@ -671,6 +671,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | --- | --- | --- |
 | `Object`, `Reflect` | `descriptors_prototypes_and_reflection` | Descriptor flags, accessors, inheritance, key order, freeze and seal |
 | `Reflect.get`, `Reflect.set` | `explicit_reflect_receivers` | Accessors, inherited properties, receiver attributes and explicit undefined values |
+| `Proxy` | `proxy_traps_and_invariants`, `proxy_descriptor_presence_and_new_target` | Trap results, target restrictions, descriptor fields and constructor arguments |
+| `Proxy.revocable` | `proxy_lifetime_and_recursion` | Revocation during trap access, collection and the recursion limit |
 | `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |
 | `Array` | `descriptors_prototypes_and_reflection` | Length changes, holes and index order |
 | `Array` | `array_operations` | Sparse arrays, callbacks, iterators, cyclic joins and element order |

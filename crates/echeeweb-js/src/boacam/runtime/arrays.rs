@@ -2,7 +2,6 @@
 //! holes, accessors and mutations from callbacks are visible.
 use super::*;
 use builtin::arg;
-use object::Kind;
 
 fn error() -> Fault {
     Fault::error("TypeError: Array operation failed")
@@ -44,7 +43,7 @@ impl Runtime {
         let name = i.to_string();
         if let Some(v) = value {
             self.write_field(k, name.into(), v)
-        } else if self.object_mut(k)?.delete(&name) {
+        } else if self.delete_property(k, &name)? {
             Ok(())
         } else {
             Err(error())
@@ -53,7 +52,7 @@ impl Runtime {
     fn slot(&mut self, k: Key, i: usize, dense: bool) -> Js<Option<V>> {
         self.tick()?;
         let name = i.to_string();
-        if dense || self.lookup(k, &name)?.is_some() || self.view_read(k, &name)?.is_some() {
+        if dense || self.has(k, &name)? {
             let v = self.get(k, &name)?;
             v.trace(&mut |key| self.temporary.push(key));
             Ok(Some(v))
@@ -219,7 +218,7 @@ impl Runtime {
             self.tick()?;
             if left > 0
                 && let V::Object(k) = v
-                && matches!(self.object(k)?.kind, Kind::Array)
+                && self.is_array(&v)?
             {
                 let n = self.length(k)?;
                 if work.len() + n > self.limits.operands {
@@ -320,7 +319,7 @@ impl Runtime {
             if let V::Object(k) = v {
                 let flag = self.get(*k, &spread)?;
                 let expand = if flag == V::Undefined {
-                    matches!(self.object(*k)?.kind, Kind::Array)
+                    self.is_array(v)?
                 } else {
                     flag.truth()
                 };

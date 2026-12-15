@@ -1060,3 +1060,164 @@ fn explicit_reflect_receivers() {
         ),
     ])
 }
+
+#[test]
+fn proxy_traps_and_invariants() {
+    compare(&[
+        (
+            "let t={x:1},p=new Proxy(t,{});p.x=3;p.y=4;t.x+t.y",
+            Number(7.),
+        ),
+        (
+            "let s=Symbol(),t={},p=new Proxy(t,{get(a,b,c){return a===t&&b===s&&c===p}});p[s]",
+            Boolean(true),
+        ),
+        (
+            "let t={x:2},p=new Proxy(t,{get(a,b,c){return Reflect.get(a,b,c)+1}});Object.create(p).x",
+            Number(3.),
+        ),
+        (
+            "let t={},p=new Proxy(t,{set(a,b,c,d){a[b]=c*2;return d===p}});p.x=4;t.x",
+            Number(8.),
+        ),
+        (
+            "let t={x:1},p=new Proxy(t,{has(){return false},deleteProperty(){return true}});!('x' in p)&&delete p.x&&t.x===1",
+            Boolean(true),
+        ),
+        (
+            "let p=new Proxy({},{getOwnPropertyDescriptor(){return {value:7,enumerable:true,configurable:true}},ownKeys(){return ['x']}});Object.keys(p)[0]==='x'&&Object.getOwnPropertyDescriptor(p,'x').value===7",
+            Boolean(true),
+        ),
+        (
+            "let t={},p=new Proxy(t,{defineProperty(a,b,d){return Reflect.defineProperty(a,b,d)}});Object.defineProperty(p,'x',{value:9});t.x",
+            Number(9.),
+        ),
+        (
+            "let t={},p=new Proxy(t,{setPrototypeOf(a,b){return Reflect.setPrototypeOf(a,b)},getPrototypeOf(a){return Object.getPrototypeOf(a)}});Object.setPrototypeOf(p,{x:3});Object.getPrototypeOf(p).x",
+            Number(3.),
+        ),
+        (
+            "let t={},p=new Proxy(t,{preventExtensions(a){return Reflect.preventExtensions(a)},isExtensible(a){return Reflect.isExtensible(a)}});Reflect.preventExtensions(p)&&!Object.isExtensible(p)",
+            Boolean(true),
+        ),
+        (
+            "let p=new Proxy(function(){},{apply(t,b,a){return b.x+a[0]},construct(t,a,n){return {x:n===p?a[0]:0}}});p.call({x:2},3)+new p(4).x",
+            Number(9.),
+        ),
+        (
+            "let r=Proxy.revocable([],{});let ok=Array.isArray(r.proxy);r.revoke();r.revoke();try{Array.isArray(r.proxy)}catch(e){ok}",
+            Boolean(true),
+        ),
+        (
+            "let r=Proxy.revocable({x:9},{get(t,k){r.revoke();return t[k]}});let n=r.proxy.x;try{r.proxy.x}catch(e){n}",
+            Number(9.),
+        ),
+        (
+            "let p=new Proxy(Object.freeze({x:0}),{get(){return -0}});try{p.x}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy(Object.freeze({x:1}),{set(){return true}});try{p.x=2}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy(Object.seal({x:1}),{has(){return false}});try{'x' in p}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy(Object.seal({x:1}),{deleteProperty(){return true}});try{delete p.x}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy({},{ownKeys(){return ['x','x']}});try{Reflect.ownKeys(p)}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy(Object.freeze({x:1}),{ownKeys(){return []}});try{Reflect.ownKeys(p)}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy(Object.freeze({}),{getPrototypeOf(){return null}});try{Object.getPrototypeOf(p)}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy({},{preventExtensions(){return true}});try{Reflect.preventExtensions(p)}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy({},{isExtensible(){return false}});try{Object.isExtensible(p)}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy(function(){},{construct(){return 1}});try{new p()}catch(e){1}",
+            Number(1.),
+        ),
+    ])
+}
+
+#[test]
+fn proxy_descriptor_presence_and_new_target() {
+    compare(&[
+        (
+            "let t={x:1},s;let p=new Proxy(t,{defineProperty(t,k,d){s=Object.keys(d).join();return true}});p.x=3;s",
+            ScriptValue::String("value".into()),
+        ),
+        (
+            "let p=new Proxy({},{defineProperty(){return true}});Reflect.defineProperty(p,'x',{value:3})",
+            Boolean(true),
+        ),
+        (
+            "let p=new Proxy({},{defineProperty(){return true}});try{Reflect.defineProperty(p,'x',{configurable:false})}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy({},{getOwnPropertyDescriptor(){return {value:1}}});try{Object.getOwnPropertyDescriptor(p,'x')}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "function A(){this.t=new.target}let P=new Proxy(A,{});let i=new P();i.t===P&&i instanceof A",
+            Boolean(true),
+        ),
+        (
+            "function A(){this.t=new.target}function B(){}let P=new Proxy(A,{});let i=Reflect.construct(P,[],B);i.t===B&&i instanceof B",
+            Boolean(true),
+        ),
+        (
+            "let p=new Proxy(Object.freeze({}),{setPrototypeOf(){return true}});try{Reflect.setPrototypeOf(p,null)}catch(e){1}",
+            Number(1.),
+        ),
+        (
+            "let p=new Proxy({},{getOwnPropertyDescriptor(){return {get:undefined,value:1}}});try{Object.getOwnPropertyDescriptor(p,'x')}catch(e){1}",
+            Number(1.),
+        ),
+    ])
+}
+
+#[test]
+fn proxy_lifetime_and_recursion() {
+    for stress in [false, true] {
+        let mut rt = runtime(stress);
+        rt.register("gc", |cb| {
+            cb.collect();
+            Response::Primitive(Undefined)
+        })
+        .unwrap();
+        let mut r = rt.into_realm();
+        let eval =
+            "let r=Proxy.revocable({x:7},{get get(){r.revoke();gc();return t=>t.x}});r.proxy.x";
+        assert_eq!(r.evaluate_script(eval).unwrap(), Number(7.));
+        assert_eq!(
+            r.evaluate_script("try{r.proxy.x}catch(e){1}").unwrap(),
+            Number(1.)
+        );
+        let recurse = "let p=new Proxy({},{get(){return p.x}});try{p.x}catch(e){1}";
+        assert_eq!(
+            r.evaluate_script(recurse).unwrap_err().kind(),
+            ExceptionKind::Limit
+        );
+        assert_eq!(
+            r.evaluate_script("new Proxy({x:2},{}).x").unwrap(),
+            Number(2.)
+        );
+    }
+}

@@ -105,6 +105,14 @@ pub(super) struct Registry {
 impl Trace for Kind {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
         match self {
+            Kind::Proxy {
+                pair: Some((target, handler)),
+                ..
+            } => {
+                visit(*target);
+                visit(*handler)
+            }
+            Kind::Revoker(Some(proxy)) => visit(*proxy),
             Kind::Collection(t) if !t.weak => {
                 for (key, value) in t.rows.iter().flatten() {
                     key.trace(visit);
