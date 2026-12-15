@@ -38,8 +38,18 @@ jobs:
       - name: Check the report and measurement tools
         run: python -B -m unittest discover -s xtask/compat
 
+      - name: Check out pinned Test262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tc39/test262
+          ref: 3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9
+          path: test262-checkout
+          persist-credentials: false
+
       - name: Acquire pinned test inputs
-        run: python xtask/compat/acquire.py "$RUNNER_TEMP/inputs"
+        run: |
+          mv test262-checkout "$RUNNER_TEMP/test262"
+          python xtask/compat/acquire.py "$RUNNER_TEMP/inputs" --test262 "$RUNNER_TEMP/test262"
 
       - name: Run the matrix and check recorded d8 evidence
         run: |

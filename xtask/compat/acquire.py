@@ -39,7 +39,7 @@ def fetch(url, path, expected):
             raise ValueError(f"digest mismatch: {path.name}")
 
 
-def acquire(work):
+def acquire(work, test262=None):
     pins = tomllib.loads((HERE / "pins.toml").read_text())
     suite = tomllib.loads((HERE / "shell.toml").read_text())
     runners = {r["id"]: r for r in pins["runner"]}
@@ -47,12 +47,20 @@ def acquire(work):
     work.mkdir()
     checkout = work / "test262"
     test = corpora["test262"]
-    subprocess.run(["git", "init", "-q", checkout], check=True)
-    for args in (
-        ["fetch", "--depth=1", test["repo"], test["revision"]],
-        ["checkout", "-q", "--detach", test["revision"]],
-    ):
-        subprocess.run(["git", *args], cwd=checkout, check=True)
+    if test262:
+        revision = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=test262, text=True
+        ).strip()
+        if revision != test["revision"]:
+            raise ValueError("wrong Test262 checkout")
+        checkout.symlink_to(test262.resolve(strict=True), target_is_directory=True)
+    else:
+        subprocess.run(["git", "init", "-q", checkout], check=True)
+        for args in (
+            ["fetch", "--depth=1", test["repo"], test["revision"]],
+            ["checkout", "-q", "--detach", test["revision"]],
+        ):
+            subprocess.run(["git", *args], cwd=checkout, check=True)
     js = runners["spidermonkey"]
     fetch(js["artifact"], work / "js.zip", js["sha256"])
     subprocess.run(["unzip", "-q", "js.zip", "-d", "sm"], cwd=work, check=True)
@@ -81,4 +89,6 @@ def acquire(work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("work", type=Path)
-    acquire(parser.parse_args().work)
+    parser.add_argument("--test262", type=Path, help="use an existing pinned checkout")
+    args = parser.parse_args()
+    acquire(args.work, args.test262)
