@@ -1221,3 +1221,62 @@ fn proxy_lifetime_and_recursion() {
         );
     }
 }
+
+#[test]
+fn javascript_error_objects() {
+    compare(&[
+        (
+            "try{null.x}catch(e){e instanceof TypeError&&e instanceof Error&&e.constructor===TypeError}",
+            Boolean(true),
+        ),
+        (
+            "try{missing}catch(e){e instanceof ReferenceError}",
+            Boolean(true),
+        ),
+        (
+            "try{BigInt('no')}catch(e){e instanceof SyntaxError}",
+            Boolean(true),
+        ),
+        ("try{1n/0n}catch(e){e instanceof RangeError}", Boolean(true)),
+        (
+            "let C=TypeError;TypeError=null;try{null.x}catch(e){e.constructor===C}",
+            Boolean(true),
+        ),
+        (
+            "let s='TypeError: not an exception object';try{throw s}catch(e){e===s}",
+            Boolean(true),
+        ),
+        (
+            "let x;try{try{null.x}catch(e){x=e;throw e}finally{1}}catch(e){x===e&&e instanceof Error}",
+            Boolean(true),
+        ),
+        (
+            "let e=TypeError('bad',{cause:42});e.cause===42&&e.toString()==='TypeError: bad'&&Object.keys(e).length===0",
+            Boolean(true),
+        ),
+        (
+            "let e=Error();!e.hasOwnProperty('message')&&e.toString()==='Error'",
+            Boolean(true),
+        ),
+        (
+            "let e=Error('m');e.name='';e.toString()",
+            ScriptValue::String("m".into()),
+        ),
+        (
+            "Object.prototype.toString.call(new URIError())",
+            ScriptValue::String("[object Error]".into()),
+        ),
+        (
+            "let a=new AggregateError(new Set([1,2]),'bad',{cause:4});a.errors[1]+a.cause",
+            Number(6.),
+        ),
+        (
+            "let e=Error({toString(){return 'custom'}});e.message",
+            ScriptValue::String("custom".into()),
+        ),
+        (
+            "let e=Object.create(Error.prototype);Object.prototype.toString.call(e)",
+            ScriptValue::String("[object Object]".into()),
+        ),
+    ])
+}

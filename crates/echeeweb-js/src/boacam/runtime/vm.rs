@@ -290,7 +290,10 @@ impl Runtime {
                     Operation::This => f.receiver.clone(),
                     Operation::FunctionReturn => return Err(Fault::Return(self.read(f.pop()?)?)),
                     Operation::ReferenceError => {
-                        return Err(Fault::error("ReferenceError: Invalid assignment target"));
+                        return Err(Fault::Native(
+                            NativeError::Reference,
+                            "Invalid assignment target",
+                        ));
                     }
                     Operation::Unary(op) => f.pop()?.unary(op.as_str())?,
                     Operation::Add | Operation::Binary(_) => {
@@ -403,7 +406,7 @@ impl Runtime {
         let V::Ref { owner, name, .. } = value else {
             return Ok(value);
         };
-        let key = owner.ok_or_else(|| Fault::error("ReferenceError: Unknown name"))?;
+        let key = owner.ok_or(Fault::Native(NativeError::Reference, "Unknown name"))?;
         match self.heap.get(key) {
             Some(Cell::Environment(e)) => {
                 let Some(slot) = e.slots.get(&name) else {
@@ -415,7 +418,10 @@ impl Runtime {
                 };
                 let v = &slot.value;
                 if *v == V::Uninitialized {
-                    return Err(Fault::error("ReferenceError: Uninitialized binding"));
+                    return Err(Fault::Native(
+                        NativeError::Reference,
+                        "Uninitialized binding",
+                    ));
                 }
                 Ok(v.clone())
             }
@@ -431,11 +437,11 @@ impl Runtime {
             ..
         } = reference
         else {
-            return Err(Fault::error("ReferenceError: Invalid assignment"));
+            return Err(Fault::Native(NativeError::Reference, "Invalid assignment"));
         };
         let Some(key) = *owner else {
             if *strict {
-                return Err(Fault::error("ReferenceError: Unknown name"));
+                return Err(Fault::Native(NativeError::Reference, "Unknown name"));
             }
             return self.global_property(name.clone(), value);
         };
@@ -449,11 +455,14 @@ impl Runtime {
                     };
                 };
                 if slot.value == V::Uninitialized {
-                    return Err(Fault::error("ReferenceError: Uninitialized binding"));
+                    return Err(Fault::Native(
+                        NativeError::Reference,
+                        "Uninitialized binding",
+                    ));
                 }
                 if !slot.mutable {
                     if slot.lexical || *strict {
-                        return Err(Fault::error("TypeError: Read-only binding"));
+                        return Err(Fault::Native(NativeError::Type, "Read-only binding"));
                     }
                     return Ok(());
                 }
@@ -462,7 +471,7 @@ impl Runtime {
             }
             Some(_) => {
                 if !self.set(key, name.clone(), value)? && *strict {
-                    return Err(Fault::error("TypeError: Cannot set property"));
+                    return Err(Fault::Native(NativeError::Type, "Cannot set property"));
                 }
                 Ok(())
             }

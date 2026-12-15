@@ -4,7 +4,7 @@ use super::*;
 use builtin::arg;
 
 fn error() -> Fault {
-    Fault::error("TypeError: Array operation failed")
+    Fault::Native(NativeError::Type, "Array operation failed")
 }
 fn index(n: usize) -> V {
     V::Number(n as f64)
@@ -240,7 +240,7 @@ impl Runtime {
         }
         Ok(())
     }
-    fn text_value(&mut self, mut v: V) -> Js<V> {
+    pub(super) fn text_value(&mut self, mut v: V) -> Js<V> {
         if let V::Object(k) = v {
             let hook = self.get(k, &self.symbols.well_known("toPrimitive")?.symbol_name())?;
             if !hook.nullish() {
@@ -465,7 +465,7 @@ impl Runtime {
                 let n = a.number()?.trunc();
                 let pos = if n < 0. { len as f64 + n } else { n };
                 if pos < 0. || pos >= len as f64 {
-                    return Err(Fault::error("RangeError: Invalid array index"));
+                    return Err(Fault::Native(NativeError::Range, "Invalid array index"));
                 }
                 let mut out = Vec::new();
                 for i in 0..len {

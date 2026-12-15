@@ -11,7 +11,7 @@ fn limit() -> Fault {
     Fault::Limit("BigInt bits")
 }
 fn syntax() -> Fault {
-    Fault::error("SyntaxError: Invalid BigInt")
+    Fault::Native(NativeError::Syntax, "Invalid BigInt")
 }
 pub(super) fn parse(input: &str) -> Js<IBig> {
     let s =
@@ -46,7 +46,7 @@ pub(super) fn parse(input: &str) -> Js<IBig> {
 
 fn integer(x: f64) -> Js<IBig> {
     if !x.is_finite() || x.fract() != 0.0 {
-        return Err(Fault::error("RangeError: Expected integer"));
+        return Err(Fault::Native(NativeError::Range, "Expected integer"));
     }
     if x.abs() < 9007199254740992.0 {
         return Ok(IBig::from(x as i64));
@@ -67,7 +67,7 @@ impl V {
             V::Bool(b) => Ok(IBig::from(u8::from(*b))),
             V::String(_) => parse(&self.display()),
             V::Number(n) if allow_number => integer(*n),
-            _ => Err(Fault::error("TypeError: Expected BigInt")),
+            _ => Err(Fault::Native(NativeError::Type, "Expected BigInt")),
         }
     }
 }
@@ -96,7 +96,7 @@ fn compare(n: &IBig, v: &V) -> Js<Option<Ordering>> {
         V::Undefined => Ok(None),
         _ => match v.to_big(false) {
             Ok(x) => Ok(Some(n.cmp(&x))),
-            Err(Fault::Throw(_)) if matches!(v, V::String(_)) => Ok(None),
+            Err(Fault::Native(NativeError::Syntax, _)) if matches!(v, V::String(_)) => Ok(None),
             Err(e) => Err(e),
         },
     }
@@ -122,7 +122,7 @@ pub(super) fn binary(op: &str, a: &V, b: &V) -> Js<V> {
         }));
     }
     let (V::Big(a), V::Big(b)) = (a, b) else {
-        return Err(Fault::error("TypeError: Mixed BigInt and Number"));
+        return Err(Fault::Native(NativeError::Type, "Mixed BigInt and Number"));
     };
     let (a, b) = (&**a, &**b);
     let zero = IBig::from(0);
@@ -130,7 +130,9 @@ pub(super) fn binary(op: &str, a: &V, b: &V) -> Js<V> {
         "+" => a + b,
         "-" => a - b,
         "*" => a * b,
-        "/" | "%" if b == &zero => return Err(Fault::error("RangeError: Division by zero")),
+        "/" | "%" if b == &zero => {
+            return Err(Fault::Native(NativeError::Range, "Division by zero"));
+        }
         "/" => a / b,
         "%" => a % b,
         "&" => a & b,
@@ -138,7 +140,7 @@ pub(super) fn binary(op: &str, a: &V, b: &V) -> Js<V> {
         "^" => a ^ b,
         "**" => {
             if b < &zero {
-                return Err(Fault::error("RangeError: Negative exponent"));
+                return Err(Fault::Native(NativeError::Range, "Negative exponent"));
             }
             if b == &zero {
                 IBig::from(1)
@@ -171,7 +173,7 @@ pub(super) fn binary(op: &str, a: &V, b: &V) -> Js<V> {
                 a << shift
             }
         }
-        _ => return Err(Fault::error("TypeError: Invalid BigInt operator")),
+        _ => return Err(Fault::Native(NativeError::Type, "Invalid BigInt operator")),
     };
     if bits(&result) > MAX_BITS {
         return Err(limit());
@@ -204,7 +206,7 @@ pub(super) fn builtin(id: &str, this: V, args: &[V]) -> Js<V> {
         "BigInt.asIntN" | "BigInt.asUintN" => {
             let width = x.number()?.trunc();
             if width < 0.0 || width > 9007199254740991.0 {
-                return Err(Fault::error("RangeError: BigInt width"));
+                return Err(Fault::Native(NativeError::Range, "BigInt width"));
             }
             let n = super::builtin::arg(args, 1).to_big(false)?;
             Ok(V::big(truncate(n, width as usize, id == "BigInt.asIntN")?))
@@ -217,7 +219,7 @@ pub(super) fn builtin(id: &str, this: V, args: &[V]) -> Js<V> {
                 x.number()? as u32
             };
             if !(2..=36).contains(&radix) {
-                return Err(Fault::error("RangeError: Invalid radix"));
+                return Err(Fault::Native(NativeError::Range, "Invalid radix"));
             }
             Ok(V::text(&this.to_big(false)?.in_radix(radix).to_string()))
         }

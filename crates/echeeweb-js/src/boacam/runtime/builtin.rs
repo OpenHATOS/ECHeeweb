@@ -4,6 +4,15 @@ use super::*;
 
 pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
+    ("Error", "Error.prototype", 1),
+    ("TypeError", "TypeError.prototype", 1),
+    ("SyntaxError", "SyntaxError.prototype", 1),
+    ("ReferenceError", "ReferenceError.prototype", 1),
+    ("RangeError", "RangeError.prototype", 1),
+    ("EvalError", "EvalError.prototype", 1),
+    ("URIError", "URIError.prototype", 1),
+    ("AggregateError", "AggregateError.prototype", 2),
+    ("SuppressedError", "SuppressedError.prototype", 3),
     ("Symbol", "Symbol.prototype", 0),
     ("Map", "Map.prototype", 0),
     ("Set", "Set.prototype", 0),
@@ -152,6 +161,8 @@ const METHODS: &[(&str, usize)] = &[
     ("Reflect.preventExtensions", 1),
     ("Reflect.apply", 3),
     ("Reflect.construct", 2),
+    ("Error.prototype.toString", 0),
+    ("Error.isError", 1),
     ("Proxy.revocable", 2),
     ("Array.isArray", 1),
     ("Array.of", 0),
@@ -267,6 +278,18 @@ impl Runtime {
                 .insert("prototype".into(), Property::fixed(V::Object(proto)));
             self.object_mut(proto)?
                 .insert("constructor".into(), Property::hidden(V::Object(k)));
+            if name.ends_with("Error") {
+                if name != "Error" {
+                    let parent = self.intrinsic("Error")?;
+                    let parent_proto = self.intrinsic("Error.prototype")?;
+                    self.object_mut(k)?.proto = Some(parent);
+                    self.object_mut(proto)?.proto = Some(parent_proto);
+                }
+                self.object_mut(proto)?
+                    .insert("name".into(), Property::hidden(V::text(name)));
+                self.object_mut(proto)?
+                    .insert("message".into(), Property::hidden(V::text("")));
+            }
             if let Some(e) = views::element(name) {
                 self.object_mut(proto)?.proto = Some(typed);
                 for owner in [proto, k] {
@@ -330,8 +353,9 @@ impl Runtime {
         id: &'static str,
         this: V,
         args: &[V],
-        construct: bool,
+        new_target: Option<Key>,
     ) -> Js<V> {
+        let construct = new_target.is_some();
         if id == "Proxy" && construct || id == "Proxy.revocable" && !construct {
             return self.new_proxy(args, !construct);
         }
@@ -339,7 +363,10 @@ impl Runtime {
             && (matches!(id, "BigInt" | "Symbol")
                 || !CONSTRUCTORS.iter().any(|(name, _, _)| *name == id))
         {
-            return Err(Fault::error("TypeError: Not a constructor"));
+            return Err(Fault::Native(NativeError::Type, "Not a constructor"));
+        }
+        if id.ends_with("Error") || id == "Error.prototype.toString" {
+            return self.error_builtin(id, this, args, new_target);
         }
         if id.starts_with("Symbol") {
             return self.symbol_builtin(id, this, args);
@@ -409,12 +436,12 @@ impl Runtime {
                 let new_target = if id == "Reflect.construct" {
                     let new = args.get(2).unwrap_or(&callee).key()?;
                     if !self.constructor(callee.key()?) || !self.constructor(new) {
-                        return Err(Fault::error("TypeError: Not a constructor"));
+                        return Err(Fault::Native(NativeError::Type, "Not a constructor"));
                     }
                     Some(new)
                 } else {
                     if !self.callable(&callee) {
-                        return Err(Fault::error("TypeError: Not callable"));
+                        return Err(Fault::Native(NativeError::Type, "Not callable"));
                     }
                     None
                 };

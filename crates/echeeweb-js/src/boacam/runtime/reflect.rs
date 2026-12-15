@@ -79,7 +79,7 @@ impl Runtime {
                 "writable" => d.writable = Some(v.truth()),
                 _ => {
                     if v != V::Undefined && !self.callable(&v) {
-                        return Err(Fault::error("TypeError: Invalid accessor"));
+                        return Err(Fault::Native(NativeError::Type, "Invalid accessor"));
                     }
                     if name == "get" {
                         d.get = Some(v)
@@ -90,7 +90,7 @@ impl Runtime {
             }
         }
         if (d.value.is_some() || d.writable.is_some()) && (d.get.is_some() || d.set.is_some()) {
-            return Err(Fault::error("TypeError: Invalid descriptor"));
+            return Err(Fault::Native(NativeError::Type, "Invalid descriptor"));
         }
         Ok(d)
     }
@@ -129,7 +129,7 @@ impl Runtime {
         }
         for (name, desc) in pending {
             if !self.define_descriptor(k, name, desc)? {
-                return Err(Fault::error("TypeError: Cannot define property"));
+                return Err(Fault::Native(NativeError::Type, "Cannot define property"));
             }
         }
         Ok(())
@@ -203,11 +203,25 @@ impl Runtime {
                 } else {
                     false
                 })),
-                "Object.prototype.toString" => Ok(V::text(match self.object(k)?.kind {
-                    ObjectKind::Array => "[object Array]",
-                    _ if self.callable(&this) => "[object Function]",
-                    _ => "[object Object]",
-                })),
+                "Object.prototype.toString" => {
+                    let tag = if self.is_array(&this)? {
+                        "Array"
+                    } else if self.callable(&this) {
+                        "Function"
+                    } else if matches!(self.object(k)?.kind, ObjectKind::Error) {
+                        "Error"
+                    } else {
+                        "Object"
+                    };
+                    let custom =
+                        self.get(k, &self.symbols.well_known("toStringTag")?.symbol_name())?;
+                    if matches!(custom, V::String(_)) {
+                        let prefix = self.concat(&V::text("[object "), &custom)?;
+                        self.concat(&prefix, &V::text("]"))
+                    } else {
+                        Ok(V::text(&format!("[object {tag}]")))
+                    }
+                }
                 "Object.prototype.valueOf" => Ok(this),
                 _ => Err(Fault::Unsupported("Object.prototype method")),
             };
@@ -221,10 +235,10 @@ impl Runtime {
                     "isExtensible" => Ok(V::Bool(false)),
                     "isFrozen" | "isSealed" => Ok(V::Bool(true)),
                     "preventExtensions" | "freeze" | "seal" => Ok(target),
-                    _ => Err(Fault::error("TypeError: Expected object")),
+                    _ => Err(Fault::Native(NativeError::Type, "Expected object")),
                 };
             }
-            _ => return Err(Fault::error("TypeError: Expected object")),
+            _ => return Err(Fault::Native(NativeError::Type, "Expected object")),
         };
         let outcome = |ok| {
             if reflect {
@@ -232,7 +246,10 @@ impl Runtime {
             } else if ok {
                 Ok(target.clone())
             } else {
-                Err(Fault::error("TypeError: Object modification failed"))
+                Err(Fault::Native(
+                    NativeError::Type,
+                    "Object modification failed",
+                ))
             }
         };
         match method {

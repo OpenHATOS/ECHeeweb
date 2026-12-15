@@ -42,6 +42,8 @@ fn boacam_interpreter() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_builtins() -> Result<(), String> {
     let cases = &[
+        "AggregateError/errors-iterabletolist-failures.js",
+        "AggregateError/errors-iterabletolist.js",
         "Array/from/elements-added-after.js",
         "Array/from/elements-deleted-after.js",
         "Array/prototype/flat/empty-array-elements.js",
@@ -56,8 +58,15 @@ fn boacam_builtins() -> Result<(), String> {
         "Array/prototype/toSpliced/discarded-element-not-read.js",
         "Array/prototype/toSpliced/holes-not-preserved.js",
         "Array/prototype/with/holes-not-preserved.js",
+        "ArrayBuffer/negative-length-throws.js",
         "BigInt/asIntN/arithmetic.js",
         "DataView/prototype/getUint8/return-value-clean-arraybuffer.js",
+        "Error/cause_abrupt.js",
+        "Error/error-message-tostring-symbol.js",
+        "Error/error-message-tostring-toprimitive.js",
+        "Error/isError/errors.js",
+        "Error/isError/fake-errors.js",
+        "Error/prototype/toString/tostring-message-throws-symbol.js",
         "Map/prototype/get/returns-value-different-key-types.js",
         "Map/prototype/set/append-new-values.js",
         "Object/keys/return-order.js",
@@ -66,12 +75,17 @@ fn boacam_builtins() -> Result<(), String> {
         "Proxy/construct/call-result.js",
         "Proxy/defineProperty/call-parameters.js",
         "Proxy/deleteProperty/boolean-trap-result-boolean-true.js",
+        "Proxy/get/accessor-get-is-undefined-throws.js",
+        "Proxy/get/not-same-value-configurable-false-writable-false-throws.js",
         "Proxy/get/return-trap-result.js",
         "Proxy/getOwnPropertyDescriptor/resultdesc-return-configurable.js",
         "Proxy/getPrototypeOf/extensible-target-return-handlerproto.js",
         "Proxy/has/call-in-prototype-index.js",
         "Proxy/isExtensible/return-same-result-from-target.js",
         "Proxy/ownKeys/extensible-return-trap-result.js",
+        "Proxy/ownKeys/not-extensible-missing-keys-throws.js",
+        "Proxy/ownKeys/return-duplicate-entries-throws.js",
+        "Proxy/ownKeys/return-duplicate-symbol-entries-throws.js",
         "Proxy/preventExtensions/return-false.js",
         "Proxy/revocable/proxy.js",
         "Proxy/set/boolean-trap-result-is-false-boolean-return-false.js",
@@ -82,10 +96,12 @@ fn boacam_builtins() -> Result<(), String> {
         "Reflect/set/return-false-if-receiver-is-not-writable.js",
         "Set/prototype/forEach/iterates-values-deleted-then-readded.js",
         "Set/prototype/values/values-iteration-mutable.js",
+        "SuppressedError/newtarget-proto-custom.js",
         "Symbol/for/retrieve-value.js",
         "WeakMap/prototype/get/returns-value-with-symbol-key.js",
+        "WeakMap/prototype/set/throw-if-key-cannot-be-held-weakly.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 168)
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 232)
 }
 
 fn run_suite(

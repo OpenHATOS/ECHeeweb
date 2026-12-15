@@ -4,6 +4,7 @@ use super::*;
 #[derive(Debug)]
 pub(super) enum Kind {
     Ordinary,
+    Error,
     Proxy {
         pair: Option<(Key, Key)>,
         callable: bool,
@@ -178,7 +179,7 @@ impl Runtime {
             Some(Cell::Object(o) | Cell::Function { properties: o, .. } | Cell::Native(_, o)) => {
                 Ok(o)
             }
-            _ => Err(Fault::error("TypeError: Expected an object")),
+            _ => Err(Fault::Native(NativeError::Type, "Expected an object")),
         }
     }
     pub(super) fn object_mut(&mut self, k: Key) -> Js<&mut Object> {
@@ -186,7 +187,7 @@ impl Runtime {
             Some(Cell::Object(o) | Cell::Function { properties: o, .. } | Cell::Native(_, o)) => {
                 Ok(o)
             }
-            _ => Err(Fault::error("TypeError: Expected an object")),
+            _ => Err(Fault::Native(NativeError::Type, "Expected an object")),
         }
     }
     pub(super) fn ordinary(&mut self, proto: Option<Key>) -> Js<Key> {
@@ -336,7 +337,7 @@ impl Runtime {
     }
     pub(super) fn property(&mut self, k: Key, name: Rc<str>, value: V) -> Js<()> {
         if !self.define_own(k, name, Property::data(value))? {
-            return Err(Fault::error("TypeError: Cannot create property"));
+            return Err(Fault::Native(NativeError::Type, "Cannot create property"));
         }
         Ok(())
     }
@@ -358,7 +359,7 @@ impl Runtime {
                 let size = desc.value.number()?;
                 let n = size as u32;
                 if n as f64 != size {
-                    return Err(Fault::error("RangeError: Invalid array length"));
+                    return Err(Fault::Native(NativeError::Range, "Invalid array length"));
                 }
                 desc.value = V::Number(n as f64);
                 if n < old {

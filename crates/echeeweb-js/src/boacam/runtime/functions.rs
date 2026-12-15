@@ -89,14 +89,20 @@ impl Runtime {
                     .get(name)
                     .is_some_and(|s| !s.configurable)
             {
-                return Err(Fault::error("SyntaxError: Duplicate global declaration"));
+                return Err(Fault::Native(
+                    NativeError::Syntax,
+                    "Duplicate global declaration",
+                ));
             }
             if env
                 .slots
                 .get(name)
                 .is_some_and(|slot| slot.lexical || *lexical)
             {
-                return Err(Fault::error("SyntaxError: Duplicate global declaration"));
+                return Err(Fault::Native(
+                    NativeError::Syntax,
+                    "Duplicate global declaration",
+                ));
             }
         }
         // Stage all fallible work before publishing any binding. Closures
@@ -131,7 +137,7 @@ impl Runtime {
                 .get(&name)
                 .is_some_and(|s| !s.mutable)
             {
-                return Err(Fault::error("TypeError: Read-only global"));
+                return Err(Fault::Native(NativeError::Type, "Read-only global"));
             }
             closures.push((name, self.closure(f, id, false)?));
         }
@@ -360,7 +366,7 @@ impl Runtime {
             Some(Cell::Object(JsObject {
                 kind: ObjectKind::Builtin(id),
                 ..
-            })) => self.builtin(id, receiver, args, construct),
+            })) => self.builtin(id, receiver, args, new_target),
             Some(Cell::Function { .. }) => {
                 let (frame, expr) = self.function_frame(key, receiver, args, new_target)?;
                 let this = frame.receiver.clone();
@@ -370,7 +376,7 @@ impl Runtime {
                 self.calls = prior;
                 self.finish_call(completed, expr, construct, &this)
             }
-            _ => Err(Fault::error("TypeError: Value is not callable")),
+            _ => Err(Fault::Native(NativeError::Type, "Value is not callable")),
         }
     }
     fn function_frame(
@@ -416,7 +422,10 @@ impl Runtime {
         let strict = unit.metadata().scopes[unit.blocks()[body as usize].scope].strict;
         let this = if let Some(new) = new_target {
             if receiver.is_some() {
-                return Err(Fault::error("TypeError: Arrow is not a constructor"));
+                return Err(Fault::Native(
+                    NativeError::Type,
+                    "Arrow is not a constructor",
+                ));
             }
             let proto = match self.get(new, "prototype")? {
                 V::Object(k) => k,

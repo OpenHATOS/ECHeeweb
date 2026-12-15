@@ -77,7 +77,10 @@ impl Runtime {
                 V::Undefined if !registered => V::Undefined,
                 V::String(_) => first,
                 V::Symbol(_) => {
-                    return Err(Fault::error("TypeError: Cannot convert symbol to string"));
+                    return Err(Fault::Native(
+                        NativeError::Type,
+                        "Cannot convert symbol to string",
+                    ));
                 }
                 _ => V::text(&first.display()),
             };
@@ -113,7 +116,7 @@ impl Runtime {
             }
         };
         let V::Symbol(key) = value else {
-            return Err(Fault::error("TypeError: Expected symbol"));
+            return Err(Fault::Native(NativeError::Type, "Expected symbol"));
         };
         let Kind::Symbol {
             description,

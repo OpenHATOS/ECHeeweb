@@ -174,10 +174,10 @@ impl Trace for Kind {
     }
 }
 fn invalid() -> Fault {
-    Fault::error("TypeError: Incompatible collection receiver")
+    Fault::Native(NativeError::Type, "Incompatible collection receiver")
 }
 fn bad_key() -> Fault {
-    Fault::error("TypeError: Invalid weak key")
+    Fault::Native(NativeError::Type, "Invalid weak key")
 }
 
 impl Runtime {
@@ -285,7 +285,7 @@ impl Runtime {
         let first = arg(args, 0);
         let Some((class, method)) = id.split_once(".prototype.") else {
             if !construct {
-                return Err(Fault::error("TypeError: Constructor requires new"));
+                return Err(Fault::Native(NativeError::Type, "Constructor requires new"));
             }
             return self.collection_new(id, first);
         };
@@ -493,7 +493,7 @@ impl Runtime {
     }
     pub(super) fn iterator(&mut self, input: V) -> Js<(V, V)> {
         self.optional_iterator(input)?
-            .ok_or_else(|| Fault::error("TypeError: Value is not iterable"))
+            .ok_or(Fault::Native(NativeError::Type, "Value is not iterable"))
     }
 
     // Array.from also accepts array-like objects. Read the iterator getter

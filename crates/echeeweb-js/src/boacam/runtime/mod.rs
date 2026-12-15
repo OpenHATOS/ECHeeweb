@@ -6,6 +6,8 @@ mod buffer;
 mod builtin;
 mod collections;
 mod control;
+mod errors;
+use errors::NativeError;
 mod object;
 mod proxy;
 mod reflect;

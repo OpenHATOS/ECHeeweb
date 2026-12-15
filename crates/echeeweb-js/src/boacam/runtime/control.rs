@@ -105,7 +105,10 @@ impl Runtime {
                         _ => true,
                     };
                     if !deleted && f.strict() {
-                        return Err(Fault::error("TypeError: Non-configurable property"));
+                        return Err(Fault::Native(
+                            NativeError::Type,
+                            "Non-configurable property",
+                        ));
                     }
                     V::Bool(deleted)
                 };
@@ -172,7 +175,7 @@ impl Runtime {
                         return Err(Fault::ShortCircuit);
                     }
                     if owner.nullish() {
-                        return Err(Fault::error("TypeError: Nullish property access"));
+                        return Err(Fault::Native(NativeError::Type, "Nullish property access"));
                     }
                     f.stack.push(owner);
                     f.eval(1, 2)
@@ -264,7 +267,7 @@ impl Runtime {
                     .get_mut(&name)
                     .ok_or(Fault::Internal)?;
                 if !slot.mutable && slot.value != V::Uninitialized {
-                    return Err(Fault::error("TypeError: Read-only binding"));
+                    return Err(Fault::Native(NativeError::Type, "Read-only binding"));
                 }
                 slot.value = value;
             }
@@ -318,7 +321,7 @@ impl Runtime {
             .map_err(|e| e.update_empty(&V::Undefined));
         if f.phase == 1
             && catch
-            && let Err(Fault::Throw(value)) = &result
+            && let Err(error @ (Fault::Throw(_) | Fault::Native(..))) = &result
         {
             let handler = f.arg(1)?;
             let Some((Action::Catch, count)) = action(&f.unit, handler) else {
@@ -329,7 +332,12 @@ impl Runtime {
                 let param = child(&f.unit, handler, 0)?;
                 let name = binding(&f.unit, child(&f.unit, param, 0)?)?;
                 body.env = self.extend(f.env)?;
-                self.define(body.env, name, value.clone(), true, true)?;
+                let value = match error {
+                    Fault::Throw(v) => v.clone(),
+                    Fault::Native(kind, message) => self.native_error(*kind, message)?,
+                    _ => return Err(Fault::Internal),
+                };
+                self.define(body.env, name, value, true, true)?;
             }
             f.phase = 2;
             return Ok(Move::Enter(body));

@@ -5,7 +5,7 @@ use builtin::arg;
 use object::{Kind, same};
 
 fn invalid() -> Fault {
-    Fault::error("TypeError: Invalid proxy operation")
+    Fault::Native(NativeError::Type, "Invalid proxy operation")
 }
 fn require(ok: bool) -> Js<()> {
     if ok { Ok(()) } else { Err(invalid()) }

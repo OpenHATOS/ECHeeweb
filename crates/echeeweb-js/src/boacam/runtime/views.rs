@@ -36,10 +36,10 @@ impl View {
 }
 
 fn range() -> Fault {
-    Fault::error("RangeError: Invalid buffer offset or length")
+    Fault::Native(NativeError::Range, "Invalid buffer offset or length")
 }
 fn incompatible() -> Fault {
-    Fault::error("TypeError: Incompatible or detached buffer")
+    Fault::Native(NativeError::Type, "Incompatible or detached buffer")
 }
 fn index(v: &V) -> Js<usize> {
     let n = v.number()?.trunc();
@@ -323,7 +323,7 @@ impl Runtime {
         }
         let Some((class, method)) = id.split_once(".prototype.") else {
             if !construct {
-                return Err(Fault::error("TypeError: Constructor requires new"));
+                return Err(Fault::Native(NativeError::Type, "Constructor requires new"));
             }
             if matches!(id, "ArrayBuffer" | "SharedArrayBuffer") {
                 let initial = index(&first)?;

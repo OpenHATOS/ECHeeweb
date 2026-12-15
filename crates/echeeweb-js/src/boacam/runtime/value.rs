@@ -25,6 +25,7 @@ pub(super) enum Value {
 #[derive(Debug)]
 pub(super) enum Fault {
     Throw(V),
+    Native(NativeError, &'static str),
     Return(V),
     Break(Option<Rc<str>>, V),
     Continue(Option<Rc<str>>, V),
@@ -44,6 +45,9 @@ impl Fault {
     }
     pub(super) fn exception(self) -> Exception {
         match self {
+            Self::Native(kind, msg) => {
+                Exception::new(ExceptionKind::Thrown, format!("{}: {msg}", kind.name()))
+            }
             Self::Throw(v) => Exception::new(ExceptionKind::Thrown, v.display()),
             Self::Limit(reason) => {
                 Exception::new(ExceptionKind::Limit, format!("Boacam limit: {reason}"))
@@ -54,9 +58,6 @@ impl Fault {
             ),
             _ => Exception::new(ExceptionKind::Engine, "Invalid Boacam execution state"),
         }
-    }
-    pub(super) fn error(msg: &str) -> Self {
-        Self::Throw(V::text(msg))
     }
     pub(super) fn fatal(&self) -> bool {
         matches!(self, Self::Unsupported(_) | Self::Internal | Self::Limit(_))
@@ -80,7 +81,7 @@ impl V {
         if let Self::Object(key) = self {
             Ok(*key)
         } else {
-            Err(Fault::error("TypeError: Expected object"))
+            Err(Fault::Native(NativeError::Type, "Expected object"))
         }
     }
     pub(super) fn text(s: &str) -> Self {
@@ -189,9 +190,12 @@ impl V {
                 }
             }
             Self::Symbol(_) => {
-                return Err(Fault::error("TypeError: Cannot convert symbol to number"));
+                return Err(Fault::Native(
+                    NativeError::Type,
+                    "Cannot convert symbol to number",
+                ));
             }
-            Self::Big(_) => return Err(Fault::error("TypeError: BigInt to Number")),
+            Self::Big(_) => return Err(Fault::Native(NativeError::Type, "BigInt to Number")),
             Self::Object(_) => return Err(Fault::Unsupported("object coercion")),
             _ => return Err(Fault::Internal),
         })
@@ -262,7 +266,10 @@ impl Runtime {
                 self.charge_text(units.len())?;
                 result.extend_from_slice(units);
             } else if matches!(value, V::Symbol(_)) {
-                return Err(Fault::error("TypeError: Cannot convert symbol to string"));
+                return Err(Fault::Native(
+                    NativeError::Type,
+                    "Cannot convert symbol to string",
+                ));
             } else if matches!(value, V::Object(_)) {
                 return Err(Fault::Unsupported("object coercion"));
             } else {
@@ -279,7 +286,7 @@ impl Runtime {
         }
         if op == "instanceof" {
             if !self.callable(b) {
-                return Err(Fault::error("TypeError: Not callable"));
+                return Err(Fault::Native(NativeError::Type, "Not callable"));
             }
             let V::Object(k) = a else {
                 return Ok(V::Bool(false));

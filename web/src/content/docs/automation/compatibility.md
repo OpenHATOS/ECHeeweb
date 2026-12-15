@@ -598,9 +598,10 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-This check runs 42 scripts in the same four modes as the interpreter check.
+This check runs 58 scripts in the same four modes as the interpreter check.
 It loads the original `compareArray.js` and `proxyTrapsHelper.js` files when a script specifies them.
-The 168 runs check selected operations on arrays, collections, symbols, objects, proxies, BigInt and DataView.
+The 232 runs check selected operations on arrays, collections, symbols, objects, proxies, errors, BigInt and buffers.
+Some scripts use `assert.throws` to check the constructor of the exception.
 The path in each row identifies the Test262 case under `test/built-ins`.
 
 ### Use the Boacam interpreter from Rust
@@ -671,6 +672,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | --- | --- | --- |
 | `Object`, `Reflect` | `descriptors_prototypes_and_reflection` | Descriptor flags, accessors, inheritance, key order, freeze and seal |
 | `Reflect.get`, `Reflect.set` | `explicit_reflect_receivers` | Accessors, inherited properties, receiver attributes and explicit undefined values |
+| `Error` and native error types | `javascript_error_objects` | Constructor identity, messages, causes, aggregate errors and explicit throw values |
 | `Proxy` | `proxy_traps_and_invariants`, `proxy_descriptor_presence_and_new_target` | Trap results, target restrictions, descriptor fields and constructor arguments |
 | `Proxy.revocable` | `proxy_lifetime_and_recursion` | Revocation during trap access, collection and the recursion limit |
 | `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |
