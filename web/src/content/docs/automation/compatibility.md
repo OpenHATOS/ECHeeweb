@@ -63,7 +63,7 @@ It checks selected harness files and test sources for `$262`, agents and realms.
 Cases that need `$262` or a specified `CanBlock` value get `fixture_failure`.
 The metadata parser accepts only part of the Test262 format.
 An unsupported metadata form has the outcome `fixture_failure`.
-The runner does not yet produce an aggregate or a complete provenance record.
+Use the [baseline collector](#check-the-boacam-baseline) to compare the fixed suite across runners.
 
 ## Run the shell suite
 
@@ -148,8 +148,9 @@ Do not change the schema ID on an old log.
 Run the tests again to get version 2 evidence.
 The input format now puts the binary hash in `runner.artifact_sha256` and the runner name in `runner.id`.
 
-The shell currently reports stages and outcomes. It leaves `observation` and `observation_sha256` null.
-Two tests can pass with different values or a different sequence of events.
+The shell reports protocol events and a Boolean completion flag.
+The observation and its digest stay null if the protocol fails or the runner cannot execute the case.
+The suite checks script assertions. It does not capture arbitrary return values.
 
 ### Typed observations
 
@@ -368,6 +369,87 @@ It checks for scroll movement, a visible heading and the URL fragment `#History`
 The preview scrolls to the heading but does not report the fragment.
 The command returns a nonzero exit code for this difference.
 See [issue #93](https://github.com/OpenHATOS/ECHeeweb/issues/93).
+
+## Check the Boacam baseline
+
+The **Boacam baseline** workflow runs on pull requests, pushes to `main` and manual requests.
+It checks the deterministic sample from [issue #84](https://github.com/OpenHATOS/ECHeeweb/issues/84).
+It does not test full ECMAScript conformance.
+
+Use a clean Linux x86-64 checkout.
+Install the tools from the browser fixture procedure and the live test procedure.
+Use a new temporary directory outside the checkout.
+
+```sh
+work=$(mktemp -d)
+python3 -m venv "$work/env"
+. "$work/env/bin/activate"
+python -m pip install -r xtask/compat/browser/requirements.txt
+python -B xtask/compat/acquire.py "$work/inputs"
+xvfb-run -a -s "-screen 0 1600x1100x24" \\
+  bash xtask/compat/collect.sh "$work/inputs" "$work/results"
+```
+
+The acquisition command downloads the pinned test sources, reference browsers, drivers and SpiderMonkey.
+The collector builds Boa, ECHeeweb and the validator from the checkout.
+It runs each shell and each browser mode three times.
+It uses local pages only.
+
+### Select the d8 evidence
+
+CI uses three recorded d8 repetitions in `xtask/compat/testdata/d8/`.
+The report marks these as `recorded`.
+CI does not download or execute a d8 binary.
+For a new run, [build the pinned d8 shell](#check-a-local-d8-build).
+Set `ECHEEWEB_D8` to its absolute path before you start the collector.
+Use a new output directory for each run.
+A failed d8 run does not switch to recorded evidence.
+
+Check the [d8 build record](https://github.com/OpenHATOS/ECHeeweb/issues/106#issuecomment-7716000082) and the binary hash in `input.json`.
+The recorded input includes the suite, pins, calibration scripts, flags and seed.
+The gate checks the file digests, the driver digest and the fixture identities.
+If those inputs change, make three new d8 repetitions.
+Review the changes to the logs and digests before you replace the test data.
+
+### Read the results
+
+1. Open `summary.md` or the workflow summary.
+2. Check the per-feature outcomes, calibration failures and binary hashes in `baseline.json`.
+3. Compare the case records and events in each runner's three logs.
+4. Check `measure.json` for the workload, build settings and each Boa sample.
+
+The pass rate divides passes by all selected variants for one repetition.
+The denominator includes fixture failures. A variant can have more than one feature.
+The sample has 12 Test262 paths, 18 Test262 variants and three additional cases.
+Each browser mode has 15 cases.
+The CI artifact keeps reports, input records, calibration results and logs for 30 days.
+Use the local output directory for fixture files and screenshots.
+
+The gate checks case order, fixture identity, typed observations, phases, outcomes, details and event order.
+A shell Boolean records whether the protocol reached `@@DONE`.
+It does not represent the return value of a script.
+A throw event records the stage and a digest of the constructor name if available.
+Browser observations use UTF-16 strings.
+The gate ignores duration and image encoding.
+The two WPT harness requests can arrive in either order after the document request.
+The logs keep the actual order.
+
+The reviewed digests in `xtask/compat/testdata/baseline.json` include known gaps.
+A changed result needs review even if a test starts to pass.
+Five d8 negative variants have no reliable phase.
+They remain fixture failures.
+[Issue #93](https://github.com/OpenHATOS/ECHeeweb/issues/93) tracks browser gaps.
+These results do not authorize release exceptions.
+
+The live section cites [the last separate site tests](https://github.com/OpenHATOS/ECHeeweb/issues/83#issuecomment-7722402152).
+It has no effect on the deterministic gate.
+Update `testdata/live.json` only from a reviewed live report.
+
+The Boa measurement starts three new processes with one fixed script.
+Elapsed time includes process startup, script execution and exit.
+Linux `wait4` supplies the peak resident memory in KiB for each process.
+Compare the medians only with the same workload, machine and build settings.
+Delete the temporary directory after review.
 
 ## Offline checks and reference pins
 

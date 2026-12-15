@@ -233,6 +233,7 @@ def read_run(folder, name, validator, rev):
     require(len(ids) == (21 if shell else 15), "unexpected suite size")
     inputs = sha(folder / "input.json")
     reports = []
+    run_ids = []
     require(
         sorted(p.name for p in folder.glob("rep-*.jsonl"))
         == [f"rep-{i}.jsonl" for i in REPS],
@@ -261,6 +262,11 @@ def read_run(folder, name, validator, rev):
         require(
             last["counts"] == Counter(r["outcome"] for r in rows), "incorrect totals"
         )
+        require(
+            first["run_id"] and first["run_id"] not in run_ids,
+            "duplicate or missing run ID",
+        )
+        run_ids.append(first["run_id"])
         current = normalize(rows, ids)
         if reports:
             require(
@@ -274,7 +280,7 @@ def read_run(folder, name, validator, rev):
                 reports[0][item["id"]]["fixture_sha256"] == item["fixture_sha256"],
                 "shell fixture mismatch",
             )
-    return cfg, reports[0], probes
+    return cfg, reports[0], probes, run_ids
 
 
 def coverage(rows):
@@ -322,7 +328,7 @@ def inventory(root, validator, revision):
                 "invalid d8 recording",
             )
             rev = read(folder / "input.json")["candidate_rev"]
-        cfg, rows, failed = read_run(folder, name, validator, rev)
+        cfg, rows, failed, run_ids = read_run(folder, name, validator, rev)
         configs[name] = cfg
         records[name] = rows
         key = (
@@ -340,6 +346,7 @@ def inventory(root, validator, revision):
             input_sha256=sha(folder / "input.json"),
             runner=cfg["runner"],
             failed_probes=failed,
+            run_ids=run_ids,
             log_sha256=[sha(folder / f"rep-{i}.jsonl") for i in REPS],
             gaps={
                 k: {"outcome": r["outcome"], "detail": r["detail"]}
@@ -364,6 +371,31 @@ def inventory(root, validator, revision):
         runs[name] = report
 
     errors = compare(records, expected)
+    # The general-purpose runners cannot infer where a user-supplied
+    # executable came from. The collector builds these exact workspace
+    # binaries before execution. Bind its source attribution to their hashes.
+    for runner, filename in (("boa", "compat-boa-shell"), ("echeeweb", "echeeweb")):
+        built = sha(ROOT / "target/debug" / filename)
+        for report in runs.values():
+            if report["runner"]["id"] == runner:
+                require(
+                    report["runner"]["artifact_sha256"] == built,
+                    "candidate executable changed",
+                )
+                report["workspace_build"] = {
+                    "revision": revision,
+                    "artifact_sha256": built,
+                    "profile": "dev",
+                    "rustc": subprocess.check_output(
+                        ["rustc", "--version"], text=True
+                    ).strip(),
+                    "features": ["compat-fixtures"] if runner == "echeeweb" else [],
+                }
+    for mode in MODES:
+        first = configs[f"chrome-{mode}"]
+        for browser in BROWSERS:
+            other = configs[f"{browser}-{mode}"]
+            require(first["files"] == other["files"], "browser fixture mismatch")
     for name in SHELLS:
         for field in ("selection", "paths", "calibration", "suite", "pins_toml"):
             require(
@@ -381,6 +413,19 @@ def inventory(root, validator, revision):
         metrics["executable"]["sha256"] == configs["boa"]["runner"]["artifact_sha256"],
         "Boa metric binary mismatch",
     )
+    require(
+        metrics["schema"] == "echeeweb.compat.boa-measure/1"
+        and metrics["workload"]["sha256"]
+        == hashlib.sha256(b"let x = 1 + 2;\n").hexdigest()
+        and [m["repetition"] for m in metrics["repetitions"]] == list(REPS),
+        "unexpected Boa workload",
+    )
+    for field in ("wall_time_ns", "peak_rss_kib"):
+        require(
+            metrics["median"][field]
+            == sorted(m[field] for m in metrics["repetitions"])[1],
+            "incorrect measurement median",
+        )
     require(
         len(metrics["repetitions"]) == 3
         and all(

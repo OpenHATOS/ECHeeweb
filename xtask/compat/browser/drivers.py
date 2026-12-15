@@ -270,6 +270,9 @@ class Window(Candidate):
 
     def type(self, text):
         self.focused("type", "--delay", 40, text)
+        # F8 shares the keyboard queue. Wait for the page thread to process
+        # the last key before a submit click can overtake it via the pointer.
+        self.capture()
 
     def keys(self, text):
         if text in ("\ue007", "\ue00c"):
