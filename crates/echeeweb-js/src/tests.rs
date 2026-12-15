@@ -384,3 +384,26 @@ fn boa_callback_cannot_start_boacam() {
         ExceptionKind::Reentrant
     );
 }
+
+#[test]
+fn debugger_can_run_another_realm_after_checkpoint() {
+    struct Probe(
+        RefCell<Realm>,
+        RefCell<Option<Result<ScriptValue, Exception>>>,
+    );
+    impl DebugHook for Probe {
+        fn event(&self, event: DebugEvent<'_>) {
+            if matches!(event, DebugEvent::CheckpointEnd { .. }) {
+                *self.1.borrow_mut() = Some(self.0.borrow_mut().evaluate_script("42"));
+            }
+        }
+    }
+    let mut outer = realm();
+    let hook = Rc::new(Probe(RefCell::new(realm()), RefCell::default()));
+    outer.set_debug_hook(Some(hook.clone()));
+    outer.evaluate_script("1").unwrap();
+    assert_eq!(
+        hook.1.borrow_mut().take().unwrap(),
+        Ok(ScriptValue::Number(42.))
+    );
+}

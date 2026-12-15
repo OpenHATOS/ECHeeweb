@@ -12,6 +12,18 @@ impl Runtime {
     /// Instantiate direct lexical declarations before the first statement.
     /// Var declarations in nested control flow belong to the function.
     pub(super) fn prepare(&mut self, f: &Frame, function: bool) -> Js<()> {
+        // A failed declaration batch publishes neither slots nor charges.
+        // Execution steps still count against the realm's work budget.
+        let before = self.stats;
+        let result = self.prepare_bindings(f, function);
+        if result.is_err() {
+            self.stats.entries = before.entries;
+            self.stats.text_units = before.text_units;
+        }
+        result
+    }
+
+    fn prepare_bindings(&mut self, f: &Frame, function: bool) -> Js<()> {
         let unit = &f.unit;
         let statements: Vec<_> = unit.blocks()[f.id as usize]
             .code
@@ -23,6 +35,7 @@ impl Runtime {
             .collect();
         let mut names = HashMap::new();
         let mut functions = Vec::new();
+        let mut selected = std::collections::HashSet::new();
         let mut work: Vec<_> = statements.iter().map(|&id| (id, true)).collect();
         while let Some((id, direct)) = work.pop() {
             self.tick()?;
@@ -46,7 +59,11 @@ impl Runtime {
                 )) if direct => {
                     let name = binding(unit, child(unit, id, 0)?)?;
                     names.insert(name.clone(), (!function, true));
-                    functions.push((name, id));
+                    // The work stack visits direct declarations in reverse
+                    // source order. Only the last function of each name wins.
+                    if selected.insert(name.clone()) {
+                        functions.push((name, id));
+                    }
                 }
                 Some((
                     Action::Function { .. } | Action::Arrow { .. } | Action::Class { .. },
@@ -88,8 +105,7 @@ impl Runtime {
         for (name, (lexical, mutable)) in names {
             let target = if lexical { f.env } else { f.var_env };
             if !self.environment(target)?.slots.contains_key(&name) {
-                self.charge_entry()?;
-                self.charge_text(name.encode_utf16().count())?;
+                self.charge_slot(&name)?;
                 pending.push((
                     target,
                     name,

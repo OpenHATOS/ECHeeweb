@@ -227,8 +227,10 @@ impl Runtime {
             next_collection: 64,
             calls: 0,
         };
+        engine
+            .global_property("globalThis".into(), V::Object(global))
+            .map_err(Fault::exception)?;
         for (name, value) in [
-            ("globalThis", V::Object(global)),
             ("undefined", V::Undefined),
             ("NaN", V::Number(f64::NAN)),
             ("Infinity", V::Number(f64::INFINITY)),
@@ -293,10 +295,11 @@ impl Runtime {
         self.stats.text_units += n;
         Ok(())
     }
-    fn charge_entry(&mut self) -> Js<()> {
+    fn charge_slot(&mut self, name: &str) -> Js<()> {
         if self.stats.entries >= self.limits.entries {
             return Err(Fault::Limit("binding and property slots"));
         }
+        self.charge_text(name.encode_utf16().count())?;
         self.stats.entries += 1;
         Ok(())
     }

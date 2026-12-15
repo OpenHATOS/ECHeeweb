@@ -302,7 +302,13 @@ impl Runtime {
         if f.phase == 0 {
             return f.eval(0, 1);
         }
-        let result = f.incoming.take().ok_or(Fault::Internal)?;
+        // TryStatement applies UpdateEmpty to abrupt completions too,
+        // including a break or continue saved across finally.
+        let result = f
+            .incoming
+            .take()
+            .ok_or(Fault::Internal)?
+            .map_err(|e| e.update_empty(&V::Undefined));
         if f.phase == 1
             && catch
             && let Err(Fault::Throw(value)) = &result

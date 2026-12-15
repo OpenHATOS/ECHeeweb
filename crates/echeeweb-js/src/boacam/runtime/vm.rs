@@ -233,7 +233,22 @@ impl Runtime {
                 if f.incoming.is_none() {
                     return Ok(Move::Enter(f.frame(*child)));
                 }
-                let v = f.take()?;
+                // An abrupt branch bypasses the normal UpdateEmpty
+                // instruction at the join. Apply its default on this edge.
+                let v = f.take().map_err(|e| {
+                    let code = &unit.blocks()[f.id as usize].code;
+                    if matches!(
+                        code.iter().rev().nth(1).map(|i| &i.op),
+                        Some(Op::Apply {
+                            operation: Operation::UpdateEmpty,
+                            ..
+                        })
+                    ) {
+                        e.update_empty(f.stack.last().unwrap_or(&V::Undefined))
+                    } else {
+                        e
+                    }
+                })?;
                 f.stack.push(if matches!(instruction.op, Op::Eval(_)) {
                     self.read(v)?
                 } else {
@@ -325,8 +340,7 @@ impl Runtime {
         lexical: bool,
     ) -> Js<()> {
         if !self.environment(key)?.slots.contains_key(&name) {
-            self.charge_entry()?;
-            self.charge_text(name.encode_utf16().count())?;
+            self.charge_slot(&name)?;
         }
         self.env_mut(key)?.slots.insert(
             name,
@@ -431,7 +445,7 @@ impl Runtime {
             _ => Err(Fault::Internal),
         }
     }
-    fn global_property(&mut self, name: Rc<str>, value: V) -> Js<()> {
+    pub(super) fn global_property(&mut self, name: Rc<str>, value: V) -> Js<()> {
         self.define(self.global, name.clone(), value, true, false)?;
         self.env_mut(self.global)?
             .slots
@@ -443,8 +457,7 @@ impl Runtime {
     pub(super) fn property(&mut self, key: Key, name: Rc<str>, value: V) -> Js<()> {
         if matches!(self.heap.get(key),Some(Cell::Object(map) | Cell::Function { properties:map,.. }) if !map.contains_key(&name))
         {
-            self.charge_entry()?;
-            self.charge_text(name.encode_utf16().count())?;
+            self.charge_slot(&name)?;
         }
         let Some(
             Cell::Object(map)

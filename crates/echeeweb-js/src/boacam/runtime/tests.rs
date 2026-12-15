@@ -501,3 +501,91 @@ fn full_heap_retries_collection_before_allocation() {
         Number(1.)
     );
 }
+
+#[test]
+fn abrupt_statements_supply_undefined() {
+    for stress in [false, true] {
+        for s in [
+            "while(true){42;try{break;}finally{}}",
+            "while(true){42;if(true)break;}",
+            "while(true){42;try{throw 0}catch{break}}",
+            "while(true){42;try{}finally{break}}",
+        ] {
+            assert_eq!(
+                runtime(stress).into_realm().evaluate_script(s).unwrap(),
+                Undefined,
+                "{s}"
+            );
+        }
+    }
+}
+
+#[test]
+fn quotas_only_charge_committed_declarations() {
+    let rt = Runtime::new(Limits {
+        entries: 5,
+        ..Limits::default()
+    })
+    .unwrap();
+    let m = rt.monitor();
+    let mut r = rt.into_realm();
+    assert_eq!(
+        r.evaluate_script("var a,b;").unwrap_err().kind(),
+        ExceptionKind::Limit
+    );
+    assert_eq!(m.stats().entries, 4);
+    r.evaluate_script("var c;").unwrap();
+    let mut rt = runtime(false);
+    rt.limits.text_units = rt.stats.text_units + 1;
+    rt.limits.entries = rt.stats.entries + 1;
+    let key = rt.alloc(Cell::Object(HashMap::new())).unwrap();
+    assert!(rt.property(key, "xx".into(), V::Null).is_err());
+    assert!(
+        rt.define(rt.global, "xx".into(), V::Null, true, false)
+            .is_err()
+    );
+    rt.property(key, "x".into(), V::Null).unwrap();
+}
+
+#[test]
+fn later_function_declaration_wins_with_room_for_one() {
+    let mut r = Runtime::new(Limits {
+        live_cells: 4,
+        ..Limits::default()
+    })
+    .unwrap()
+    .into_realm();
+    assert_eq!(
+        r.evaluate_script("function f(){} function f(){} typeof f")
+            .unwrap(),
+        ScriptValue::String("function".into())
+    );
+    assert_eq!(
+        runtime(true)
+            .into_realm()
+            .evaluate_script("function f(){return 1}function f(){return 2}f()")
+            .unwrap(),
+        Number(2.)
+    );
+}
+
+#[test]
+fn global_this_is_configurable_and_writable() {
+    for stress in [false, true] {
+        for source in [
+            "delete this.globalThis",
+            "globalThis=1;this.globalThis===1",
+            "let globalThis=1;globalThis===1",
+            "!delete this.undefined",
+        ] {
+            assert_eq!(
+                runtime(stress)
+                    .into_realm()
+                    .evaluate_script(source)
+                    .unwrap(),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

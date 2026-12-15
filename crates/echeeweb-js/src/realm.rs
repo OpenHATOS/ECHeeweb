@@ -271,13 +271,12 @@ impl Realm {
     /// HTML clean-up after running a script. The result of the script wins
     /// over the checkpoint, so that a microtask cannot change it.
     fn execute(&mut self, source: &str, retain: bool) -> Result<Completion, Exception> {
-        if ACTIVE.replace(true) {
+        if ACTIVE.get() {
             return Err(Exception::new(
                 ExceptionKind::Reentrant,
                 "Nested script task",
             ));
         }
-        let _scope = ScriptScope;
         self.drain();
         let outcome = self.run_steps(source, retain);
         self.drain();
@@ -293,9 +292,13 @@ impl Realm {
         }
         let hook = self.hook.clone();
         let mut engine = self.core.engine.borrow_mut();
-        let run = engine.run(source, retain, &mut || {
-            notify(&hook, DebugEvent::ScriptStart { source });
-        });
+        let run = {
+            ACTIVE.set(true);
+            let _scope = ScriptScope;
+            engine.run(source, retain, &mut || {
+                notify(&hook, DebugEvent::ScriptStart { source });
+            })
+        };
         let result = match run {
             Run::Refused(error) => return Err(error),
             Run::Ran(result) => result,
@@ -310,7 +313,11 @@ impl Realm {
             },
         );
         notify(&hook, DebugEvent::CheckpointStart);
-        let checkpoint = engine.checkpoint();
+        let checkpoint = {
+            ACTIVE.set(true);
+            let _scope = ScriptScope;
+            engine.checkpoint()
+        };
         notify(
             &hook,
             DebugEvent::CheckpointEnd {
