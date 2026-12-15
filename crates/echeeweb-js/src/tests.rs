@@ -4,7 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use crate::{DebugEvent, DebugHook, DomHost, Exception, ExceptionKind, Realm, ScriptValue};
 
-struct EmptyDocument;
+pub(crate) struct EmptyDocument;
 
 impl DomHost for EmptyDocument {
     fn location(&self) -> [String; 9] {

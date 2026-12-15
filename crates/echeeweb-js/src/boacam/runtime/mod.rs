@@ -1,0 +1,423 @@
+//! Opt-in classic-script interpreter. The browser host still selects Boa.
+//! The only execution entry point accepts an immutable, verified unit.
+mod control;
+mod functions;
+mod heap;
+mod value;
+mod vm;
+use super::{Bytecode, Error, Goal, Source, bytecode::*, compile};
+use crate::{
+    Exception, ExceptionKind, Realm, ScriptValue,
+    engine::{Completion, Engine, Run},
+    roots::{RootKey, Slots},
+};
+use heap::{Arena, Key, Trace};
+use std::{
+    collections::HashMap,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+use value::{Fault, Result as Js, Value as V};
+use vm::{Frame, Move};
+
+/// Per-realm fuel and allocation quotas. The wall clock applies per script.
+/// A host callback cooperates with cancellation and must return promptly.
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub instructions: usize,
+    pub calls: usize,
+    pub frames: usize,
+    pub loop_iterations: usize,
+    pub live_cells: usize,
+    pub roots: usize,
+    pub operands: usize,
+    /// Cumulative budget in UTF-16 units for input and generated texts.
+    pub text_units: usize,
+    /// Cumulative budget for binding and property slots.
+    pub entries: usize,
+    pub timeout: Duration,
+    pub stress_gc: bool,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            instructions: 1_000_000,
+            calls: 64,
+            frames: 2048,
+            loop_iterations: 10_000,
+            live_cells: 16384,
+            roots: 4096,
+            operands: 65536,
+            text_units: 4 * 1024 * 1024,
+            entries: 131072,
+            timeout: Duration::from_secs(10),
+            stress_gc: false,
+        }
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Cancellation(Arc<AtomicBool>);
+impl Cancellation {
+    /// Permanently stop the associated context at the next safe point.
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Stats {
+    pub steps: usize,
+    pub collections: usize,
+    pub reclaimed: usize,
+    pub live_cells: usize,
+    pub text_units: usize,
+    pub entries: usize,
+    pub peak_frames: usize,
+}
+#[derive(Clone, Default)]
+pub struct Monitor(Rc<std::cell::Cell<Stats>>);
+impl Monitor {
+    pub fn stats(&self) -> Stats {
+        self.0.get()
+    }
+}
+
+/// A host result can forward a live argument without converting its identity.
+pub enum Response {
+    Argument(usize),
+    Throw(usize),
+    Primitive(ScriptValue),
+}
+pub struct Callback<'a> {
+    heap: &'a mut Arena<Cell>,
+    args: &'a [V],
+    roots: Vec<Key>,
+    stats: &'a mut Stats,
+    cancellation: Cancellation,
+}
+impl Callback<'_> {
+    pub fn argument(&self, index: usize) -> Option<ScriptValue> {
+        self.args.get(index).map(V::snapshot)
+    }
+    pub fn cancelled(&self) -> bool {
+        self.cancellation.cancelled()
+    }
+    pub fn collect(&mut self) -> usize {
+        let freed = self.heap.collect(self.roots.iter().copied());
+        self.stats.collections += 1;
+        self.stats.reclaimed += freed;
+        freed
+    }
+}
+type Native = Box<dyn FnMut(&mut Callback<'_>) -> Response>;
+
+#[derive(Clone)]
+struct Slot {
+    value: V,
+    mutable: bool,
+    lexical: bool,
+}
+struct Environment {
+    outer: Option<Key>,
+    slots: HashMap<Rc<str>, Slot>,
+}
+enum Cell {
+    Environment(Environment),
+    Function {
+        unit: Rc<Bytecode>,
+        id: u32,
+        env: Key,
+        receiver: Option<V>,
+        properties: HashMap<Rc<str>, V>,
+    },
+    Object(HashMap<Rc<str>, V>),
+    Native(usize),
+}
+impl Trace for Cell {
+    fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        match self {
+            Cell::Environment(e) => {
+                if let Some(k) = e.outer {
+                    visit(k)
+                }
+                for s in e.slots.values() {
+                    s.value.trace(visit);
+                }
+            }
+            Cell::Function {
+                env,
+                receiver,
+                properties,
+                ..
+            } => {
+                for value in properties.values() {
+                    value.trace(visit)
+                }
+                visit(*env);
+                if let Some(v) = receiver {
+                    v.trace(visit);
+                }
+            }
+            Cell::Object(properties) => {
+                for v in properties.values() {
+                    v.trace(visit)
+                }
+            }
+            Cell::Native(_) => {}
+        }
+    }
+}
+
+/// Configure the experimental backend before installing it in a Realm.
+pub struct Runtime {
+    limits: Limits,
+    cancellation: Cancellation,
+    monitor: Monitor,
+    stats: Stats,
+    heap: Arena<Cell>,
+    roots: Slots<V>,
+    global: Key,
+    lexical: Key,
+    natives: Vec<Native>,
+    started: Instant,
+    next_collection: usize,
+    calls: usize,
+}
+impl Runtime {
+    pub fn new(limits: Limits) -> Result<Self, Exception> {
+        let mut heap = Arena::new(limits.live_cells);
+        let global = heap
+            .alloc(Cell::Environment(Environment {
+                outer: None,
+                slots: HashMap::new(),
+            }))
+            .ok_or_else(|| {
+                Exception::new(ExceptionKind::Limit, "No room for the global environment")
+            })?;
+        // Classic scripts share a declarative scope above the global object.
+        // Top-level let and const bindings are never properties of this.
+        let lexical = heap
+            .alloc(Cell::Environment(Environment {
+                outer: Some(global),
+                slots: HashMap::new(),
+            }))
+            .ok_or_else(|| {
+                Exception::new(ExceptionKind::Limit, "No room for global lexical bindings")
+            })?;
+        let mut engine = Self {
+            lexical,
+            limits,
+            global,
+            heap,
+            roots: Slots::new(),
+            cancellation: Cancellation::default(),
+            monitor: Monitor::default(),
+            stats: Stats::default(),
+            natives: Vec::new(),
+            started: Instant::now(),
+            next_collection: 64,
+            calls: 0,
+        };
+        for (name, value) in [
+            ("globalThis", V::Object(global)),
+            ("undefined", V::Undefined),
+            ("NaN", V::Number(f64::NAN)),
+            ("Infinity", V::Number(f64::INFINITY)),
+        ] {
+            engine
+                .define(global, name.into(), value, false, false)
+                .map_err(Fault::exception)?;
+        }
+        engine.publish();
+        Ok(engine)
+    }
+    pub fn cancellation(&self) -> Cancellation {
+        self.cancellation.clone()
+    }
+    pub fn monitor(&self) -> Monitor {
+        self.monitor.clone()
+    }
+    pub fn register(
+        &mut self,
+        name: &str,
+        callback: impl FnMut(&mut Callback<'_>) -> Response + 'static,
+    ) -> Result<(), Exception> {
+        if self
+            .environment(self.global)
+            .map_err(Fault::exception)?
+            .slots
+            .contains_key(name)
+        {
+            return Err(Exception::new(ExceptionKind::Engine, "Duplicate host name"));
+        }
+        self.charge_text(name.len()).map_err(Fault::exception)?;
+        let key = self
+            .alloc(Cell::Native(self.natives.len()))
+            .map_err(Fault::exception)?;
+        self.define(self.global, name.into(), V::Object(key), false, false)
+            .map_err(Fault::exception)?;
+        self.natives.push(Box::new(callback));
+        self.publish();
+        Ok(())
+    }
+    pub fn into_realm(self) -> Realm {
+        Realm::with_engine(Box::new(self))
+    }
+    fn publish(&mut self) {
+        self.stats.live_cells = self.heap.len();
+        self.monitor.0.set(self.stats);
+    }
+    fn alloc(&mut self, cell: Cell) -> Js<Key> {
+        self.heap.alloc(cell).ok_or(Fault::Limit("live cells"))
+    }
+    fn charge_text(&mut self, n: usize) -> Js<()> {
+        if n > self.limits.text_units.saturating_sub(self.stats.text_units) {
+            return Err(Fault::Limit("text units"));
+        }
+        self.stats.text_units += n;
+        Ok(())
+    }
+    fn charge_entry(&mut self) -> Js<()> {
+        if self.stats.entries >= self.limits.entries {
+            return Err(Fault::Limit("binding and property slots"));
+        }
+        self.stats.entries += 1;
+        Ok(())
+    }
+    fn interrupt(&self) -> Js<()> {
+        if self.cancellation.cancelled() {
+            return Err(Fault::Limit("cancelled"));
+        }
+        if self.started.elapsed() >= self.limits.timeout {
+            return Err(Fault::Limit("script time"));
+        }
+        Ok(())
+    }
+    fn tick(&mut self) -> Js<()> {
+        self.interrupt()?;
+        if self.stats.steps >= self.limits.instructions {
+            return Err(Fault::Limit("instructions"));
+        }
+        self.stats.steps += 1;
+        Ok(())
+    }
+    fn root_set(&self, frames: &[Frame]) -> Vec<Key> {
+        let mut keys = vec![self.lexical];
+        for value in self.roots.values() {
+            value.trace(&mut |k| keys.push(k));
+        }
+        for frame in frames {
+            frame.trace(&mut |k| keys.push(k));
+        }
+        keys
+    }
+    fn collect(&mut self, frames: &[Frame]) {
+        let roots = self.root_set(frames);
+        self.stats.reclaimed += self.heap.collect(roots);
+        self.stats.collections += 1;
+        self.next_collection = self
+            .heap
+            .len()
+            .saturating_mul(2)
+            .max(64)
+            .min(self.limits.live_cells);
+    }
+    fn execute(&mut self, source: &str) -> Result<Completion, Exception> {
+        self.started = Instant::now();
+        self.calls = 0;
+        self.interrupt().map_err(Fault::exception)?;
+        self.charge_text(source.encode_utf16().count())
+            .map_err(Fault::exception)?;
+        let input = Source::from_utf8(source.as_bytes())
+            .map_err(|e| Exception::new(ExceptionKind::InputTooLarge, e.to_string()))?;
+        let unit = compile(&input, Goal::Script).map_err(|e| match e {
+            Error::Syntax { message, .. } => Exception::new(ExceptionKind::Syntax, message),
+            Error::Limit { resource, .. } => Fault::Limit(resource).exception(),
+            _ => Exception::new(ExceptionKind::Engine, format!("{e:?}")),
+        })?;
+        let value = self.interpret(Rc::new(unit)).map_err(Fault::exception)?;
+        self.interrupt().map_err(Fault::exception)?;
+        let snapshot = value.snapshot();
+        let root = if matches!(snapshot, ScriptValue::Object | ScriptValue::String(_)) {
+            if self.roots.len() >= self.limits.roots {
+                return Err(Fault::Limit("root handles").exception());
+            }
+            Some(self.roots.insert(value))
+        } else {
+            None
+        };
+        Ok(Completion {
+            value: snapshot,
+            root,
+        })
+    }
+}
+
+// A host callback must not use a second realm to recurse on the native
+// stack and evade the frame and call limits of the first realm.
+thread_local! {
+    static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+struct ScriptScope;
+impl Drop for ScriptScope {
+    fn drop(&mut self) {
+        ACTIVE.set(false);
+    }
+}
+impl Engine for Runtime {
+    fn run(&mut self, source: &str, start: &mut dyn FnMut()) -> Run {
+        if ACTIVE.replace(true) {
+            return Run::Refused(Exception::new(
+                ExceptionKind::Reentrant,
+                "Nested script task",
+            ));
+        }
+        let _scope = ScriptScope;
+        if self.cancellation.cancelled() {
+            return Run::Refused(Fault::Limit("cancelled").exception());
+        }
+        if self.budget_remaining() == 0 {
+            return Run::Refused(Fault::Limit("instructions").exception());
+        }
+        start();
+        let result = self.execute(source);
+        self.collect(&[]);
+        self.publish();
+        Run::Ran(result)
+    }
+    fn checkpoint(&mut self) -> Result<(), Exception> {
+        Ok(())
+    }
+    fn budget_remaining(&self) -> usize {
+        self.limits.instructions.saturating_sub(self.stats.steps)
+    }
+    fn release(&mut self, key: RootKey) {
+        self.roots.remove(key);
+    }
+    fn rooted_count(&self) -> usize {
+        self.roots.len()
+    }
+    fn is_rooted(&self, key: RootKey) -> bool {
+        self.roots.get(key).is_some()
+    }
+    fn identical(&self, a: RootKey, b: RootKey) -> bool {
+        matches!((self.roots.get(a),self.roots.get(b)),(Some(x),Some(y)) if x==y)
+    }
+    fn evaluate_module(&mut self, _: &str) -> Result<ScriptValue, Exception> {
+        Err(Exception::new(
+            ExceptionKind::Unsupported,
+            "Boacam module evaluation requires a module loader",
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests;

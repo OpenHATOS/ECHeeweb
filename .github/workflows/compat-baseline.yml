@@ -79,6 +79,12 @@ jobs:
           ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_REPORT="$RUNNER_TEMP/results/frontend.tsv" \
             cargo test --locked -p xtask boacam_test262 -- --ignored --nocapture
 
+      - name: Run Boacam classic scripts under normal and stress collection
+        run: |
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_RUNTIME_REPORT="$RUNNER_TEMP/results/interpreter.tsv" \
+            cargo test --locked -p xtask boacam_interpreter -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/interpreter.tsv"
+
       - name: Publish the comparison
         if: always()
         run: |
@@ -99,6 +105,7 @@ jobs:
             ${{ runner.temp }}/results/baseline.json
             ${{ runner.temp }}/results/measure.json
             ${{ runner.temp }}/results/frontend.tsv
+            ${{ runner.temp }}/results/interpreter.tsv
             ${{ runner.temp }}/results/*/input.json
             ${{ runner.temp }}/results/*/capabilities.json
             ${{ runner.temp }}/results/*/rep-*.jsonl

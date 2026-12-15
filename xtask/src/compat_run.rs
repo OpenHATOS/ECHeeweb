@@ -1,6 +1,8 @@
 //! Bounded, offline shell characterization. Unsupported cases fail closed.
 #[cfg(test)]
 mod frontend;
+#[cfg(test)]
+mod interpreter;
 mod suite;
 use crate::compat;
 use crate::compat::hash;

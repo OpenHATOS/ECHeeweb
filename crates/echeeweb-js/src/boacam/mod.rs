@@ -1,7 +1,8 @@
-//! Boacam frontend. The page still executes scripts with the Boa adapter.
+//! Boacam frontend and opt-in interpreter. The page still executes scripts with the Boa adapter.
 //! No data borrowed from the parser arena escapes compilation.
 pub mod bytecode;
 mod emit;
+pub mod runtime;
 mod source;
 mod verify;
 pub use bytecode::Bytecode;

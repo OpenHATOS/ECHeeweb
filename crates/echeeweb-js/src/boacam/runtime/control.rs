@@ -1,0 +1,439 @@
+use super::*;
+use functions::binding;
+use oxc_ast::ast::VariableDeclarationKind as Kind;
+use vm::{action, child};
+
+impl Runtime {
+    pub(super) fn deferred(
+        &mut self,
+        f: &mut Frame,
+        frames: &[Frame],
+        a: &Action,
+        n: usize,
+    ) -> Js<Move> {
+        use Action::*;
+        match a {
+            Block | FunctionBody => {
+                if f.phase == 0 {
+                    let function = matches!(a, FunctionBody);
+                    if !function {
+                        f.env = self.extend(f.env)?;
+                    }
+                    self.prepare(f, function)?;
+                } else {
+                    let v = f.take()?;
+                    if v != V::Empty {
+                        f.last = v;
+                    }
+                    f.index += 1;
+                }
+                if f.index < n {
+                    f.eval(f.index, 1)
+                } else {
+                    f.result(f.last.clone())
+                }
+            }
+            Declare(kind) => self.declare(f, *kind, n),
+            Function {
+                declaration: true, ..
+            } => f.result(V::Empty),
+            Function { .. } | Arrow { .. } => {
+                let closure = self.closure(f, f.id, matches!(a, Arrow { .. }))?;
+                f.result(closure)
+            }
+            Call { optional } => self.call(f, frames, n, *optional),
+            Assign(op) => {
+                self.assignment(f, op.as_str(), op.to_binary_operator().map(|x| x.as_str()))
+            }
+            Update { operator, prefix } => {
+                if f.phase == 0 {
+                    return f.eval(0, 1);
+                }
+                let target = f.take()?;
+                let old = self.read(target.clone())?.number()?;
+                let new = if operator.as_str() == "++" {
+                    old + 1.0
+                } else {
+                    old - 1.0
+                };
+                self.write(&target, V::Number(new))?;
+                f.result(V::Number(if *prefix { new } else { old }))
+            }
+            UnaryReference(op) => {
+                if f.phase == 0 {
+                    return f.eval(0, 1);
+                }
+                let target = f.take()?;
+                let value = if op.as_str() == "typeof" {
+                    let name = if matches!(target, V::Ref { owner: None, .. }) {
+                        "undefined"
+                    } else {
+                        match self.read(target)? {
+                            V::Undefined => "undefined",
+                            V::Number(_) => "number",
+                            V::String(_) => "string",
+                            V::Bool(_) => "boolean",
+                            V::Object(k)
+                                if matches!(
+                                    self.heap.get(k),
+                                    Some(Cell::Function { .. } | Cell::Native(_))
+                                ) =>
+                            {
+                                "function"
+                            }
+                            _ => "object",
+                        }
+                    };
+                    V::text(name)
+                } else {
+                    let deleted = match target {
+                        V::Ref {
+                            owner: Some(k),
+                            name,
+                            ..
+                        } => match self.heap.get_mut(k) {
+                            Some(
+                                Cell::Object(props)
+                                | Cell::Function {
+                                    properties: props, ..
+                                },
+                            ) => {
+                                props.remove(&name);
+                                true
+                            }
+                            Some(Cell::Environment(_)) => false,
+                            _ => return Err(Fault::Internal),
+                        },
+                        _ => true,
+                    };
+                    V::Bool(deleted)
+                };
+                f.result(value)
+            }
+            While | DoWhile | For { .. } => self.iterate(f, a),
+            Break | Continue => {
+                let label = if n == 0 {
+                    None
+                } else {
+                    if f.phase == 0 {
+                        return f.eval(0, 1);
+                    }
+                    Some(f.take()?.display().into())
+                };
+                Err(if matches!(a, Break) {
+                    Fault::Break(label)
+                } else {
+                    Fault::Continue(label)
+                })
+            }
+            Label => match f.phase {
+                0 => f.eval(0, 1),
+                1 => {
+                    let label: Rc<str> = f.take()?.display().into();
+                    f.label = Some(label.clone());
+                    f.phase = 2;
+                    let mut inner = f.frame(f.arg(1)?);
+                    inner.label = Some(label);
+                    Ok(Move::Enter(inner))
+                }
+                _ => match f.take() {
+                    Err(Fault::Break(Some(name))) if Some(&name) == f.label.as_ref() => {
+                        f.result(V::Empty)
+                    }
+                    result => f.result(result?),
+                },
+            },
+            Try { catch, finally } => self.try_statement(f, *catch, *finally),
+            Template => {
+                if f.phase == 0 {
+                    f.last = V::text("");
+                } else {
+                    let item = self.read(f.take()?)?;
+                    f.last = self.concat(&f.last, &item)?;
+                    f.index += 1;
+                }
+                if f.index < n {
+                    f.eval(f.index, 1)
+                } else {
+                    f.result(f.last.clone())
+                }
+            }
+            Object | Array => self.object_literal(f, n, matches!(a, Array)),
+            Member {
+                private: false,
+                optional,
+                ..
+            } => match f.phase {
+                0 => f.eval(0, 1),
+                1 => {
+                    let owner = self.read(f.take()?)?;
+                    if *optional && owner.nullish() {
+                        return f.result(V::Undefined);
+                    }
+                    if owner.nullish() {
+                        return Err(Fault::error("TypeError: Nullish property access"));
+                    }
+                    f.stack.push(owner);
+                    f.eval(1, 2)
+                }
+                _ => {
+                    let name = self.read(f.take()?)?.display();
+                    match f.pop()? {
+                        V::Object(key) => f.result(V::Ref {
+                            owner: Some(key),
+                            member: true,
+                            name: name.into(),
+                            strict: f.strict(),
+                        }),
+                        V::String(s) if name == "length" => f.result(V::Number(s.len() as f64)),
+                        _ => Err(Fault::Unsupported("primitive property access")),
+                    }
+                }
+            },
+            Chain => {
+                if f.phase == 0 {
+                    return f.eval(0, 1);
+                }
+                let value = f.take()?;
+                f.result(value)
+            }
+            Debugger => f.result(V::Empty),
+            _ => Err(Fault::Unsupported("deferred operation")),
+        }
+    }
+
+    fn declare(&mut self, f: &mut Frame, kind: Kind, n: usize) -> Js<Move> {
+        if !matches!(kind, Kind::Let | Kind::Const | Kind::Var) {
+            return Err(Fault::Unsupported("resource declaration"));
+        }
+        let env = if kind.is_var() { f.var_env } else { f.env };
+        while f.index < n {
+            self.tick()?;
+            let decl = f.arg(f.index)?;
+            let name = binding(&f.unit, child(&f.unit, decl, 0)?)?;
+            let init = matches!(action(&f.unit, decl), Some((Action::Declarator, 2)));
+            if !self.environment(env)?.slots.contains_key(&name) {
+                self.define(
+                    env,
+                    name.clone(),
+                    V::Uninitialized,
+                    !kind.is_const(),
+                    !kind.is_var(),
+                )?;
+            }
+            if init && f.phase == 0 {
+                return f.enter(child(&f.unit, decl, 1)?, 1);
+            }
+            if init || !kind.is_var() {
+                let value = if init {
+                    self.read(f.take()?)?
+                } else {
+                    V::Undefined
+                };
+                let slot = self
+                    .env_mut(env)?
+                    .slots
+                    .get_mut(&name)
+                    .ok_or(Fault::Internal)?;
+                if !slot.mutable && slot.value != V::Uninitialized {
+                    return Err(Fault::error("TypeError: Read-only binding"));
+                }
+                slot.value = value;
+            }
+            f.index += 1;
+            f.phase = 0;
+        }
+        f.result(V::Empty)
+    }
+
+    fn assignment(&mut self, f: &mut Frame, op: &str, binary: Option<&str>) -> Js<Move> {
+        match f.phase {
+            0 => f.eval(0, 1),
+            1 => {
+                let target = f.take()?;
+                f.stack.push(target.clone());
+                if op != "=" {
+                    let old = self.read(target)?;
+                    if (op == "&&=" && !old.truth())
+                        || (op == "||=" && old.truth())
+                        || (op == "??=" && !old.nullish())
+                    {
+                        return f.result(old);
+                    }
+                    if binary.is_some() {
+                        f.stack.push(old);
+                    }
+                }
+                f.eval(1, 2)
+            }
+            _ => {
+                let mut value = self.read(f.take()?)?;
+                if let Some(operator) = binary {
+                    value = self.binary(operator, &f.pop()?, &value)?;
+                }
+                self.write(&f.pop()?, value.clone())?;
+                f.result(value)
+            }
+        }
+    }
+
+    fn try_statement(&mut self, f: &mut Frame, catch: bool, finally: bool) -> Js<Move> {
+        if f.phase == 0 {
+            return f.eval(0, 1);
+        }
+        let result = f.incoming.take().ok_or(Fault::Internal)?;
+        if f.phase == 1
+            && catch
+            && let Err(Fault::Throw(value)) = &result
+        {
+            let handler = f.arg(1)?;
+            let Some((Action::Catch, count)) = action(&f.unit, handler) else {
+                return Err(Fault::Internal);
+            };
+            let mut body = f.frame(child(&f.unit, handler, count - 1)?);
+            if count == 2 {
+                let param = child(&f.unit, handler, 0)?;
+                let name = binding(&f.unit, child(&f.unit, param, 0)?)?;
+                body.env = self.extend(f.env)?;
+                self.define(body.env, name, value.clone(), true, true)?;
+            }
+            f.phase = 2;
+            return Ok(Move::Enter(body));
+        }
+        let value = if f.phase == 3 {
+            result?;
+            f.pending.take().ok_or(Fault::Internal)??
+        } else if finally {
+            f.pending = Some(result);
+            return f.eval(1 + usize::from(catch), 3);
+        } else {
+            result?
+        };
+        f.result(if value == V::Empty {
+            V::Undefined
+        } else {
+            value
+        })
+    }
+
+    fn iterate(&mut self, f: &mut Frame, a: &Action) -> Js<Move> {
+        let (init, test, update, body) = match a {
+            Action::While => (false, Some(0), None, 1),
+            Action::DoWhile => (false, Some(1), None, 0),
+            Action::For { init, test, update } => {
+                let i = usize::from(*init);
+                let j = i + usize::from(*test);
+                (
+                    *init,
+                    test.then_some(i),
+                    update.then_some(j),
+                    j + usize::from(*update),
+                )
+            }
+            _ => return Err(Fault::Internal),
+        };
+        let lexical = init
+            && matches!(
+                action(&f.unit, f.arg(0)?),
+                Some((Action::Declare(Kind::Let | Kind::Const), _))
+            );
+        if f.phase == 0 {
+            f.last = V::Undefined;
+            if lexical {
+                f.env = self.extend(f.env)?;
+            }
+            if init {
+                return f.eval(0, 1);
+            }
+            if body == 0 {
+                return self.loop_body(f, body);
+            }
+        } else if f.phase == 2 {
+            if !self.read(f.take()?)?.truth() {
+                return f.result(f.last.clone());
+            }
+            return self.loop_body(f, body);
+        } else if f.phase == 3 {
+            match f.take() {
+                Err(Fault::Break(label)) if label.is_none() || label == f.label => {
+                    return f.result(f.last.clone());
+                }
+                Err(Fault::Continue(label)) if label.is_none() || label == f.label => {}
+                Err(e) => return Err(e),
+                Ok(v) if v != V::Empty => f.last = v,
+                _ => {}
+            }
+            if lexical {
+                let old = self.environment(f.env)?;
+                let outer = old.outer.ok_or(Fault::Internal)?;
+                let bindings = old.slots.clone();
+                f.env = self.extend(outer)?;
+                for (name, slot) in bindings {
+                    self.define(f.env, name, slot.value, slot.mutable, true)?;
+                }
+            }
+            if let Some(index) = update {
+                return f.eval(index, 4);
+            }
+        } else {
+            self.read(f.take()?)?;
+        }
+        if let Some(index) = test {
+            f.eval(index, 2)
+        } else {
+            self.loop_body(f, body)
+        }
+    }
+    fn loop_body(&self, f: &mut Frame, body: usize) -> Js<Move> {
+        if f.iterations >= self.limits.loop_iterations {
+            return Err(Fault::Limit("loop iterations"));
+        }
+        f.iterations += 1;
+        f.eval(body, 3)
+    }
+
+    fn object_literal(&mut self, f: &mut Frame, n: usize, array: bool) -> Js<Move> {
+        if f.phase == 0 {
+            f.last = V::Object(self.alloc(Cell::Object(HashMap::new()))?);
+        }
+        let V::Object(key) = f.last else {
+            return Err(Fault::Internal);
+        };
+        if f.phase == 1 {
+            let name = self.read(f.take()?)?;
+            f.stack.push(name);
+            return f.enter(child(&f.unit, f.arg(f.index)?, 1)?, 2);
+        }
+        if f.phase == 2 {
+            let value = self.read(f.take()?)?;
+            let name = if array {
+                f.index.to_string()
+            } else {
+                f.pop()?.display()
+            };
+            self.property(key, name.into(), value)?;
+            f.index += 1;
+        }
+        while f.index < n {
+            let item = f.arg(f.index)?;
+            if array {
+                if matches!(action(&f.unit, item), Some((Action::Hole, _))) {
+                    f.index += 1;
+                    continue;
+                }
+                return f.enter(item, 2);
+            }
+            if !matches!(
+                action(&f.unit, item),
+                Some((Action::Property { .. } | Action::ObjectMethod { .. }, 2))
+            ) {
+                return Err(Fault::Unsupported("object literal member"));
+            }
+            return f.enter(child(&f.unit, item, 0)?, 1);
+        }
+        if array {
+            self.property(key, "length".into(), V::Number(n as f64))?;
+        }
+        f.result(f.last.clone())
+    }
+}

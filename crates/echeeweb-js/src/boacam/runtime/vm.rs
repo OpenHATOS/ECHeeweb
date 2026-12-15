@@ -1,0 +1,408 @@
+//! The interpreter uses a vector of suspended block frames. JS calls,
+//! exception propagation and loops never recurse on the native stack.
+use super::*;
+
+#[expect(
+    clippy::large_enum_variant,
+    reason = "Move frames straight into the VM stack without a heap allocation per expression"
+)]
+pub(super) enum Move {
+    Next,
+    Enter(Frame),
+    Done(V),
+}
+
+pub(super) fn action(unit: &Bytecode, id: u32) -> Option<(&Action, usize)> {
+    let code = &unit.blocks().get(id as usize)?.code;
+    let op = &code.get(code.len().checked_sub(2)?)?.op;
+    if let Op::Apply {
+        operation: Operation::Deferred(action),
+        argc,
+    } = op
+    {
+        Some((action, *argc as usize))
+    } else {
+        None
+    }
+}
+pub(super) fn child(unit: &Bytecode, id: u32, index: usize) -> Js<u32> {
+    match unit
+        .blocks()
+        .get(id as usize)
+        .and_then(|b| b.code.get(index))
+        .map(|i| &i.op)
+    {
+        Some(Op::Closure(k)) => Ok(*k),
+        _ => Err(Fault::Internal),
+    }
+}
+pub(super) struct Frame {
+    pub unit: Rc<Bytecode>,
+    pub id: u32,
+    pub env: Key,
+    pub var_env: Key,
+    pub receiver: V,
+    pub pc: usize,
+    pub stack: Vec<V>,
+    pub incoming: Option<Js<V>>,
+    pub phase: usize,
+    pub index: usize,
+    pub iterations: usize,
+    pub pending: Option<Js<V>>,
+    pub last: V,
+    pub label: Option<Rc<str>>,
+}
+impl Trace for Frame {
+    fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        visit(self.env);
+        visit(self.var_env);
+        self.receiver.trace(visit);
+        self.last.trace(visit);
+        for v in &self.stack {
+            v.trace(visit);
+        }
+        for result in [&self.pending, &self.incoming].into_iter().flatten() {
+            if let Ok(v) | Err(Fault::Throw(v) | Fault::Return(v)) = result {
+                v.trace(visit);
+            }
+        }
+    }
+}
+impl Frame {
+    pub fn new(unit: Rc<Bytecode>, id: u32, env: Key, var_env: Key, receiver: V) -> Self {
+        Self {
+            unit,
+            id,
+            env,
+            var_env,
+            receiver,
+            pc: 0,
+            stack: Vec::new(),
+            incoming: None,
+            phase: 0,
+            index: 0,
+            iterations: 0,
+            pending: None,
+            last: V::Empty,
+            label: None,
+        }
+    }
+    pub fn strict(&self) -> bool {
+        self.unit.metadata().scopes[self.unit.blocks()[self.id as usize].scope].strict
+    }
+    pub fn arg(&self, i: usize) -> Js<u32> {
+        child(&self.unit, self.id, i)
+    }
+    pub fn frame(&self, id: u32) -> Self {
+        Self::new(
+            self.unit.clone(),
+            id,
+            self.env,
+            self.var_env,
+            self.receiver.clone(),
+        )
+    }
+    pub fn enter(&mut self, id: u32, phase: usize) -> Js<Move> {
+        self.phase = phase;
+        Ok(Move::Enter(self.frame(id)))
+    }
+    pub fn eval(&mut self, i: usize, phase: usize) -> Js<Move> {
+        self.enter(self.arg(i)?, phase)
+    }
+    pub fn take(&mut self) -> Js<V> {
+        self.incoming.take().ok_or(Fault::Internal)?
+    }
+    pub fn pop(&mut self) -> Js<V> {
+        self.stack.pop().ok_or(Fault::Internal)
+    }
+    pub fn result(&mut self, v: V) -> Js<Move> {
+        self.stack.clear();
+        self.stack.push(v);
+        self.pc += 1;
+        Ok(Move::Next)
+    }
+}
+
+impl Runtime {
+    pub(super) fn interpret(&mut self, unit: Rc<Bytecode>) -> Js<V> {
+        if self.limits.frames == 0 {
+            return Err(Fault::Limit("frames"));
+        }
+        let entry = Frame::new(unit, 0, self.lexical, self.global, V::Object(self.global));
+        self.prepare(&entry, true)?;
+        let mut frames = vec![entry];
+        let mut operands = 0usize;
+        loop {
+            self.tick()?;
+            self.stats.peak_frames = self.stats.peak_frames.max(frames.len());
+            if self.limits.stress_gc || self.heap.len() >= self.next_collection {
+                self.collect(&frames);
+            }
+            let mut f = frames.pop().ok_or(Fault::Internal)?;
+            operands -= f.stack.len();
+            let result = self.step(&mut f, &frames);
+            operands += f.stack.len();
+            if operands > self.limits.operands {
+                return Err(Fault::Limit("operands"));
+            }
+            match result {
+                Ok(Move::Next) => frames.push(f),
+                Ok(Move::Enter(next)) => {
+                    if frames.len() + 2 > self.limits.frames {
+                        return Err(Fault::Limit("frames"));
+                    }
+                    operands += next.stack.len();
+                    frames.push(f);
+                    frames.push(next);
+                }
+                end => {
+                    operands -= f.stack.len();
+                    let completion = match end {
+                        Ok(Move::Done(v)) => Ok(v),
+                        Err(fault) if fault.fatal() => return Err(fault),
+                        Err(e) => Err(e),
+                        _ => return Err(Fault::Internal),
+                    };
+                    if let Some(parent) = frames.last_mut() {
+                        parent.incoming = Some(completion);
+                    } else {
+                        return completion;
+                    }
+                }
+            }
+        }
+    }
+    fn step(&mut self, f: &mut Frame, frames: &[Frame]) -> Js<Move> {
+        let unit = f.unit.clone();
+        let instruction = unit.blocks()[f.id as usize]
+            .code
+            .get(f.pc)
+            .ok_or(Fault::Internal)?;
+        match &instruction.op {
+            Op::Constant(id) => f.stack.push(self.literal(&unit.constants()[*id as usize])?),
+            Op::Resolve(id) | Op::Store(id) => {
+                let name = &unit.names()[*id as usize].spelling;
+                let reference = self.resolve(f.env, name, f.strict())?;
+                if matches!(instruction.op, Op::Resolve(_)) {
+                    f.stack.push(reference);
+                } else {
+                    self.write(&reference, f.stack.last().ok_or(Fault::Internal)?.clone())?;
+                }
+            }
+            Op::Eval(child) | Op::Forward(child) => {
+                if f.incoming.is_none() {
+                    return Ok(Move::Enter(f.frame(*child)));
+                }
+                let v = f.take()?;
+                f.stack.push(if matches!(instruction.op, Op::Eval(_)) {
+                    self.read(v)?
+                } else {
+                    v
+                });
+            }
+            // Closure operands are immutable block IDs in the verified
+            // instruction prefix. Deferred consumers index that slice.
+            Op::Closure(_) => {}
+            Op::Apply { operation, argc } => {
+                let value = match operation {
+                    Operation::Deferred(a) => return self.deferred(f, frames, a, *argc as usize),
+                    Operation::This => f.receiver.clone(),
+                    Operation::FunctionReturn => return Err(Fault::Return(self.read(f.pop()?)?)),
+                    Operation::ReferenceError => {
+                        return Err(Fault::error("ReferenceError: Invalid assignment target"));
+                    }
+                    Operation::Unary(op) => f.pop()?.unary(op.as_str())?,
+                    Operation::Add | Operation::Binary(_) => {
+                        let b = f.pop()?;
+                        let a = f.pop()?;
+                        let op = if let Operation::Binary(op) = operation {
+                            op.as_str()
+                        } else {
+                            "+"
+                        };
+                        self.binary(op, &a, &b)?
+                    }
+                    Operation::UpdateEmpty => {
+                        let next = f.pop()?;
+                        let prev = f.pop()?;
+                        if next == V::Empty { prev } else { next }
+                    }
+                    Operation::NewTarget => V::Undefined,
+                    _ => return Err(Fault::Unsupported("super or import.meta")),
+                };
+                f.stack.push(value);
+            }
+            Op::Pop => {
+                f.pop()?;
+            }
+            Op::Dup => f.stack.push(f.stack.last().ok_or(Fault::Internal)?.clone()),
+            Op::Jump(pc) => {
+                f.pc = *pc as usize;
+                return Ok(Move::Next);
+            }
+            Op::JumpIfTrue(pc) | Op::JumpIfFalse(pc) | Op::JumpIfNotNullish(pc) => {
+                let cond = f.pop()?;
+                let taken = match instruction.op {
+                    Op::JumpIfTrue(_) => cond.truth(),
+                    Op::JumpIfFalse(_) => !cond.truth(),
+                    _ => !cond.nullish(),
+                };
+                if taken {
+                    f.pc = *pc as usize;
+                    return Ok(Move::Next);
+                }
+            }
+            Op::Return => return Ok(Move::Done(f.pop()?)),
+            Op::Throw => return Err(Fault::Throw(self.read(f.pop()?)?)),
+        }
+        f.pc += 1;
+        Ok(Move::Next)
+    }
+    pub(super) fn environment(&self, key: Key) -> Js<&Environment> {
+        match self.heap.get(key) {
+            Some(Cell::Environment(e)) => Ok(e),
+            _ => Err(Fault::Internal),
+        }
+    }
+    pub(super) fn env_mut(&mut self, key: Key) -> Js<&mut Environment> {
+        match self.heap.get_mut(key) {
+            Some(Cell::Environment(e)) => Ok(e),
+            _ => Err(Fault::Internal),
+        }
+    }
+    pub(super) fn extend(&mut self, parent: Key) -> Js<Key> {
+        self.alloc(Cell::Environment(Environment {
+            outer: Some(parent),
+            slots: HashMap::new(),
+        }))
+    }
+    pub(super) fn define(
+        &mut self,
+        key: Key,
+        name: Rc<str>,
+        value: V,
+        mutable: bool,
+        lexical: bool,
+    ) -> Js<()> {
+        if !self.environment(key)?.slots.contains_key(&name) {
+            self.charge_entry()?;
+            self.charge_text(name.len())?;
+        }
+        self.env_mut(key)?.slots.insert(
+            name,
+            Slot {
+                value,
+                mutable,
+                lexical,
+            },
+        );
+        Ok(())
+    }
+    pub(super) fn resolve(&self, env: Key, name: &str, strict: bool) -> Js<V> {
+        let mut owner = Some(env);
+        while let Some(key) = owner {
+            let e = self.environment(key)?;
+            if e.slots.contains_key(name) {
+                break;
+            }
+            owner = e.outer;
+        }
+        Ok(V::Ref {
+            owner,
+            member: false,
+            name: name.into(),
+            strict,
+        })
+    }
+    pub(super) fn read(&self, value: V) -> Js<V> {
+        let V::Ref { owner, name, .. } = value else {
+            return Ok(value);
+        };
+        let key = owner.ok_or_else(|| Fault::error("ReferenceError: Unknown name"))?;
+        match self.heap.get(key) {
+            Some(Cell::Environment(e)) => {
+                let Some(slot) = e.slots.get(&name) else {
+                    return if key == self.global {
+                        Ok(V::Undefined)
+                    } else {
+                        Err(Fault::Internal)
+                    };
+                };
+                let v = &slot.value;
+                if *v == V::Uninitialized {
+                    return Err(Fault::error("ReferenceError: Uninitialized binding"));
+                }
+                Ok(v.clone())
+            }
+            Some(
+                Cell::Object(map)
+                | Cell::Function {
+                    properties: map, ..
+                },
+            ) => Ok(map.get(&name).cloned().unwrap_or(V::Undefined)),
+            Some(Cell::Native(_)) => Err(Fault::Unsupported("function properties")),
+            _ => Err(Fault::Internal),
+        }
+    }
+    pub(super) fn write(&mut self, reference: &V, value: V) -> Js<()> {
+        let V::Ref {
+            owner,
+            name,
+            strict,
+            ..
+        } = reference
+        else {
+            return Err(Fault::error("ReferenceError: Invalid assignment"));
+        };
+        let Some(key) = *owner else {
+            if *strict {
+                return Err(Fault::error("ReferenceError: Unknown name"));
+            }
+            return self.define(self.global, name.clone(), value, true, false);
+        };
+        match self.heap.get_mut(key) {
+            Some(Cell::Environment(e)) => {
+                let Some(slot) = e.slots.get_mut(name) else {
+                    return if key == self.global {
+                        self.define(key, name.clone(), value, true, false)
+                    } else {
+                        Err(Fault::Internal)
+                    };
+                };
+                if slot.value == V::Uninitialized {
+                    return Err(Fault::error("ReferenceError: Uninitialized binding"));
+                }
+                if !slot.mutable {
+                    if slot.lexical || *strict {
+                        return Err(Fault::error("TypeError: Read-only binding"));
+                    }
+                    return Ok(());
+                }
+                slot.value = value;
+                Ok(())
+            }
+            Some(Cell::Object(_) | Cell::Function { .. }) => {
+                self.property(key, name.clone(), value)
+            }
+            _ => Err(Fault::Internal),
+        }
+    }
+    pub(super) fn property(&mut self, key: Key, name: Rc<str>, value: V) -> Js<()> {
+        if matches!(self.heap.get(key),Some(Cell::Object(map) | Cell::Function { properties:map,.. }) if !map.contains_key(&name))
+        {
+            self.charge_entry()?;
+            self.charge_text(name.len())?;
+        }
+        let Some(
+            Cell::Object(map)
+            | Cell::Function {
+                properties: map, ..
+            },
+        ) = self.heap.get_mut(key)
+        else {
+            return Err(Fault::Internal);
+        };
+        map.insert(name, value);
+        Ok(())
+    }
+}
