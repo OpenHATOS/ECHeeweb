@@ -5,7 +5,7 @@ sidebar:
 ---
 
 Issue #80 defines the offline data contract. Issue #81 adds the shell suite.
-Reference acquisition, result publication and CI integration are not yet implemented.
+The Boacam baseline workflow acquires the reference tools and publishes the results as a CI artifact.
 Normal builds and the pin check do not access the network.
 
 The experimental `compat-boa-shell` package can execute one local script or module.
@@ -502,6 +502,37 @@ the manifest is a local observation, independently matched by another download.
 Compare future downloads with a reviewed observation before trusting them. Do
 the same for its matching driver. A hash alone does not authenticate the first
 download.
+
+### Check the Boacam frontend
+
+Use a clean Test262 checkout at the revision in `xtask/compat/pins.toml`.
+Set the output path to a new file.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_REPORT="$PWD/frontend.tsv" \
+  cargo test --locked -p xtask boacam_test262 -- --ignored --nocapture
+```
+
+The baseline workflow saves `frontend.tsv` with the CI artifact.
+The report lists each excluded path with the first unsupported tag.
+For each selected variant, it gives the result, path, goal, strict flag, expected parse failure and diagnostic.
+The last row gives the revision and totals.
+The current pin selects 24,470 paths and excludes 29,523.
+The 45,776 variants include 3,824 expected syntax errors.
+A resolution or runtime error still requires a successful parse.
+A resource limit always fails the check.
+
+The Rust module `echeeweb_js::boacam` uses the Oxc lexer, parser and semantic checks.
+It records scopes, bindings, references and token spans in UTF-16 code units.
+Use the original source units for literal values that contain isolated surrogates.
+The parser sees a replacement character for each isolated surrogate.
+The frontend records legacy call targets for a runtime error in non-strict scripts.
+It does not execute code or load modules. The browser still uses Boa.
+
+The frontend accepts up to 4,194,304 UTF-16 code units.
+It checks raw delimiter depth and work before it calls the parser.
+Text in a comment or a literal can also reach a limit.
+The browser script limit stays the same.
 
 ### Check a local d8 build
 
