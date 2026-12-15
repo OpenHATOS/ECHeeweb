@@ -4,6 +4,7 @@ use super::*;
 use buffer::{Element, Numeric};
 use builtin::arg;
 use object::Kind;
+mod atomics;
 
 #[derive(Debug)]
 pub(super) struct Storage {
@@ -318,7 +319,31 @@ impl Runtime {
         }
         let e = element(id).ok_or_else(incompatible)?;
         let values = if let V::Object(key) = first {
-            Some(self.list(key)?)
+            if self.view(key).is_ok_and(|v| v.element.is_some()) {
+                let source = self.view(key)?;
+                source
+                    .span(self.storage(source.buffer)?)
+                    .ok_or_else(incompatible)?;
+                if matches!(e, Element::BigInt64 | Element::BigUint64)
+                    != matches!(source.element, Some(Element::BigInt64 | Element::BigUint64))
+                {
+                    return Err(incompatible());
+                }
+                Some(self.list(key)?)
+            } else if let Some(iter) = self.optional_iterator(first.clone())? {
+                let mut items = Vec::new();
+                while let Some(item) = self.advance(&iter)? {
+                    self.tick()?;
+                    if items.len() >= self.limits.operands {
+                        return Err(Fault::Limit("typed array items"));
+                    }
+                    item.trace(&mut |key| self.temporary.push(key));
+                    items.push(item);
+                }
+                Some(items)
+            } else {
+                Some(self.list(key)?)
+            }
         } else {
             None
         };
@@ -421,6 +446,29 @@ impl Runtime {
                 .ok_or_else(incompatible)?
                 / e.width();
             return match method {
+                "fill" => {
+                    let value = numeric(e, &self.primitive(first, "number")?)?;
+                    let start = relative(&self.primitive(second, "number")?, count)?;
+                    let end = match arg(args, 2) {
+                        V::Undefined => count,
+                        v => relative(&self.primitive(v, "number")?, count)?,
+                    };
+                    let current = view
+                        .span(self.storage(view.buffer)?)
+                        .ok_or_else(incompatible)?
+                        / e.width();
+                    for i in start..end.min(current) {
+                        self.tick()?;
+                        e.write(
+                            &mut self.storage_mut(view.buffer)?.bytes,
+                            view.start + i * e.width(),
+                            true,
+                            value,
+                        )
+                        .ok_or(Fault::Internal)?;
+                    }
+                    Ok(this)
+                }
                 "set" => {
                     let start = index(&second)?;
                     let values = self.list(first.key()?)?;

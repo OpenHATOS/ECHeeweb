@@ -598,14 +598,17 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-This check runs 636 scripts with normal and stress collection.
+This check runs 878 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts and eight iterator scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
-It accepts `compareArray.js`, `compareIterator.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js` and `propertyHelper.js`.
-The 2,524 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+It accepts `compareArray.js`, `compareIterator.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
+The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
+The 3,492 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
+The suite includes 242 of the 389 pinned Atomics scripts.
+The other scripts need extra agents, asynchronous jobs, blocking waits, immutable buffers or a host function to detach a buffer.
 Some scripts use `assert.throws` to check the constructor of the exception.
 The path in each row identifies the Test262 case under `test/built-ins`.
 The report includes the text budget and the cumulative use of UTF-16 units.
@@ -667,7 +670,7 @@ Cancellation remains in effect for that realm. A script cannot catch a limit err
 These limits do not set a memory limit for the browser process.
 
 The interpreter supports ordinary and rest parameters, closures, data properties, loops, `switch` and exception handlers.
-It supports synchronous `for…of`, `for…in` and object parameters with static property names.
+It supports synchronous `for…of`, `for…in` and object patterns with static property names in parameters and declarations.
 Use `Function.prototype.bind` to set a receiver and initial arguments.
 Global object properties support descriptors. Top-level `let` and `const` bindings stay separate.
 The object model and built-ins are incomplete.
@@ -751,6 +754,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry` | `weak_keys_and_finalizers_across_jobs` | Key lifetime, cycles, callback timing and cancellation |
 | `BigInt` | `bigint_semantics` | Arithmetic, conversions, signed and unsigned truncation, errors |
 | `ArrayBuffer`, `DataView`, typed arrays | `typed_arrays_and_data_views` | Byte order, alignment, shared storage, copies, overlap and bounds |
+| `Atomics` | `atomic_operations_revalidate_after_callbacks_and_wrap_at_element_width` | Changes to buffers during conversion, integer overflow, offsets, nested updates and immediate wait results |
+| Typed array constructors and `fill` | `typed_array_sources_and_object_bindings` | Custom iterators, input types, buffer size changes, object patterns and numeric conversion |
 | Typed array indices | `typed_index_descriptors` | Property flags, key order, invalid indices, inherited writes and changes to buffer size |
 | Object conversion | `primitive_conversion_order` | Conversion order for operators, keys and template strings |
 | Resizable and shared buffers | `buffer_growth_detachment_and_limits` | Growth, transfer, view lengths and the byte limit |
@@ -760,6 +765,13 @@ Normalization and case conversion preserve lone surrogates. The `toWellFormed()`
 The locked ICU4X 2.4.0 normalization, case and property data use Unicode 18.0.0 and CLDR 49.0.0.
 Case conversion uses the first requested language tag or the root locale (`und`) by default.
 The Unicode transformation tests do not cover the full `Intl` API.
+
+Boacam supports `Atomics` operations on integer typed arrays in one interpreter agent.
+These operations exclude `Uint8ClampedArray`. The interpreter checks the buffer again after argument conversion before it reads or writes an element.
+The agent has exclusive access to its buffers. Other agents cannot share this storage yet.
+The main agent rejects `Atomics.wait` with a `TypeError`. There are no waiters, so `Atomics.notify` returns zero after validation.
+The `Atomics.waitAsync` method returns an immediate result for a value mismatch or an expired timeout.
+A wait that needs a promise gives an unsupported operation error.
 
 A subarray shares the storage of its source. A slice has a separate copy.
 The collector keeps the buffer alive while a live view refers to it.

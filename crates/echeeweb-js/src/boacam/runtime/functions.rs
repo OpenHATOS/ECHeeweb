@@ -47,8 +47,9 @@ impl Runtime {
                     for i in 0..n {
                         self.tick()?;
                         let decl = child(unit, id, i)?;
-                        let name = binding(unit, child(unit, decl, 0)?)?;
-                        names.insert(name, (!kind.is_var(), !kind.is_const()));
+                        for name in self.pattern_names(unit, child(unit, decl, 0)?)? {
+                            names.insert(name, (!kind.is_var(), !kind.is_const()));
+                        }
                     }
                 }
                 Some((
@@ -547,7 +548,9 @@ impl Runtime {
                     let value = args.get(i).cloned().unwrap_or(V::Undefined);
                     if matches!(action(&unit, pattern), Some((Action::ObjectPattern, _))) {
                         pattern_parameters = true;
-                        self.object_parameter(env, &unit, pattern, value)?;
+                        self.bind_object(&unit, pattern, value, |rt, name, v| {
+                            rt.define(env, name, v, true, false)
+                        })?;
                         continue;
                     }
                     (binding(&unit, pattern)?, value)
@@ -624,12 +627,47 @@ impl Runtime {
 }
 
 impl Runtime {
-    fn object_parameter(&mut self, env: Key, unit: &Bytecode, pattern: u32, value: V) -> Js<()> {
+    pub(super) fn pattern_names(&mut self, unit: &Bytecode, pattern: u32) -> Js<Vec<Rc<str>>> {
+        let mut work = vec![pattern];
+        let mut names = Vec::new();
+        while let Some(id) = work.pop() {
+            if let Some((Action::ObjectPattern, count)) = action(unit, id) {
+                for i in (0..count).rev() {
+                    self.tick()?;
+                    let prop = child(unit, id, i)?;
+                    if !matches!(
+                        action(unit, prop),
+                        Some((
+                            Action::BindingProperty {
+                                computed: false,
+                                ..
+                            },
+                            2
+                        ))
+                    ) {
+                        return Err(Fault::Unsupported("computed or rest binding property"));
+                    }
+                    work.push(child(unit, prop, 1)?);
+                }
+            } else {
+                names.push(binding(unit, id)?);
+            }
+        }
+        Ok(names)
+    }
+    pub(super) fn bind_object(
+        &mut self,
+        unit: &Bytecode,
+        pattern: u32,
+        value: V,
+        mut initialize: impl FnMut(&mut Self, Rc<str>, V) -> Js<()>,
+    ) -> Js<()> {
+        value.trace(&mut |k| self.temporary.push(k));
         let mut work = vec![(pattern, value, 0)];
         while let Some((id, receiver, index)) = work.pop() {
             self.tick()?;
             if receiver.nullish() {
-                return Err(Fault::Native(NativeError::Type, "Nullish object parameter"));
+                return Err(Fault::Native(NativeError::Type, "Nullish object binding"));
             }
             let Some((Action::ObjectPattern, count)) = action(unit, id) else {
                 return Err(Fault::Internal);
@@ -645,11 +683,11 @@ impl Runtime {
                 2,
             )) = action(unit, prop)
             else {
-                return Err(Fault::Unsupported("computed or rest parameter property"));
+                return Err(Fault::Unsupported("computed or rest binding property"));
             };
             let name = child(unit, prop, 0)?;
             let Op::Constant(slot) = unit.blocks()[name as usize].code[0].op else {
-                return Err(Fault::Unsupported("parameter property name"));
+                return Err(Fault::Unsupported("binding property name"));
             };
             let name = self
                 .literal(&unit.constants()[slot as usize])?
@@ -662,7 +700,7 @@ impl Runtime {
                 v.trace(&mut |k| self.temporary.push(k));
                 work.push((target, v, 0));
             } else {
-                self.define(env, binding(unit, target)?, v, true, false)?;
+                initialize(self, binding(unit, target)?, v)?;
             }
         }
         Ok(())

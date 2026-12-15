@@ -44,8 +44,22 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("BigInt64Array", "BigInt64Array.prototype", 3),
     ("BigUint64Array", "BigUint64Array.prototype", 3),
 ];
-const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON"];
+const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics"];
 const METHODS: &[(&str, usize)] = &[
+    ("Atomics.add", 3),
+    ("Atomics.and", 3),
+    ("Atomics.compareExchange", 4),
+    ("Atomics.exchange", 3),
+    ("Atomics.isLockFree", 1),
+    ("Atomics.load", 2),
+    ("Atomics.notify", 3),
+    ("Atomics.or", 3),
+    ("Atomics.pause", 0),
+    ("Atomics.store", 3),
+    ("Atomics.sub", 3),
+    ("Atomics.wait", 4),
+    ("Atomics.waitAsync", 4),
+    ("Atomics.xor", 3),
     ("JSON.parse", 2),
     ("JSON.stringify", 3),
     ("JSON.rawJSON", 1),
@@ -214,6 +228,7 @@ const METHODS: &[(&str, usize)] = &[
     ("SharedArrayBuffer.prototype.grow", 1),
     ("SharedArrayBuffer.prototype.slice", 2),
     ("TypedArray.prototype.set", 1),
+    ("TypedArray.prototype.fill", 1),
     ("TypedArray.prototype.subarray", 2),
     ("TypedArray.prototype.slice", 2),
     ("TypedArray.prototype.at", 1),
@@ -478,6 +493,10 @@ impl Runtime {
         }
         let proxy = self.install_function("Proxy", "Proxy", 2)?;
         self.install_global("Proxy", proxy)?;
+        for name in ["isFinite", "isNaN"] {
+            let k = self.install_function(name, name, 1)?;
+            self.install_global(name, k)?;
+        }
         for &name in NAMESPACES {
             let k = self.install_cell(name, JsObject::new(Some(root), ObjectKind::Ordinary))?;
             self.install_global(name, k)?;
@@ -509,18 +528,20 @@ impl Runtime {
             self.install_cell(id, proto)?;
         }
         self.install_math()?;
-        let json = self.intrinsic("JSON")?;
-        let key = self.symbols.well_known("toStringTag")?;
-        let field: Rc<str> = key.symbol_name().into();
-        let obj = self.object_mut(json)?;
-        obj.symbols.insert(field.clone(), key);
-        obj.insert(
-            field,
-            Property {
-                configurable: true,
-                ..Property::fixed(V::text("JSON"))
-            },
-        );
+        for name in ["JSON", "Atomics"] {
+            let namespace = self.intrinsic(name)?;
+            let key = self.symbols.well_known("toStringTag")?;
+            let field: Rc<str> = key.symbol_name().into();
+            let obj = self.object_mut(namespace)?;
+            obj.symbols.insert(field.clone(), key);
+            obj.insert(
+                field,
+                Property {
+                    configurable: true,
+                    ..Property::fixed(V::text(name))
+                },
+            );
+        }
         let date = self.intrinsic("Date.prototype")?;
         let symbol = self.symbols.well_known("toPrimitive")?;
         let func = self.install_function("Date.primitive", "[Symbol.toPrimitive]", 1)?;
@@ -638,6 +659,9 @@ impl Runtime {
         if matches!(id.split('.').next(), Some("String" | "Boolean" | "Number")) {
             return self.primitive_builtin(id, this, args, new_target);
         }
+        if let Some(method) = id.strip_prefix("Atomics.") {
+            return self.atomics_builtin(method, args);
+        }
         if let Some(method) = id.strip_prefix("JSON.") {
             return self.json_builtin(method, args);
         }
@@ -684,6 +708,14 @@ impl Runtime {
         if id.starts_with("Array.prototype.") || id == "Array.from" {
             return self.array_builtin(id, this, args);
         }
+        if matches!(id, "isFinite" | "isNaN") {
+            let n = self.primitive(arg(args, 0), "number")?.number()?;
+            return Ok(V::Bool(if id == "isFinite" {
+                n.is_finite()
+            } else {
+                n.is_nan()
+            }));
+        }
         if id.starts_with("BigInt") {
             let this = match this {
                 V::Object(k) => match &self.object(k)?.kind {
@@ -692,7 +724,7 @@ impl Runtime {
                 },
                 _ => this,
             };
-            return bigint::builtin(id, this, args);
+            return bigint::builtin(self, id, this, args);
         }
         let first = arg(args, 0);
         match id {

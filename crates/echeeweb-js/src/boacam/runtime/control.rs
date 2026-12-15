@@ -216,16 +216,20 @@ impl Runtime {
         while f.index < n {
             self.tick()?;
             let decl = f.arg(f.index)?;
-            let name = binding(&f.unit, child(&f.unit, decl, 0)?)?;
+            let pattern = child(&f.unit, decl, 0)?;
             let init = matches!(action(&f.unit, decl), Some((Action::Declarator, 2)));
-            if env != self.global && !self.environment(env)?.slots.contains_key(&name) {
-                self.define(
-                    env,
-                    name.clone(),
-                    V::Uninitialized,
-                    !kind.is_const(),
-                    !kind.is_var(),
-                )?;
+            if f.phase == 0 && env != self.global {
+                for name in self.pattern_names(&f.unit, pattern)? {
+                    if !self.environment(env)?.slots.contains_key(&name) {
+                        self.define(
+                            env,
+                            name.clone(),
+                            V::Uninitialized,
+                            !kind.is_const(),
+                            !kind.is_var(),
+                        )?;
+                    }
+                }
             }
             if init && f.phase == 0 {
                 return f.enter(child(&f.unit, decl, 1)?, 1);
@@ -236,22 +240,27 @@ impl Runtime {
                 } else {
                     V::Undefined
                 };
-                if kind.is_var() {
-                    let reference = self.resolve(f.env, &name, f.strict())?;
-                    self.write(&reference, value)?;
-                    f.index += 1;
-                    f.phase = 0;
-                    continue;
+                let initialize = |rt: &mut Self, name: Rc<str>, value: V| {
+                    if kind.is_var() {
+                        let reference = rt.resolve(f.env, &name, f.strict())?;
+                        return rt.write(&reference, value);
+                    }
+                    let slot = rt
+                        .env_mut(env)?
+                        .slots
+                        .get_mut(&name)
+                        .ok_or(Fault::Internal)?;
+                    if !slot.mutable && slot.value != V::Uninitialized {
+                        return Err(Fault::Native(NativeError::Type, "Read-only binding"));
+                    }
+                    slot.value = value;
+                    Ok(())
+                };
+                if matches!(action(&f.unit, pattern), Some((Action::ObjectPattern, _))) {
+                    self.bind_object(&f.unit, pattern, value, initialize)?;
+                } else {
+                    initialize(self, binding(&f.unit, pattern)?, value)?;
                 }
-                let slot = self
-                    .env_mut(env)?
-                    .slots
-                    .get_mut(&name)
-                    .ok_or(Fault::Internal)?;
-                if !slot.mutable && slot.value != V::Uninitialized {
-                    return Err(Fault::Native(NativeError::Type, "Read-only binding"));
-                }
-                slot.value = value;
             }
             f.index += 1;
             f.phase = 0;
@@ -377,8 +386,9 @@ impl Runtime {
                 for i in 0..count {
                     self.tick()?;
                     let decl = child(&f.unit, header, i)?;
-                    let name = binding(&f.unit, child(&f.unit, decl, 0)?)?;
-                    self.define(f.env, name, V::Uninitialized, !kind.is_const(), true)?;
+                    for name in self.pattern_names(&f.unit, child(&f.unit, decl, 0)?)? {
+                        self.define(f.env, name, V::Uninitialized, !kind.is_const(), true)?;
+                    }
                 }
             }
             if init {

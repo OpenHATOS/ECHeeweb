@@ -91,7 +91,7 @@ fn window(len: usize, offset: usize, width: usize) -> Option<Range<usize>> {
 
 /// Interprets the low bytes of `bits` as the element. `bits` holds the element
 /// in little-endian order, zero-padded to 64 bits.
-fn decode(element: Element, bits: u64) -> Numeric {
+pub(super) fn decode(element: Element, bits: u64) -> Numeric {
     match element {
         Element::Int8 => Numeric::Number(f64::from(bits as u8 as i8)),
         Element::Uint8 | Element::Uint8Clamped => Numeric::Number(f64::from(bits as u8)),
@@ -109,7 +109,7 @@ fn decode(element: Element, bits: u64) -> Numeric {
 
 /// Returns the bits of `value` as the element, in the low bytes of the result.
 /// Returns `None` if the value kind does not match the element.
-fn encode(element: Element, value: Numeric) -> Option<u64> {
+pub(super) fn encode(element: Element, value: Numeric) -> Option<u64> {
     match (element, value) {
         (Element::BigInt64 | Element::BigUint64, Numeric::BigInt(v)) => Some(v as u64),
         (Element::BigInt64 | Element::BigUint64, Numeric::BigUint(v)) => Some(v),

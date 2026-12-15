@@ -199,16 +199,18 @@ pub(super) fn truncate(n: IBig, width: usize, signed: bool) -> Js<IBig> {
         value
     })
 }
-pub(super) fn builtin(id: &str, this: V, args: &[V]) -> Js<V> {
+pub(super) fn builtin(rt: &mut Runtime, id: &str, this: V, args: &[V]) -> Js<V> {
     let x = super::builtin::arg(args, 0);
     match id {
-        "BigInt" => Ok(V::big(x.to_big(true)?)),
+        "BigInt" => Ok(V::big(rt.primitive(x, "number")?.to_big(true)?)),
         "BigInt.asIntN" | "BigInt.asUintN" => {
-            let width = x.number()?.trunc();
+            let width = rt.primitive(x, "number")?.number()?.trunc();
             if width < 0.0 || width > 9007199254740991.0 {
                 return Err(Fault::Native(NativeError::Range, "BigInt width"));
             }
-            let n = super::builtin::arg(args, 1).to_big(false)?;
+            let n = rt
+                .primitive(super::builtin::arg(args, 1), "number")?
+                .to_big(false)?;
             Ok(V::big(truncate(n, width as usize, id == "BigInt.asIntN")?))
         }
         "BigInt.prototype.valueOf" => Ok(V::big(this.to_big(false)?)),

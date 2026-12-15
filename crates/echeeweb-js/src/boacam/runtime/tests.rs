@@ -2120,3 +2120,52 @@ fn global_property_descriptors() {
         }
     }
 }
+
+#[test]
+fn atomic_operations_revalidate_after_callbacks_and_wrap_at_element_width() {
+    for stress in [false, true] {
+        for source in [
+            "let b=new ArrayBuffer(4);let a=new Int32Array(b);try{Atomics.load(a,{valueOf(){b.transfer();return 0}})}catch(e){e instanceof TypeError}",
+            "let b=new ArrayBuffer(4,{maxByteLength:8});let a=new Uint8Array(b);try{Atomics.store(a,3,{valueOf(){b.resize(2);return 42}})}catch(e){e instanceof TypeError}",
+            "let b=new ArrayBuffer(4);let a=new Int32Array(b);let order='';try{Atomics.compareExchange(a,0,{valueOf(){order+='a';b.transfer();return 1}},{valueOf(){order+='b';return 2}})}catch(e){order==='ab'&&e instanceof TypeError}",
+            "let a=new Int8Array(1);Atomics.store(a,0,383.8)===383&&Atomics.add(a,0,1)===127&&Atomics.compareExchange(a,0,128,255)===-128&&a[0]===-1",
+            "let a=new BigUint64Array(1);Atomics.store(a,0,-1n)===-1n&&Atomics.add(a,0,1n)===18446744073709551615n&&a[0]===0n",
+            "let a=new Int32Array(new SharedArrayBuffer(8),4);let r=Atomics.waitAsync(a,0,1);let s=Atomics.waitAsync(a,0,0,0);!r.async&&r.value==='not-equal'&&!s.async&&s.value==='timed-out'",
+            "let a=new Int32Array(1);let x=Atomics.add(a,0,{valueOf(){Atomics.store(a,0,41);return 1}});x===41&&a[0]===42",
+            "try{Atomics.pause({valueOf(){throw 42}})}catch(e){e instanceof TypeError}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn typed_array_sources_and_object_bindings() {
+    for stress in [false, true] {
+        for source in [
+            "let n=0;let a=new Int16Array({[Symbol.iterator](){return [1,2,3].values()}});a.fill({valueOf(){n++;return 7}},-2)===a&&a[0]===1&&a[2]===7&&n===1",
+            "let b=new ArrayBuffer(8,{maxByteLength:16});let a=new Uint16Array(b);a.fill(42,{valueOf(){b.resize(2);return 0}});a.length===1&&a[0]===42",
+            "let a=new Uint8Array(2);a[Symbol.iterator]=null;try{new BigInt64Array(a)}catch(e){e instanceof TypeError}",
+            "const {x:{a},y:b}={x:{a:2},get y(){return a+1}};try{b=1}catch(e){e instanceof TypeError&&b===3}",
+            "var {x:y}={x:9};this.y===9",
+            "try{let {a,b}={get a(){return b},b:2}}catch(e){e instanceof ReferenceError}",
+            "let n={valueOf(){return '33'}};isFinite(n)&&!isNaN(n)&&BigInt(n)===33n&&BigInt.asUintN({valueOf(){return 5}},n)===1n",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
