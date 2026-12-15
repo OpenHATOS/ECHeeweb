@@ -402,16 +402,20 @@ impl Runtime {
         Ok(V::Ref {
             owner,
             member: false,
+            primitive: false,
             symbol: None,
             name: name.into(),
             strict,
         })
     }
     pub(super) fn read(&mut self, value: V) -> Js<V> {
-        if let V::StringLength(n) = value {
-            return Ok(V::Number(n as f64));
-        }
-        let V::Ref { owner, name, .. } = value else {
+        let V::Ref {
+            owner,
+            name,
+            primitive,
+            ..
+        } = value
+        else {
             return Ok(value);
         };
         let key = owner.ok_or(Fault::Native(NativeError::Reference, "Unknown name"))?;
@@ -433,7 +437,7 @@ impl Runtime {
                 }
                 Ok(v.clone())
             }
-            Some(_) => self.get(key, &name),
+            Some(_) => self.get_with_receiver(key, &name, self.receiver(key, primitive)?),
             _ => Err(Fault::Internal),
         }
     }
@@ -442,6 +446,7 @@ impl Runtime {
             owner,
             name,
             strict,
+            primitive,
             ..
         } = reference
         else {
@@ -478,7 +483,13 @@ impl Runtime {
                 Ok(())
             }
             Some(_) => {
-                if !self.set(key, name.clone(), value)? && *strict {
+                if !self.set_with_receiver(
+                    key,
+                    name.clone(),
+                    value,
+                    self.receiver(key, *primitive)?,
+                )? && *strict
+                {
                     return Err(Fault::Native(NativeError::Type, "Cannot set property"));
                 }
                 Ok(())

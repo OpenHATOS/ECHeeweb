@@ -5,7 +5,6 @@ pub(super) type Result<T> = std::result::Result<T, Fault>;
 pub(super) enum Value {
     Empty,
     Uninitialized,
-    StringLength(usize),
     Undefined,
     Null,
     Bool(bool),
@@ -18,6 +17,7 @@ pub(super) enum Value {
         owner: Option<Key>,
         symbol: Option<Key>,
         member: bool,
+        primitive: bool,
         name: Rc<str>,
         strict: bool,
     },
@@ -417,6 +417,7 @@ impl Runtime {
             Constant::Null => V::Null,
             Constant::Boolean(b) => V::Bool(*b),
             Constant::Number(n) => V::Number(*n),
+            Constant::RegExp(raw) => self.regexp_literal(raw)?,
             Constant::BigInt(raw) => {
                 self.charge_text(raw.len())?;
                 let s = String::from_utf16(raw).map_err(|_| Fault::Internal)?;

@@ -59,6 +59,10 @@ struct Slot<T> {
     value: Option<T>,
     /// Set during marking, and cleared by the sweep.
     marked: bool,
+    // All intrinsics remain roots until realm teardown. At installation
+    // we verify which of them only reference other permanent roots.
+    permanent: bool,
+    static_edges: bool,
 }
 
 /// A bounded arena of `T` objects. The bound counts live objects, not slots.
@@ -81,7 +85,25 @@ impl<T: Trace> Arena<T> {
     // cost separately from the script's allocation budget.
     pub(super) fn intrinsic(&mut self, value: T) -> Option<Key> {
         self.limit = self.limit.saturating_add(1);
-        self.alloc(value)
+        let key = self.alloc(value)?;
+        self.slots[key.index].permanent = true;
+        Some(key)
+    }
+
+    pub(super) fn finish_install(&mut self) {
+        for i in 0..self.slots.len() {
+            let slot = &self.slots[i];
+            if !slot.permanent {
+                continue;
+            }
+            if let Some(value) = slot.value.as_ref() {
+                let mut fixed = !value.has_weak_edges();
+                value.trace(&mut |key| {
+                    fixed &= self.index_of(key).is_some_and(|j| self.slots[j].permanent);
+                });
+                self.slots[i].static_edges = fixed;
+            }
+        }
     }
 
     /// Create an empty arena that holds at most `limit` live objects.
@@ -109,6 +131,8 @@ impl<T: Trace> Arena<T> {
                     generation: 0,
                     value: None,
                     marked: false,
+                    permanent: false,
+                    static_edges: false,
                 });
                 self.slots.len() - 1
             }
@@ -135,6 +159,9 @@ impl<T: Trace> Arena<T> {
     /// stale or from another arena.
     pub(super) fn get_mut(&mut self, key: Key) -> Option<&mut T> {
         let index = self.index_of(key)?;
+        // A script can add any edge through a mutable reference. Always
+        // trace that object in full from this point on.
+        self.slots[index].static_edges = false;
         self.slots[index].value.as_mut()
     }
 
@@ -166,11 +193,14 @@ impl<T: Trace> Arena<T> {
     fn mark(&mut self, roots: impl IntoIterator<Item = Key>) {
         // A trace that unwound during an earlier collection may have left
         // marks set. Clear them before this collection starts.
-        for slot in &mut self.slots {
-            slot.marked = false;
+        let mut worklist = Vec::new();
+        for (i, slot) in self.slots.iter_mut().enumerate() {
+            slot.marked = slot.permanent;
+            if slot.permanent && !slot.static_edges {
+                worklist.push(i)
+            }
         }
 
-        let mut worklist = Vec::new();
         let mut children: Vec<Key> = Vec::new();
         // Index conditional edges by key. A key can become reachable
         // through another map, so a single pass over the maps is insufficient.
@@ -289,6 +319,23 @@ mod tests {
                 visit(key);
             }
         }
+    }
+
+    #[test]
+    fn permanent_roots_trace_script_edges_after_mutation() {
+        let mut arena = Arena::new(3);
+        let leaf = arena.alloc(node(vec![])).unwrap();
+        let a = arena.intrinsic(node(vec![leaf])).unwrap();
+        let b = arena.intrinsic(node(vec![a])).unwrap();
+        arena.finish_install();
+        assert_eq!(arena.collect([]), 0);
+        let v = arena.alloc(node(vec![])).unwrap();
+        arena.get_mut(b).unwrap().edges.push(v);
+        assert_eq!(arena.collect([]), 0);
+        assert!(arena.get(v).is_some());
+        arena.get_mut(b).unwrap().edges.clear();
+        assert_eq!(arena.collect([]), 1);
+        assert!(arena.get(leaf).is_some());
     }
 
     fn node(edges: Vec<Key>) -> Node {

@@ -73,6 +73,8 @@ fn boacam_builtins() -> Result<(), String> {
         "Error/error-message-tostring-toprimitive.js",
         "Error/isError/errors.js",
         "Error/isError/fake-errors.js",
+        "Error/prototype/toString/invalid-receiver.js",
+        "Error/prototype/toString/tostring-get-throws.js",
         "Error/prototype/toString/tostring-message-throws-symbol.js",
         "Map/prototype/get/returns-value-different-key-types.js",
         "Map/prototype/set/append-new-values.js",
@@ -101,10 +103,41 @@ fn boacam_builtins() -> Result<(), String> {
         "Reflect/get/return-value-from-receiver.js",
         "Reflect/get/return-value-from-symbol-key.js",
         "Reflect/set/different-property-descriptors.js",
+        "Reflect/set/receiver-is-not-object.js",
         "Reflect/set/return-abrupt-from-property-key.js",
         "Reflect/set/return-false-if-receiver-is-not-writable.js",
+        "RegExp/duplicate-flags.js",
+        "RegExp/from-regexp-like-get-flags-err.js",
+        "RegExp/prototype/flags/get-order.js",
+        "RegExp/prototype/flags/return-order.js",
+        "RegExp/prototype/flags/this-val-regexp.js",
         "Set/prototype/forEach/iterates-values-deleted-then-readded.js",
         "Set/prototype/values/values-iteration-mutable.js",
+        "String/fromCodePoint/argument-is-not-integer.js",
+        "String/fromCodePoint/number-is-out-of-range.js",
+        "String/fromCodePoint/return-string-value.js",
+        "String/prototype/at/returns-code-unit.js",
+        "String/prototype/at/returns-item-relative-index.js",
+        "String/prototype/codePointAt/return-utf16-decode.js",
+        "String/prototype/isWellFormed/returns-boolean.js",
+        "String/prototype/normalize/form-is-not-valid-throws.js",
+        "String/prototype/normalize/return-normalized-string-from-coerced-form.js",
+        "String/prototype/normalize/return-normalized-string-using-default-parameter.js",
+        "String/prototype/normalize/return-normalized-string.js",
+        "String/prototype/padStart/fill-string-non-strings.js",
+        "String/prototype/repeat/count-is-infinity-throws.js",
+        "String/prototype/repeat/repeat-string-n-times.js",
+        "String/prototype/replaceAll/cstm-replaceall-on-string-primitive.js",
+        "String/prototype/replaceAll/getSubstitution-0x0024-0x0024.js",
+        "String/prototype/replaceAll/getSubstitution-0x0024-0x0026.js",
+        "String/prototype/replaceAll/getSubstitution-0x0024-0x0027.js",
+        "String/prototype/replaceAll/replaceValue-call-matching-empty.js",
+        "String/prototype/replaceAll/searchValue-flags-no-g-throws.js",
+        "String/prototype/replaceAll/searchValue-flags-null-undefined-throws.js",
+        "String/prototype/split/cstm-split-is-null.js",
+        "String/prototype/toLowerCase/special_casing_conditional.js",
+        "String/prototype/toUpperCase/special_casing.js",
+        "String/prototype/toWellFormed/returns-well-formed-string.js",
         "SuppressedError/newtarget-proto-custom.js",
         "Symbol/for/retrieve-value.js",
         "TypedArrayConstructors/internals/Set/key-is-in-bounds-receiver-is-not-typed-array.js",
@@ -115,7 +148,7 @@ fn boacam_builtins() -> Result<(), String> {
         "WeakMap/prototype/get/returns-value-with-symbol-key.js",
         "WeakMap/prototype/set/throw-if-key-cannot-be-held-weakly.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 288)
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 420)
 }
 
 fn run_suite(
@@ -171,11 +204,16 @@ fn run_suite(
         for strict in variants(&meta.flags) {
             let input = test_source(&source, strict, false);
             for stress_gc in [false, true] {
-                let runtime = Runtime::new(Limits {
+                let mut limits = Limits {
                     stress_gc,
                     ..Limits::default()
-                })
-                .unwrap();
+                };
+                // The reference loop appends one unit 10,000 times. It
+                // allocates 50,005,000 units before calling repeat.
+                if *path == "String/prototype/repeat/repeat-string-n-times.js" {
+                    limits.text_units = 64 * 1024 * 1024;
+                }
+                let runtime = Runtime::new(limits).unwrap();
                 let monitor = runtime.monitor();
                 let mut realm = runtime.into_realm();
                 let mut status = "pass";
@@ -189,7 +227,7 @@ fn run_suite(
                     }
                 }
                 let stats = monitor.stats();
-                writeln!(report,"{status}\t{path}\tstrict={strict}\tstress={stress_gc}\tsteps={}\tcollections={}",stats.steps,stats.collections).map_err(super::err)?;
+                writeln!(report,"{status}\t{path}\tstrict={strict}\tstress={stress_gc}\tsteps={}\tcollections={}\ttext_limit={}\ttext_units={}",stats.steps,stats.collections,limits.text_units,stats.text_units).map_err(super::err)?;
                 count += 1;
             }
         }

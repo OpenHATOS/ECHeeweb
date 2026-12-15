@@ -425,7 +425,7 @@ impl Runtime {
         result
     }
 
-    fn cursor(&mut self, source: Key, method: &'static str) -> Js<V> {
+    pub(super) fn cursor(&mut self, source: Key, method: &'static str) -> Js<V> {
         let cursor = Cursor {
             source: Some(source),
             index: 0,
@@ -445,7 +445,9 @@ impl Runtime {
         let item = if let Some(key) = source {
             if let Kind::Collection(t) = &self.object(key)?.kind {
                 t.next(index)
-            } else if let Kind::Boxed(V::String(units)) = &self.object(key)?.kind {
+            } else if method == "string"
+                && let Kind::Boxed(V::String(units)) = &self.object(key)?.kind
+            {
                 units.get(index).map(|c| {
                     let pair = (0xd800..=0xdbff).contains(c)
                         && units
@@ -499,19 +501,16 @@ impl Runtime {
     // Array.from also accepts array-like objects. Read the iterator getter
     // only once, even if it changes the receiver or returns a new function.
     pub(super) fn optional_iterator(&mut self, input: V) -> Js<Option<(V, V)>> {
-        let iter = if matches!(input, V::String(_)) {
-            let k = self.alloc(Cell::Object(JsObject::new(None, Kind::Boxed(input))))?;
-            self.cursor(k, "values")?
-        } else {
-            let method = self.get(
-                input.key()?,
-                &self.symbols.well_known("iterator")?.symbol_name(),
-            )?;
-            if method.nullish() {
-                return Ok(None);
-            }
-            self.invoke(method, input, &[], false)?
-        };
+        let key = self.box_value(input.clone())?;
+        let method = self.get_with_receiver(
+            key,
+            &self.symbols.well_known("iterator")?.symbol_name(),
+            input.clone(),
+        )?;
+        if method.nullish() {
+            return Ok(None);
+        }
+        let iter = self.invoke(method, input, &[], false)?;
         let next = self.get(iter.key()?, "next")?;
         Ok(Some((iter, next)))
     }

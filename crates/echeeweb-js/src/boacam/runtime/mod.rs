@@ -11,7 +11,10 @@ use errors::NativeError;
 mod object;
 mod proxy;
 mod reflect;
+mod regexp;
+mod strings;
 mod symbols;
+mod unicode;
 use object::{Kind as ObjectKind, Object as JsObject, Property};
 mod functions;
 mod heap;
@@ -280,6 +283,7 @@ impl Runtime {
                 .map_err(Fault::exception)?;
         }
         engine.install().map_err(Fault::exception)?;
+        engine.heap.finish_install();
         engine.publish();
         Ok(engine)
     }
@@ -373,7 +377,6 @@ impl Runtime {
     }
     fn root_set(&self, frames: &[Frame]) -> Vec<Key> {
         let mut keys = vec![self.lexical];
-        keys.extend(self.intrinsics.values().copied());
         keys.extend(self.temporary.iter().copied());
         keys.extend(self.kept.iter().copied());
         self.symbols.roots(&mut keys);

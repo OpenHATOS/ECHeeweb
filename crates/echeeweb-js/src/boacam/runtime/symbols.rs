@@ -13,12 +13,7 @@ pub(super) struct Symbols {
 
 impl Symbols {
     pub fn roots(&self, roots: &mut Vec<Key>) {
-        roots.extend(
-            self.registry
-                .values()
-                .chain(self.well_known.values())
-                .copied(),
-        );
+        roots.extend(self.registry.values().copied());
     }
     pub fn prune(&mut self, heap: &Arena<Cell>) {
         self.names.retain(|_, key| heap.get(*key).is_some());

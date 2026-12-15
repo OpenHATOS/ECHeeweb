@@ -257,6 +257,18 @@ impl Runtime {
                 f.stack.push(v);
                 f.index += 1;
             }
+            4 => {
+                let input = self.read(f.take()?)?;
+                let iter = self.iterator(input)?;
+                while let Some(v) = self.advance(&iter)? {
+                    if f.stack.len() >= self.limits.operands {
+                        return Err(Fault::Limit("argument list"));
+                    }
+                    v.trace(&mut |key| self.temporary.push(key));
+                    f.stack.push(v);
+                }
+                f.index += 1;
+            }
             3 => {
                 self.calls -= 1;
                 let completed = f.take();
@@ -266,14 +278,19 @@ impl Runtime {
             _ => return Err(Fault::Internal),
         }
         if f.index < n {
+            let item = f.arg(f.index)?;
+            if matches!(action(&f.unit, item), Some((Action::Spread, 1))) {
+                return f.enter(child(&f.unit, item, 0)?, 4);
+            }
             return f.eval(f.index, 2);
         }
         let receiver = match f.stack[0] {
             V::Ref {
                 owner: Some(k),
                 member: true,
+                primitive,
                 ..
-            } => V::Object(k),
+            } => self.receiver(k, primitive)?,
             _ => V::Undefined,
         };
         let callee = f.stack[1].clone();
@@ -436,6 +453,8 @@ impl Runtime {
             v
         } else if !strict && this_arg.nullish() {
             V::Object(self.global)
+        } else if !strict && !matches!(this_arg, V::Object(_)) {
+            V::Object(self.box_value(this_arg)?)
         } else {
             this_arg
         };
@@ -446,11 +465,25 @@ impl Runtime {
         for i in 0..count {
             self.tick()?;
             let param = child(&unit, params, i)?;
-            if !matches!(action(&unit, param), Some((Action::Parameter, 1))) {
-                return Err(Fault::Unsupported("default or rest parameters"));
-            }
-            let name = binding(&unit, child(&unit, param, 0)?)?;
-            let value = args.get(i).cloned().unwrap_or(V::Undefined);
+            let (name, value) = match action(&unit, param) {
+                Some((Action::Parameter, 1)) => (
+                    binding(&unit, child(&unit, param, 0)?)?,
+                    args.get(i).cloned().unwrap_or(V::Undefined),
+                ),
+                Some((Action::RestParameter, 1)) => {
+                    let rest = child(&unit, param, 0)?;
+                    let pattern = if matches!(action(&unit, rest), Some((Action::RestBinding, 1))) {
+                        child(&unit, rest, 0)?
+                    } else {
+                        rest
+                    };
+                    (
+                        binding(&unit, pattern)?,
+                        self.array_of(args.iter().skip(i).cloned())?,
+                    )
+                }
+                _ => return Err(Fault::Unsupported("default parameter")),
+            };
             self.define(env, name, value, true, false)?;
         }
         let mut frame = Frame::new(unit, body, env, env, this);

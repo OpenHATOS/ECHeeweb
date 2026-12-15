@@ -4,6 +4,10 @@ use super::*;
 
 pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
+    ("String", "String.prototype", 1),
+    ("RegExp", "RegExp.prototype", 2),
+    ("Number", "Number.prototype", 1),
+    ("Boolean", "Boolean.prototype", 1),
     ("Error", "Error.prototype", 1),
     ("TypeError", "TypeError.prototype", 1),
     ("SyntaxError", "SyntaxError.prototype", 1),
@@ -41,6 +45,59 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
 ];
 const NAMESPACES: &[&str] = &["Reflect"];
 const METHODS: &[(&str, usize)] = &[
+    ("RegExp.prototype.toString", 0),
+    ("RegExp.prototype.flags", 0),
+    ("RegExp.prototype.source", 0),
+    ("RegExp.prototype.dotAll", 0),
+    ("RegExp.prototype.global", 0),
+    ("RegExp.prototype.hasIndices", 0),
+    ("RegExp.prototype.ignoreCase", 0),
+    ("RegExp.prototype.multiline", 0),
+    ("RegExp.prototype.sticky", 0),
+    ("RegExp.prototype.unicode", 0),
+    ("RegExp.prototype.unicodeSets", 0),
+    ("String.fromCharCode", 1),
+    ("String.fromCodePoint", 1),
+    ("String.raw", 1),
+    ("String.prototype.toString", 0),
+    ("String.prototype.valueOf", 0),
+    ("String.prototype.trim", 0),
+    ("String.prototype.trimStart", 0),
+    ("String.prototype.trimEnd", 0),
+    ("String.prototype.normalize", 0),
+    ("String.prototype.isWellFormed", 0),
+    ("String.prototype.toWellFormed", 0),
+    ("String.prototype.toUpperCase", 0),
+    ("String.prototype.toLowerCase", 0),
+    ("String.prototype.toLocaleUpperCase", 0),
+    ("String.prototype.toLocaleLowerCase", 0),
+    ("String.prototype.at", 1),
+    ("String.prototype.charAt", 1),
+    ("String.prototype.charCodeAt", 1),
+    ("String.prototype.codePointAt", 1),
+    ("String.prototype.concat", 1),
+    ("String.prototype.endsWith", 1),
+    ("String.prototype.includes", 1),
+    ("String.prototype.indexOf", 1),
+    ("String.prototype.lastIndexOf", 1),
+    ("String.prototype.padEnd", 1),
+    ("String.prototype.padStart", 1),
+    ("String.prototype.repeat", 1),
+    ("String.prototype.startsWith", 1),
+    ("String.prototype.slice", 2),
+    ("String.prototype.substring", 2),
+    ("String.prototype.substr", 2),
+    ("String.prototype.split", 2),
+    ("String.prototype.replace", 2),
+    ("String.prototype.replaceAll", 2),
+    ("Boolean.prototype.valueOf", 0),
+    ("Boolean.prototype.toString", 0),
+    ("Number.prototype.valueOf", 0),
+    ("Number.prototype.toString", 1),
+    ("Number.isNaN", 1),
+    ("Number.isFinite", 1),
+    ("Number.isInteger", 1),
+    ("Number.isSafeInteger", 1),
     ("BigInt.asUintN", 2),
     ("BigInt.asIntN", 2),
     ("BigInt.prototype.valueOf", 0),
@@ -280,10 +337,12 @@ impl Runtime {
             let proto = if let Some(k) = self.intrinsics.get(prototype) {
                 *k
             } else {
-                let kind = if name == "Array" {
-                    ObjectKind::Array
-                } else {
-                    ObjectKind::Ordinary
+                let kind = match name {
+                    "Array" => ObjectKind::Array,
+                    "String" => ObjectKind::Boxed(V::text("")),
+                    "Number" => ObjectKind::Boxed(V::Number(0.)),
+                    "Boolean" => ObjectKind::Boxed(V::Bool(false)),
+                    _ => ObjectKind::Ordinary,
                 };
                 self.install_cell(prototype, JsObject::new(Some(root), kind))?
             };
@@ -315,6 +374,20 @@ impl Runtime {
             }
             self.install_global(name, k)?;
         }
+        let number = self.intrinsic("Number")?;
+        for (name, value) in [
+            ("EPSILON", f64::EPSILON),
+            ("MAX_VALUE", f64::MAX),
+            ("MIN_VALUE", f64::from_bits(1)),
+            ("MAX_SAFE_INTEGER", 9007199254740991.),
+            ("MIN_SAFE_INTEGER", -9007199254740991.),
+            ("POSITIVE_INFINITY", f64::INFINITY),
+            ("NEGATIVE_INFINITY", f64::NEG_INFINITY),
+            ("NaN", f64::NAN),
+        ] {
+            self.object_mut(number)?
+                .insert(name.into(), Property::fixed(V::Number(value)));
+        }
         let proxy = self.install_function("Proxy", "Proxy", 2)?;
         self.install_global("Proxy", proxy)?;
         for &name in NAMESPACES {
@@ -329,7 +402,9 @@ impl Runtime {
         for &(id, length) in METHODS {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
-            let getter = matches!(name, "size" | "description") || views::is_getter(name);
+            let getter = matches!(name, "size" | "description")
+                || views::is_getter(name)
+                || base == "RegExp.prototype" && regexp::getter(name);
             let display = if getter {
                 format!("get {name}")
             } else {
@@ -348,8 +423,10 @@ impl Runtime {
                 self.object_mut(target)?.insert(name.into(), desc);
             }
         }
+        self.install_function("String.prototype.iterator", "[Symbol.iterator]", 0)?;
         let iter = self.symbols.well_known("iterator")?;
         for (class, method) in [
+            ("String", "iterator"),
             ("Map", "entries"),
             ("Set", "values"),
             ("Array", "values"),
@@ -387,6 +464,12 @@ impl Runtime {
         }
         if id.ends_with("Error") || id == "Error.prototype.toString" {
             return self.error_builtin(id, this, args, new_target);
+        }
+        if matches!(id.split('.').next(), Some("String" | "Boolean" | "Number")) {
+            return self.primitive_builtin(id, this, args, new_target);
+        }
+        if id.starts_with("RegExp") {
+            return self.regexp_builtin(id, this, args, new_target);
         }
         if id.starts_with("Symbol") {
             return self.symbol_builtin(id, this, args);
@@ -432,11 +515,7 @@ impl Runtime {
         match id {
             "Function.prototype" => Ok(V::Undefined),
             "Object" if first.nullish() => Ok(V::Object(self.plain()?)),
-            "Object" if matches!(first, V::Object(_)) => Ok(first),
-            "Object" => Ok(V::Object(self.alloc(Cell::Object(JsObject::new(
-                Some(self.intrinsic("Object.prototype")?),
-                ObjectKind::Boxed(first),
-            )))?)),
+            "Object" => Ok(V::Object(self.box_value(first)?)),
             "Array" if matches!(args, [V::Number(_)]) => {
                 let k = self.array()?;
                 self.set(k, "length".into(), first)?;

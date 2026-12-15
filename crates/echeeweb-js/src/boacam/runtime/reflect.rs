@@ -206,7 +206,15 @@ impl Runtime {
             return Ok(V::Object(k));
         }
         if id.starts_with("Object.prototype.") {
-            let k = this.key()?;
+            if id == "Object.prototype.toString" && this.nullish() {
+                return Ok(V::text(if this == V::Null {
+                    "[object Null]"
+                } else {
+                    "[object Undefined]"
+                }));
+            }
+            let k = self.box_value(this)?;
+            let this = V::Object(k);
             let target = if matches!(
                 id,
                 "Object.prototype.hasOwnProperty" | "Object.prototype.propertyIsEnumerable"
@@ -235,7 +243,13 @@ impl Runtime {
                     } else if matches!(self.object(k)?.kind, ObjectKind::Error) {
                         "Error"
                     } else {
-                        "Object"
+                        match self.object(k)?.kind {
+                            ObjectKind::RegExp(_) => "RegExp",
+                            ObjectKind::Boxed(V::String(_)) => "String",
+                            ObjectKind::Boxed(V::Number(_)) => "Number",
+                            ObjectKind::Boxed(V::Bool(_)) => "Boolean",
+                            _ => "Object",
+                        }
                     };
                     let custom =
                         self.get(k, &self.symbols.well_known("toStringTag")?.symbol_name())?;
@@ -252,18 +266,20 @@ impl Runtime {
         }
         let reflect = id.starts_with("Reflect.");
         let method = id.split_once('.').ok_or(Fault::Internal)?.1;
-        let k = match target {
-            V::Object(k) => k,
-            _ if !reflect => {
-                return match method {
-                    "isExtensible" => Ok(V::Bool(false)),
-                    "isFrozen" | "isSealed" => Ok(V::Bool(true)),
-                    "preventExtensions" | "freeze" | "seal" => Ok(target),
-                    _ => Err(Fault::Native(NativeError::Type, "Expected object")),
-                };
+        let target = if !reflect && !matches!(target, V::Object(_)) {
+            match method {
+                "isExtensible" => return Ok(V::Bool(false)),
+                "isFrozen" | "isSealed" => return Ok(V::Bool(true)),
+                "preventExtensions" | "freeze" | "seal" => return Ok(target),
+                "defineProperty" | "defineProperties" | "setPrototypeOf" => {
+                    return Err(Fault::Native(NativeError::Type, "Expected object"));
+                }
+                _ => V::Object(self.box_value(target)?),
             }
-            _ => return Err(Fault::Native(NativeError::Type, "Expected object")),
+        } else {
+            target
         };
+        let k = target.key()?;
         let second = if matches!(
             method,
             "defineProperty"

@@ -243,6 +243,12 @@ impl Runtime {
             if let Some((view, i)) = self.typed_index(k, name)? {
                 return Ok(self.element_value(view, i)?.map(Property::data));
             }
+            if let Some(unit) = self.object(k)?.string_unit(name) {
+                return Ok(Some(Property {
+                    enumerable: true,
+                    ..Property::fixed(V::String([unit].into()))
+                }));
+            }
             return Ok(self.object(k)?.fields.get(name).cloned());
         }
         self.with_proxy(k, "getOwnPropertyDescriptor", |rt, t, h, f| {
@@ -355,12 +361,14 @@ impl Runtime {
     pub(super) fn own_keys(&mut self, k: Key) -> Js<Vec<Rc<str>>> {
         if !self.is_proxy(k) {
             let keys = self.object(k)?.keys();
-            if let Kind::View(view) = self.object(k)?.kind
-                && view.element.is_some()
-            {
-                let len = self.element_count(view)?;
+            let len = match &self.object(k)?.kind {
+                Kind::View(view) if view.element.is_some() => self.element_count(*view)?,
+                Kind::Boxed(V::String(s)) => s.len(),
+                _ => 0,
+            };
+            if len != 0 {
                 if len > self.limits.operands.saturating_sub(keys.len()) {
-                    return Err(Fault::Limit("typed array keys"));
+                    return Err(Fault::Limit("indexed property keys"));
                 }
                 let mut out = Vec::with_capacity(len + keys.len());
                 for i in 0..len {

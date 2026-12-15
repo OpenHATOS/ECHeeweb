@@ -1356,3 +1356,161 @@ fn descriptor_without_value_preserves_float_payload() {
         assert_eq!(realm.evaluate_script(script).unwrap(), Boolean(true));
     }
 }
+
+#[test]
+fn string_code_units_and_conversion() {
+    compare(&[
+        (
+            r"let s='a😀b';s.length===4&&s[1]==='\uD83D'&&s.at(-2)==='\uDE00'&&s.codePointAt(1)===128512",
+            Boolean(true),
+        ),
+        (
+            r"let s=String.fromCodePoint(0xd800,0x61,0x1f600);s.charCodeAt(0)===55296&&s.slice(1)==='a😀'",
+            Boolean(true),
+        ),
+        (
+            "let x=Object('abc');Object.keys(x).join()==='0,1,2'&&!Reflect.deleteProperty(x,'1')&&!Reflect.set(x,'0','x')",
+            Boolean(true),
+        ),
+        (
+            "let s='xy';Object.getOwnPropertyNames(s).join()",
+            ScriptValue::String("0,1,length".into()),
+        ),
+        (
+            "let s='x';String.prototype.primitive=function(){'use strict';return typeof this};s.primitive()",
+            ScriptValue::String("string".into()),
+        ),
+        (
+            "let s='😀';Array.from(s).length===1&&s[Symbol.iterator]().next().value===s",
+            Boolean(true),
+        ),
+        (
+            "let s='abc';s.substring(2,1)+s.slice(-1)+s.slice(0,1)",
+            ScriptValue::String("bca".into()),
+        ),
+        (
+            "'ababa'.lastIndexOf('aba')===2&&'ababa'.indexOf('aba',1)===2&&'ababa'.endsWith('ba',3)",
+            Boolean(true),
+        ),
+        (
+            "'ab'.replaceAll('',(m,i)=>i)",
+            ScriptValue::String("0a1b2".into()),
+        ),
+        (
+            "'a-b--'.split('-').join('|')",
+            ScriptValue::String("a|b||".into()),
+        ),
+        (
+            "'abc'.padStart(6,'12').padEnd(8,'3')",
+            ScriptValue::String("121abc33".into()),
+        ),
+        (
+            "String.raw({raw:['a','b','c']},1,2)",
+            ScriptValue::String("a1b2c".into()),
+        ),
+        (
+            "String(Symbol('abc'))",
+            ScriptValue::String("Symbol(abc)".into()),
+        ),
+        (
+            "Number('42')+Number(2n)+new Number(3).valueOf()",
+            Number(47.),
+        ),
+        (
+            "Boolean('')===false&&Boolean([])&&Number.isSafeInteger(3)&&!Number.isFinite('42')",
+            Boolean(true),
+        ),
+    ])
+}
+
+#[test]
+fn unicode_transformations_in_scripts() {
+    for stress in [false, true] {
+        for script in [
+            // Annex B substr is absent in the Boa fork. The expected result
+            // also agrees with V8 14.6.
+            "let s='abc';s.substring(2,1)+s.slice(-1)+s.substr(0,1)==='bca'",
+            r"'e\u0301\ud800e\u0301'.normalize()==='é\ud800é'",
+            r"'\udc00\ufb03'.normalize('NFKD')==='\udc00ffi'",
+            r"'\ud800'.isWellFormed()===false&&'a\ud800😀'.toWellFormed()==='a�😀'",
+            r"'ΟΣ\udfffΟΣ'.toLowerCase()==='ος\udfffος'",
+            "'straße'.toUpperCase()==='STRASSE'",
+            "'Iİ'.toLocaleLowerCase('tr-TR')==='ıi'&&'i'.toLocaleUpperCase(['az'])==='İ'",
+            "try{'text'.normalize('bad')}catch(e){e instanceof RangeError}",
+        ] {
+            assert_eq!(
+                runtime(stress)
+                    .into_realm()
+                    .evaluate_script(script)
+                    .unwrap(),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}
+
+#[test]
+fn spread_and_rest_iteration() {
+    compare(&[
+        (
+            "function f(a,...rest){return rest.join()}f(1,...new Set([2,3]),4)",
+            ScriptValue::String("2,3,4".into()),
+        ),
+        (
+            "let f=(...v)=>[0,...v,,5];let a=f(...'abc');a.length===6&&!(4 in a)&&a[3]==='c'",
+            Boolean(true),
+        ),
+        (
+            "let o={a:1,...'xy',...{a:3},...null};o[0]+o[1]+o.a",
+            ScriptValue::String("xy3".into()),
+        ),
+        ("[...'a😀b'].length", Number(3.)),
+        (
+            "let x={ [Symbol.split](s,n){return s+n}};'abc'.split(x,2)",
+            ScriptValue::String("abc2".into()),
+        ),
+        (
+            "let x={ [Symbol.replace](s,r){return r+s}};'abc'.replaceAll(x,'z')",
+            ScriptValue::String("zabc".into()),
+        ),
+    ])
+}
+
+#[test]
+fn regexp_construction() {
+    // Boa differs from V8 on the source of a literal with an escaped slash.
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        assert_eq!(
+            realm.evaluate_script(r"let r=/a\/b/gim;r.source==='a\\/b'&&r.flags==='gim'&&r.global&&r.ignoreCase&&r.multiline").unwrap(),
+            Boolean(true)
+        );
+    }
+    compare(&[
+        (
+            "let r=/abc/g;r.lastIndex=4;let t=new RegExp(r);RegExp(r)===r&&t!==r&&t.flags==='g'&&t.lastIndex===0",
+            Boolean(true),
+        ),
+        (
+            "let r=new RegExp('a/b','ig');r.toString()",
+            ScriptValue::String(r"/a\/b/gi".into()),
+        ),
+        (
+            "let d=Object.getOwnPropertyDescriptor(/x/,'lastIndex');d.writable&&!d.configurable&&!d.enumerable",
+            Boolean(true),
+        ),
+        (
+            "try{new RegExp('(')}catch(e){e instanceof SyntaxError}",
+            Boolean(true),
+        ),
+        (
+            "try{'a'.includes(/a/)}catch(e){e instanceof TypeError}",
+            Boolean(true),
+        ),
+        (
+            "try{'a'.replaceAll(/a/,'b')}catch(e){e instanceof TypeError}",
+            Boolean(true),
+        ),
+    ])
+}

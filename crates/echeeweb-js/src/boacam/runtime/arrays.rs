@@ -84,10 +84,15 @@ impl Runtime {
         }
         let mut values = Vec::new();
         let iter = self.optional_iterator(input.clone())?;
-        let len = if iter.is_some() {
-            0
+        let array_like = if iter.is_none() {
+            Some(self.box_value(input)?)
         } else {
-            self.length(input.key()?)?
+            None
+        };
+        let len = if let Some(k) = array_like {
+            self.length(k)?
+        } else {
+            0
         };
         loop {
             let i = values.len();
@@ -95,7 +100,7 @@ impl Runtime {
                 let Some(v) = self.advance(it)? else { break };
                 v
             } else if i < len {
-                self.get(input.key()?, &i.to_string())?
+                self.get(array_like.ok_or(Fault::Internal)?, &i.to_string())?
             } else {
                 break;
             };

@@ -102,7 +102,6 @@ impl Runtime {
                             Some(Cell::Environment(_)) => false,
                             _ => return Err(Fault::Internal),
                         },
-                        V::StringLength(_) => false,
                         _ => true,
                     };
                     if !deleted && f.strict() {
@@ -185,34 +184,17 @@ impl Runtime {
                 _ => {
                     let value = self.read(f.take()?)?;
                     let name = self.primitive(value, "string")?.property_key()?;
-                    match f.pop()? {
-                        V::Object(key) => f.result(V::Ref {
-                            owner: Some(key),
-                            member: true,
-                            symbol: self.symbols.resolve(&name),
-                            name: name.into(),
-                            strict: f.strict(),
-                        }),
-                        V::String(s) if name == "length" => f.result(V::StringLength(s.len())),
-                        v => {
-                            let id = match v {
-                                V::Symbol(_) => "Symbol.prototype",
-                                V::Big(_) => "BigInt.prototype",
-                                _ => return Err(Fault::Unsupported("primitive property access")),
-                            };
-                            let key = self.alloc(Cell::Object(JsObject::new(
-                                Some(self.intrinsic(id)?),
-                                ObjectKind::Boxed(v),
-                            )))?;
-                            f.result(V::Ref {
-                                owner: Some(key),
-                                member: true,
-                                symbol: self.symbols.resolve(&name),
-                                name: name.into(),
-                                strict: f.strict(),
-                            })
-                        }
-                    }
+                    let owner = f.pop()?;
+                    let primitive = !matches!(owner, V::Object(_));
+                    let key = self.box_value(owner)?;
+                    f.result(V::Ref {
+                        owner: Some(key),
+                        member: true,
+                        primitive,
+                        symbol: self.symbols.resolve(&name),
+                        name: name.into(),
+                        strict: f.strict(),
+                    })
                 }
             },
             Chain => {
@@ -481,7 +463,9 @@ impl Runtime {
         if f.phase == 2 {
             let value = self.read(f.take()?)?;
             let name = if array {
-                f.index.to_string()
+                let i = f.iterations;
+                f.iterations += 1;
+                i.to_string()
             } else {
                 f.pop()?.property_key()?
             };
@@ -517,11 +501,35 @@ impl Runtime {
             }
             f.index += 1;
         }
+        if f.phase == 3 {
+            let input = self.read(f.take()?)?;
+            if array {
+                let iter = self.iterator(input)?;
+                while let Some(v) = self.advance(&iter)? {
+                    self.property(key, f.iterations.to_string().into(), v)?;
+                    f.iterations += 1;
+                }
+            } else if !input.nullish() {
+                let source = self.box_value(input)?;
+                self.temporary.push(source);
+                for name in self.own_keys(source)? {
+                    if self.own(source, &name)?.is_some_and(|d| d.enumerable) {
+                        let v = self.get(source, &name)?;
+                        self.property(key, name, v)?;
+                    }
+                }
+            }
+            f.index += 1;
+        }
         while f.index < n {
             let item = f.arg(f.index)?;
+            if matches!(action(&f.unit, item), Some((Action::Spread, 1))) {
+                return f.enter(child(&f.unit, item, 0)?, 3);
+            }
             if array {
                 if matches!(action(&f.unit, item), Some((Action::Hole, _))) {
                     f.index += 1;
+                    f.iterations += 1;
                     continue;
                 }
                 return f.enter(item, 2);
@@ -535,7 +543,7 @@ impl Runtime {
             return f.enter(child(&f.unit, item, 0)?, 1);
         }
         if array {
-            self.set(key, "length".into(), V::Number(n as f64))?;
+            self.set(key, "length".into(), V::Number(f.iterations as f64))?;
         }
         f.result(f.last.clone())
     }

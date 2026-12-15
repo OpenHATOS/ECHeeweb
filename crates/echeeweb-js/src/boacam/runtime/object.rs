@@ -5,6 +5,7 @@ use super::*;
 pub(super) enum Kind {
     Ordinary,
     Error,
+    RegExp(regexp::Pattern),
     Proxy {
         pair: Option<(Key, Key)>,
         callable: bool,
@@ -113,6 +114,9 @@ impl Object {
             order: Vec::new(),
             symbols: HashMap::new(),
         };
+        if let Kind::Boxed(V::String(s)) = &obj.kind {
+            obj.insert("length".into(), Property::fixed(V::Number(s.len() as f64)));
+        }
         if matches!(obj.kind, Kind::Array) {
             obj.insert(
                 "length".into(),
@@ -130,7 +134,16 @@ impl Object {
         }
         self.fields.insert(name, desc);
     }
+    pub fn string_unit(&self, name: &str) -> Option<u16> {
+        let Kind::Boxed(V::String(s)) = &self.kind else {
+            return None;
+        };
+        s.get(index(name)? as usize).copied()
+    }
     pub fn delete(&mut self, name: &str) -> bool {
+        if self.string_unit(name).is_some() {
+            return false;
+        }
         if self.fields.get(name).is_some_and(|p| !p.configurable) {
             return false;
         }
@@ -219,6 +232,7 @@ impl Runtime {
             let o = self.object(owner)?;
             if matches!(o.kind, Kind::Proxy { .. })
                 || o.fields.contains_key(name)
+                || o.string_unit(name).is_some()
                 || self.typed_index(owner, name)?.is_some()
             {
                 return Ok(Some(owner));
@@ -260,12 +274,7 @@ impl Runtime {
         if let Some((view, i)) = self.typed_index(owner, name)? {
             return Ok(self.element_value(view, i)?.unwrap_or(V::Undefined));
         }
-        let p = self
-            .object(owner)?
-            .fields
-            .get(name)
-            .cloned()
-            .ok_or(Fault::Internal)?;
+        let p = self.own(owner, name)?.ok_or(Fault::Internal)?;
         match p.access {
             None => Ok(p.value),
             Some((V::Undefined, _)) => Ok(V::Undefined),
@@ -349,6 +358,12 @@ impl Runtime {
             return self.view_write(view, i, &desc.value);
         }
         let o = self.object(k)?;
+        if o.string_unit(&name).is_some() {
+            return Ok(self
+                .own(k, &name)?
+                .ok_or(Fault::Internal)?
+                .compatible(&desc));
+        }
         let previous = o.fields.get(&name);
         if previous.map_or(!o.extensible, |p| !p.compatible(&desc)) {
             return Ok(false);
