@@ -51,6 +51,17 @@ jobs:
           mv test262-checkout "$RUNNER_TEMP/test262"
           python xtask/compat/acquire.py "$RUNNER_TEMP/inputs" --test262 "$RUNNER_TEMP/test262"
 
+      # Use the hosted runner's Chrome sandbox for the unpacked test build.
+      # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
+      - name: Check pinned Chrome startup with an isolated blank page
+        run: |
+          helper=/opt/google/chrome/chrome-sandbox
+          test -x "$helper"
+          export CHROME_DEVEL_SANDBOX="$helper"
+          timeout 30 "$RUNNER_TEMP/inputs/refs/chrome-linux64/chrome" --headless --disable-gpu \
+            --disable-background-networking --user-data-dir="$RUNNER_TEMP/blank" --dump-dom about:blank
+          echo "CHROME_DEVEL_SANDBOX=$helper" >> "$GITHUB_ENV"
+
       - name: Run the matrix and check recorded d8 evidence
         run: |
           xvfb-run -a -s "-screen 0 1600x1100x24" bash xtask/compat/collect.sh "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/results"

@@ -45,6 +45,17 @@ jobs:
       - name: Fetch the pinned reference browsers
         run: bash xtask/compat/browser/references.sh "$RUNNER_TEMP/refs"
 
+      # Use the hosted runner's Chrome sandbox for the unpacked test build.
+      # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
+      - name: Check pinned Chrome startup with an isolated blank page
+        run: |
+          helper=/opt/google/chrome/chrome-sandbox
+          test -x "$helper"
+          export CHROME_DEVEL_SANDBOX="$helper"
+          timeout 30 "$RUNNER_TEMP/refs/chrome-linux64/chrome" --headless --disable-gpu \
+            --disable-background-networking --user-data-dir="$RUNNER_TEMP/blank" --dump-dom about:blank
+          echo "CHROME_DEVEL_SANDBOX=$helper" >> "$GITHUB_ENV"
+
       - name: Create the Python environment
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"
