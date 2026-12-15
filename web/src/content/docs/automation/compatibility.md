@@ -633,12 +633,14 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 180 scripts in both strictness modes with normal and stress collection, for 720 runs.
+The suite runs 212 scripts in both strictness modes with normal and stress collection, for 848 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
 It excludes tests that require subclasses, generators or a second realm.
 The suite includes all 22 pinned scripts for `getTextInfo` and `getWeekInfo`.
-Other locale information methods and the formatting services remain outside this suite.
+It also includes all 18 scripts for `getCalendars` and `getHourCycles` and eight of ten scripts for `getNumberingSystems`.
+The other two scripts require `Intl.NumberFormat.supportedLocalesOf()`.
+All six time zone list scripts run. The suite does not cover collation lists or formatting services.
 
 ### Use the Boacam interpreter from Rust
 
@@ -772,11 +774,12 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp nesting | `regexp_nesting_limit` | Nested groups, escaped delimiters, character classes and adjacent groups |
 | RegExp execution | `regexp_execution`, `regexp_work_limits` | Captures, indices, backreferences, lookaround, sticky and global matches, and work limits |
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
-| `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags and language-sensitive case conversion |
+| `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
 | String pattern methods | `regexp_match_and_search` | Custom symbol methods, empty matches, UTF-16 positions and restoration of `lastIndex` |
+| Nested array and object patterns | `nested_pattern_iteration` | Rest elements, default values, skipped elements, iterator close order and exceptions |
 | Mapped arguments | `mapped_arguments` | Writes in both directions, duplicate names, deletion, descriptors, receivers and escaped closures |
 | Parameter scope | `parameter_initialization`, `default_parameter_var_environment` | Default expressions, iterator close, parameter visibility and body declarations |
 | `arguments` | `function_arguments` | Indexed values, length, iteration, arrow functions, parameter shadowing and strict access restrictions |
@@ -818,7 +821,28 @@ Use `locale.getWeekInfo()` for the first day of the week and the weekend days.
 The result uses 1 for Monday through 7 for Sunday. The weekend array uses ascending order.
 For example, `new Intl.Locale('en-US', {firstDayOfWeek: 'wed'}).getWeekInfo()` returns `{firstDay: 3, weekend: [6, 7]}`.
 Boacam preserves language subtags of five to eight letters without an inference of script or region.
+Use `getCalendars()`, `getHourCycles()` and `getNumberingSystems()` for lists in preference order.
+The corresponding Unicode extension keys are `ca`, `hc` and `nu`. An explicit value gives a list with one entry.
+For example, `new Intl.Locale('fr-CA').getHourCycles()[0]` returns `h23`.
+Use `getTimeZones()` to list the time zones for an explicit region in alphabetical order.
+For example, `new Intl.Locale('en-GB').getTimeZones()` returns `['Europe/London']`.
+The method returns `undefined` without a region and an empty array for a region with no entries.
+The list uses 418 entries for 247 regions from the IANA 2026f `zone.tab` file.
+This list does not change the UTC clock behavior of `Date`.
 The locale tests do not establish full `Intl` conformance.
+
+Boacam uses local CLDR 49.0.0 and IANA 2026f tables for these lists.
+To reproduce the tables, run these commands from the repository root with Python 3, npm, curl and rustfmt.
+The npm and curl commands download the data archives. The generator checks all three SHA-256 hashes.
+It verifies prefix lookup for all 657 number data files before it writes the Rust source.
+
+```sh
+archive_dir=$(mktemp -d)
+npm pack --ignore-scripts --pack-destination "$archive_dir" cldr-core@49.0.0 cldr-numbers-full@49.0.0
+curl -fSL https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz -o "$archive_dir/tzdata2026f.tar.gz"
+python3 tools/locale_tables.py "$archive_dir"
+git diff --exit-code -- crates/echeeweb-js/src/boacam/runtime/intl/data.rs
+```
 
 Boacam supports `Atomics` operations on integer typed arrays in one interpreter agent.
 These operations exclude `Uint8ClampedArray`. The interpreter checks the buffer again after argument conversion before it reads or writes an element.

@@ -2,6 +2,7 @@
 use super::*;
 use std::collections::HashSet;
 
+mod data;
 mod tag;
 
 impl Runtime {
@@ -195,6 +196,65 @@ impl Runtime {
             ObjectKind::Locale(tag.into()),
         )))?))
     }
+    fn locale_preferences(&mut self, record: &tag::Record, method: &str) -> Js<V> {
+        use icu_locale_core::preferences::LocalePreferences;
+        let locale = &record.locale;
+        let keyword = match method {
+            "getCalendars" => "ca",
+            "getHourCycles" => "hc",
+            "getNumberingSystems" => "nu",
+            _ => return Err(Fault::Internal),
+        };
+        let key = keyword
+            .parse::<icu_locale_core::extensions::unicode::Key>()
+            .map_err(|_| Fault::Internal)?;
+        if let Some(value) = locale.extensions.unicode.keywords.get(&key) {
+            let value = value
+                .as_subtags_slice()
+                .iter()
+                .map(|x| x.as_str())
+                .collect::<Vec<_>>()
+                .join("-");
+            self.charge_text(value.len())?;
+            return self.array_of([V::text(&value)]);
+        }
+        let values = if keyword == "nu" {
+            // Number formatting uses locale prefix lookup, without likely subtags.
+            let id = record.restore(locale.id.to_string());
+            let mut prefix = id.as_str();
+            loop {
+                self.tick()?;
+                if let Some(list) = data::numbers(prefix) {
+                    break list;
+                }
+                let Some((parent, _)) = prefix.rsplit_once('-') else {
+                    break &["latn"][..];
+                };
+                prefix = parent;
+            }
+        } else {
+            // ICU applies rg, explicit region and subdivision in this order.
+            let prefs = LocalePreferences::from(locale).to_data_locale_region_priority();
+            let mut region = prefs.region;
+            if region.is_none() && record.long.is_none() {
+                let mut id = locale.id.clone();
+                maximize(&mut id)?;
+                region = id.region;
+            }
+            let region = region.as_ref().map_or("001", |r| r.as_str());
+            if keyword == "ca" {
+                data::calendars(region).or_else(|| data::calendars("001"))
+            } else {
+                data::hours(&format!("{}-{region}", locale.id.language))
+                    .or_else(|| data::hours(region))
+                    .or_else(|| data::hours("001"))
+            }
+            .ok_or(Fault::Internal)?
+        };
+        self.charge_text(values.iter().map(|x| x.len()).sum())?;
+        self.array_of(values.iter().map(|x| V::text(x)))
+    }
+
     pub(super) fn locale_builtin(
         &mut self,
         id: &str,
@@ -226,6 +286,9 @@ impl Runtime {
             .strip_prefix("Intl.Locale.prototype.")
             .ok_or(Fault::Internal)?;
         let value = match method {
+            "getCalendars" | "getHourCycles" | "getNumberingSystems" => {
+                return self.locale_preferences(&record, method);
+            }
             "getTextInfo" => {
                 use icu_locale::{Direction, LocaleDirectionality};
                 if locale.id.script.is_none() && record.long.is_none() {
@@ -245,6 +308,16 @@ impl Runtime {
                 let result = self.plain()?;
                 self.property(result, "direction".into(), direction)?;
                 return Ok(V::Object(result));
+            }
+            "getTimeZones" => {
+                // Only an explicit region selects zones, even when likely
+                // subtags or a region override would supply a territory.
+                let Some(region) = locale.id.region else {
+                    return Ok(V::Undefined);
+                };
+                let zones = data::zones(region.as_str()).unwrap_or_default();
+                self.charge_text(zones.iter().map(|zone| zone.len()).sum())?;
+                return self.array_of(zones.iter().map(|zone| V::text(zone)));
             }
             "getWeekInfo" => {
                 let week = icu_calendar::week::WeekInformation::try_new((&*locale).into())

@@ -2275,6 +2275,28 @@ fn default_parameter_var_environment() {
 }
 
 #[test]
+fn nested_pattern_iteration() {
+    for stress in [false, true] {
+        for source in [
+            "let s='';for(const {a:[b,{c=3}]} of [{a:[1,{}]},{a:[2,{c:4}]}])s+=b+c;s==='46'",
+            "function f([{x:[a,...[b,c]]}]){return a+b+c}f([{x:[1,2,3]}])===6",
+            "let log='';function it(k,v){return {[Symbol.iterator](){return this},next(){return {value:v,done:false}},return(){log+=k;throw 9}}}try{let [[{a}]]=it('o',it('i',null))}catch(e){log+=e instanceof TypeError}log==='iotrue'",
+            "let log='';let inner={[Symbol.iterator](){return this},next(){throw 1},return(){log+='i';return {}}};let outer={[Symbol.iterator](){return this},next(){return {value:inner}},return(){log+='o';return {}}};try{let [[a]]=outer}catch(e){log+=e}log==='o1'",
+            "let n=0;let it={[Symbol.iterator](){return this},next(){return {get value(){n++;return 1}}}};let {x:[,a]}={x:it};a===1&&n===1",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn locale_lists_and_options() {
     for stress in [false, true] {
         for source in [
@@ -2288,6 +2310,15 @@ fn locale_lists_and_options() {
             "new Intl.Locale('ar-Zzzz').getTextInfo().direction===undefined&&new Intl.Locale('pa-PK').getTextInfo().direction==='rtl'",
             "let l=new Intl.Locale('en-US-u-fw-wed');let w=l.getWeekInfo();w.weekend[0]=1;w.firstDay===3&&l.getWeekInfo().weekend.join()==='6,7'",
             "let l=new Intl.Locale('de-DE-u-rg-uszzzz');l.getWeekInfo().firstDay===7",
+            "let l=new Intl.Locale('fr-CA');l.getHourCycles()[0]==='h23'&&new Intl.Locale('en-CA').getHourCycles()[0]==='h12'",
+            "let l=new Intl.Locale('en-US-u-ca-buddhist-hc-h24-nu-deva');l.getCalendars().join()==='buddhist'&&l.getHourCycles().join()==='h24'&&l.getNumberingSystems().join()==='deva'",
+            "let l=new Intl.Locale('fa-JP-u-rg-thzzzz-sd-inka');l.getCalendars()[0]==='buddhist'&&new Intl.Locale('fa-u-sd-inka').getCalendars().join()==='gregory,indian'",
+            "let l=new Intl.Locale('hi-Latn-IN');l.getNumberingSystems().join()==='latn'&&new Intl.Locale('hi-IN').getNumberingSystems().join()==='latn,deva'",
+            "new Intl.Locale('und-SA').getNumberingSystems().join()==='latn'&&new Intl.Locale('qfz').getNumberingSystems().join()==='latn'",
+            "let l=new Intl.Locale('ar');l.getNumberingSystems()[0]='changed';l.getNumberingSystems()[0]==='latn'",
+            "new Intl.Locale('en-u-rg-uszzzz').getTimeZones()===undefined&&new Intl.Locale('en-GB-u-rg-uszzzz').getTimeZones().join()==='Europe/London'",
+            "let l=new Intl.Locale('en-US');let zones=l.getTimeZones();zones[0]='changed';l.getTimeZones().length===29&&l.getTimeZones()[0]!=='changed'",
+            "new Intl.Locale('is-IS').getTimeZones().join()==='Atlantic/Reykjavik'&&new Intl.Locale('en-001').getTimeZones().length===0",
             "let l=new Intl.Locale('tr');'I'.toLocaleLowerCase(l)==='ı'",
             "try{'I'.toLocaleLowerCase(['tr','en-US-US'])}catch(e){e instanceof RangeError}",
             "let a=[];for(const [k,v] of Object.entries({en:1,fr:2})){a.push(()=>k+v)}a[0]()==='en1'&&a[1]()==='fr2'",
