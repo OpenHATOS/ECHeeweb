@@ -41,7 +41,7 @@ browser_suite() {
       --wpt "$inputs/wpt" --validator "$tool" --out "$out/$runner-$mode" --verbose || failed=1
   done
 }
-browser_suite echeeweb --binary target/debug/echeeweb
+browser_suite echeeweb --backend boa --binary target/debug/echeeweb
 browser_suite chrome --binary "$inputs/refs/chrome-linux64/chrome" --driver "$inputs/refs/chromedriver-linux64/chromedriver"
 browser_suite firefox --binary "$inputs/refs/firefox/firefox" --driver "$inputs/refs/geckodriver"
 python "$here/baseline.py" "$out"

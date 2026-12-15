@@ -198,6 +198,20 @@ The first script schedules a promise callback and throws an exception.
 The browser reports the exception and runs the callback before the next script.
 The paragraph shows `start-throw-job-next`. The test also checks the error message.
 
+## Check the JavaScript interface
+
+Run `cargo test --locked -p echeeweb-js` to check the adapter without a window.
+The page thread creates a `Realm` for the document.
+Use `evaluate_script` for a classic script and `evaluate_rooted` to keep a result for an identity check.
+Use each handle only in its original realm.
+A handle does not keep the document alive.
+The module method reports an unsupported operation. It does not execute the source as a classic script.
+
+A local Rust test can use `set_debug_hook` to observe script and checkpoint events.
+The checkpoint runs after a return or an exception.
+If the script and the checkpoint each report an error, the caller gets the script error.
+The hook does not start a server.
+
 ## Run the browser fixtures
 
 [Issue #82](https://github.com/OpenHATOS/ECHeeweb/issues/82) adds 15 local cases.
@@ -253,7 +267,7 @@ for mode in headless headed; do
   fi
   for runner in echeeweb chrome firefox; do
     case $runner in
-      echeeweb) opts=(--binary target/debug/echeeweb) ;;
+      echeeweb) opts=(--backend boa --binary target/debug/echeeweb) ;;
       chrome) opts=(--binary "$CHROME" --driver "$CHROMEDRIVER") ;;
       firefox) opts=(--binary "$FIREFOX" --driver "$GECKODRIVER") ;;
     esac
@@ -263,6 +277,13 @@ for mode in headless headed; do
   done
 done
 ```
+
+The ECHeeweb runner uses `--backend boa` by default in both modes.
+It passes `--compat-backend boa` to the fixture build and records the selection in each case command.
+The runner checks the backend before the first case.
+If you select `--backend boacam`, the probe fails because Boacam cannot run browser scripts yet.
+Do not specify a backend for Chrome or Firefox.
+The standard browser build has no backend switch.
 
 The fixture build uses `ECHEEWEB_FIXTURE_CA` only for HTTPS to `127.0.0.1`.
 The runner creates a temporary CA and a certificate for this IP address.

@@ -72,7 +72,7 @@ cargo build --workspace
 <details>
 <summary>Platform notes</summary>
 
-- **Linux, Windows and macOS:** use the same commands. CI runs the tests on all three.
+- **Linux, Windows and macOS:** use the same commands. CI runs the workspace tests on Ubuntu and Windows. On macOS, run `cargo test --workspace` locally.
 - **HATOS (x86-64, musl):** add the target, then build the shipped crates:
 
   ```bash

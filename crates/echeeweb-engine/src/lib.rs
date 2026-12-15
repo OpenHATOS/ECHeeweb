@@ -17,6 +17,8 @@ pub use echeeweb_fonts::build_font_context;
 pub use echeeweb_js::ScriptValue;
 pub use history::HistoryStack;
 pub use load::{Document, Session, build_page, settle};
+#[cfg(feature = "compat-fixtures")]
+pub use script::select_fixture_backend;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -191,7 +193,7 @@ impl WebPage {
             url: self.url.clone(),
             navigations: self.nav_sink.clone(),
         });
-        let Ok(mut realm) = echeeweb_js::Realm::new(host) else {
+        let Ok(mut realm) = script::new_realm(host) else {
             return;
         };
         let mut scripts: Vec<_> = {
@@ -242,7 +244,7 @@ impl WebPage {
                     (_, Some(source)) => source,
                     _ => continue,
                 };
-                if let Err(error) = realm.evaluate(&source) {
+                if let Err(error) = realm.evaluate_script(&source) {
                     eprintln!("Page script: {error}");
                 }
             }
