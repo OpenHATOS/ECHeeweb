@@ -54,6 +54,21 @@ impl Runtime {
 use builtin::arg;
 use icu_locale_core::subtags::Variants;
 
+fn maximize(id: &mut icu_locale_core::LanguageIdentifier) -> Js<()> {
+    icu_locale::LocaleExpander::new_extended().maximize(id);
+    // ICU4X leaves und unchanged when no more specific match exists.
+    // CLDR 49 maps bare und to en-Latn-US.
+    if id.language.is_unknown() {
+        let fallback = "en-Latn-US"
+            .parse::<icu_locale_core::LanguageIdentifier>()
+            .map_err(|_| Fault::Internal)?;
+        id.language = fallback.language;
+        id.script = id.script.or(fallback.script);
+        id.region = id.region.or(fallback.region);
+    }
+    Ok(())
+}
+
 fn invalid() -> Fault {
     Fault::Native(NativeError::Range, "Invalid locale or option")
 }
@@ -211,6 +226,43 @@ impl Runtime {
             .strip_prefix("Intl.Locale.prototype.")
             .ok_or(Fault::Internal)?;
         let value = match method {
+            "getTextInfo" => {
+                use icu_locale::{Direction, LocaleDirectionality};
+                if locale.id.script.is_none() && record.long.is_none() {
+                    maximize(&mut locale.id)?;
+                }
+                // ICU treats Zzzz as a missing script. An explicit unknown
+                // script must suppress likely-script inference here.
+                let direction = if locale.id.script.is_none_or(|s| s.as_str() == "Zzzz") {
+                    V::Undefined
+                } else {
+                    match LocaleDirectionality::new_extended().get(&locale.id) {
+                        Some(Direction::LeftToRight) => V::text("ltr"),
+                        Some(Direction::RightToLeft) => V::text("rtl"),
+                        _ => V::Undefined,
+                    }
+                };
+                let result = self.plain()?;
+                self.property(result, "direction".into(), direction)?;
+                return Ok(V::Object(result));
+            }
+            "getWeekInfo" => {
+                let week = icu_calendar::week::WeekInformation::try_new((&*locale).into())
+                    .map_err(|_| invalid())?;
+                // ICU orders the weekend relative to the locale's first day.
+                // ECMA-402 uses ascending ISO weekday numbers.
+                let mut days: Vec<_> = week.weekend().map(|day| day as u8).collect();
+                days.sort_unstable();
+                let result = self.plain()?;
+                self.property(
+                    result,
+                    "firstDay".into(),
+                    V::Number(week.first_weekday as u8 as f64),
+                )?;
+                let weekend = self.array_of(days.into_iter().map(|day| V::Number(day.into())))?;
+                self.property(result, "weekend".into(), weekend)?;
+                return Ok(V::Object(result));
+            }
             "toString" => Some(tag.to_string()),
             "baseName" => Some(record.restore(record.locale.id.to_string())),
             "language" => Some(
@@ -222,24 +274,13 @@ impl Runtime {
             "region" => locale.id.region.map(|x| x.to_string()),
             "variants" => (!locale.id.variants.is_empty()).then(|| locale.id.variants.to_string()),
             "maximize" | "minimize" => {
-                let expander = icu_locale::LocaleExpander::new_extended();
                 if record.long.is_none() {
-                    expander.maximize(&mut locale.id);
-                    // ICU4X leaves und unchanged when no more specific
-                    // match exists. CLDR 49 maps bare und to en-Latn-US.
-                    if locale.id.language.is_unknown() {
-                        let fallback = "en-Latn-US"
-                            .parse::<icu_locale_core::LanguageIdentifier>()
-                            .map_err(|_| Fault::Internal)?;
-                        locale.id.language = fallback.language;
-                        locale.id.script = locale.id.script.or(fallback.script);
-                        locale.id.region = locale.id.region.or(fallback.region);
-                    }
+                    maximize(&mut locale.id)?;
                     if method == "minimize"
                         && locale.id.script.is_some()
                         && locale.id.region.is_some()
                     {
-                        expander.minimize(&mut locale.id);
+                        icu_locale::LocaleExpander::new_extended().minimize(&mut locale.id);
                     }
                 }
                 return self.locale_object(record, proto);

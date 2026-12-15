@@ -633,11 +633,12 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 158 scripts in both strictness modes with normal and stress collection, for 632 runs.
+The suite runs 180 scripts in both strictness modes with normal and stress collection, for 720 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
 It excludes tests that require subclasses, generators or a second realm.
-The locale information methods such as `getWeekInfo` and the formatting services remain outside this suite.
+The suite includes all 22 pinned scripts for `getTextInfo` and `getWeekInfo`.
+Other locale information methods and the formatting services remain outside this suite.
 
 ### Use the Boacam interpreter from Rust
 
@@ -807,11 +808,15 @@ The table lists the scope of the checks. A pass does not prove support for the c
 
 String indices count UTF-16 code units. The string iterator combines a valid surrogate pair into one code point.
 Normalization and case conversion preserve lone surrogates. The `toWellFormed()` method replaces them with U+FFFD.
-The locked ICU4X 2.4.0 normalization, case, locale and property data use Unicode 18.0.0 and CLDR 49.0.0.
+The locked ICU4X 2.4.0 normalization, case, locale, calendar and property data use Unicode 18.0.0 and CLDR 49.0.0.
 Case conversion uses the first requested language tag or the root locale (`und`) by default.
 Use `Intl.getCanonicalLocales` to validate locale identifiers and remove duplicates in input order.
 Use `new Intl.Locale(tag, options)` to apply language, script, region, variant and Unicode keyword options.
 The `maximize` and `minimize` methods preserve extensions.
+Use `locale.getTextInfo().direction` for the text direction. It returns `ltr`, `rtl` or `undefined` for an unknown direction.
+Use `locale.getWeekInfo()` for the first day of the week and the weekend days.
+The result uses 1 for Monday through 7 for Sunday. The weekend array uses ascending order.
+For example, `new Intl.Locale('en-US', {firstDayOfWeek: 'wed'}).getWeekInfo()` returns `{firstDay: 3, weekend: [6, 7]}`.
 Boacam preserves language subtags of five to eight letters without an inference of script or region.
 The locale tests do not establish full `Intl` conformance.
 

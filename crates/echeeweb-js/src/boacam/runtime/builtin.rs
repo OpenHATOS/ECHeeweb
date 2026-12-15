@@ -48,6 +48,8 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
 const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
 const METHODS: &[(&str, usize)] = &[
     ("Intl.getCanonicalLocales", 1),
+    ("Intl.Locale.prototype.getTextInfo", 0),
+    ("Intl.Locale.prototype.getWeekInfo", 0),
     ("Intl.Locale.prototype.toString", 0),
     ("Intl.Locale.prototype.maximize", 0),
     ("Intl.Locale.prototype.minimize", 0),
@@ -586,6 +588,7 @@ impl Runtime {
                 || views::is_getter(name)
                 || base == "RegExp.prototype" && regexp::getter(name)
                 || base == "Intl.Locale.prototype"
+                    && !name.starts_with("get")
                     && !matches!(name, "maximize" | "minimize" | "toString");
             let display = if getter {
                 format!("get {name}")

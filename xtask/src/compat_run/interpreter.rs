@@ -1301,6 +1301,28 @@ fn boacam_intl() -> Result<(), String> {
         "Locale/prototype/firstDayOfWeek/prop-desc.js",
         "Locale/prototype/firstDayOfWeek/valid-id.js",
         "Locale/prototype/firstDayOfWeek/valid-options.js",
+        "Locale/prototype/getTextInfo/branding.js",
+        "Locale/prototype/getTextInfo/language-subtag-with-more-than-three-letters.js",
+        "Locale/prototype/getTextInfo/name.js",
+        "Locale/prototype/getTextInfo/output-object-keys.js",
+        "Locale/prototype/getTextInfo/output-object.js",
+        "Locale/prototype/getTextInfo/prop-desc.js",
+        "Locale/prototype/getTextInfo/script-metadata-rtl-is-unknown.js",
+        "Locale/prototype/getTextInfo/script-metadata-unlisted-language-script-is-rtl.js",
+        "Locale/prototype/getTextInfo/script-subtag-missing.js",
+        "Locale/prototype/getTextInfo/script-subtag-present.js",
+        "Locale/prototype/getTextInfo/script-unregistered-or-privateuse.js",
+        "Locale/prototype/getWeekInfo/branding.js",
+        "Locale/prototype/getWeekInfo/firstDay-by-id.js",
+        "Locale/prototype/getWeekInfo/firstDay-by-option.js",
+        "Locale/prototype/getWeekInfo/likely-subtags-region.js",
+        "Locale/prototype/getWeekInfo/name.js",
+        "Locale/prototype/getWeekInfo/output-object-keys.js",
+        "Locale/prototype/getWeekInfo/output-object.js",
+        "Locale/prototype/getWeekInfo/prop-desc.js",
+        "Locale/prototype/getWeekInfo/region-override.js",
+        "Locale/prototype/getWeekInfo/region-priority.js",
+        "Locale/prototype/getWeekInfo/subdivision-region.js",
         "Locale/prototype/hourCycle/branding.js",
         "Locale/prototype/hourCycle/name.js",
         "Locale/prototype/hourCycle/prop-desc.js",
@@ -1342,7 +1364,7 @@ fn boacam_intl() -> Result<(), String> {
         "Locale/reject-duplicate-variants-in-tlang.js",
         "Locale/reject-duplicate-variants.js",
     ];
-    run_suite("intl402", cases, "BOACAM_INTL_REPORT", 632)
+    run_suite("intl402", cases, "BOACAM_INTL_REPORT", 720)
 }
 
 fn run_suite(
