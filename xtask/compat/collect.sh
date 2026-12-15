@@ -9,6 +9,15 @@ out=$(realpath -m "${2:?Expected a new report directory}")
 mkdir "$out"
 test -z "$(git status --porcelain)" || { echo "Need a clean checkout" >&2; exit 1; }
 cargo build --locked --target-dir target -p xtask -p compat-boa-shell -p echeeweb --features echeeweb/compat-fixtures
+# Exercise the actual window discovery path before 45 headed attempts.
+# Only this built-in page can send startup diagnostics to the console.
+target/debug/echeeweb --javascript echeeweb://newtab &
+window_pid=$!
+trap 'kill "$window_pid" 2>/dev/null || true' EXIT
+timeout 12 xdotool search --sync --onlyvisible --pid "$window_pid" >/dev/null
+kill "$window_pid"
+wait "$window_pid" || true
+trap - EXIT
 tool=target/debug/xtask
 here=xtask/compat
 python "$here/measure.py" --binary target/debug/compat-boa-shell --out "$out/measure.json"

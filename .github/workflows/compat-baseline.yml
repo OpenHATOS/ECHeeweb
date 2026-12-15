@@ -30,7 +30,7 @@ jobs:
       - name: Install test tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool libnss3-tools libgtk-3-0t64 fontconfig
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool libnss3-tools libgtk-3-0t64 libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1 fontconfig
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/python" -m pip install -r xtask/compat/browser/requirements.txt
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
