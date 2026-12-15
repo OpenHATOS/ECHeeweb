@@ -650,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn rooted_primitive_needs_no_root() {
+    fn rooted_number_needs_no_root() {
         let (mut realm, state) = fake_realm();
         state
             .borrow_mut()

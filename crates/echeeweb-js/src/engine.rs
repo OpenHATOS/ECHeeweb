@@ -2,7 +2,7 @@
 
 use crate::{ScriptValue, realm::Exception, roots::RootKey};
 
-/// The value of a script that ran, with a root when the value is an object.
+/// A script result. Keep a root if a snapshot cannot preserve strict equality.
 pub(crate) struct Completion {
     pub(crate) value: ScriptValue,
     pub(crate) root: Option<RootKey>,
@@ -41,7 +41,7 @@ pub(crate) trait Engine {
     /// Whether `key` still holds a value.
     fn is_rooted(&self, key: RootKey) -> bool;
 
-    /// Whether two live keys hold the same object.
+    /// Compare the original values of two live keys with JavaScript strict equality.
     fn identical(&self, a: RootKey, b: RootKey) -> bool;
 
     /// Evaluate module source. A backend without modules returns

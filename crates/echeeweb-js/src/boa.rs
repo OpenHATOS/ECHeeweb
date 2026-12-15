@@ -78,7 +78,10 @@ impl BoaEngine {
 
     fn completion(&mut self, value: JsValue) -> Completion {
         let script = script_value(&value);
-        let root = matches!(script, ScriptValue::Object).then(|| self.roots.insert(value));
+        // Display strings escape unpaired surrogates. Keep the original code
+        // units for strict equality, just as we keep the original object.
+        let root = matches!(script, ScriptValue::Object | ScriptValue::String(_))
+            .then(|| self.roots.insert(value));
         Completion {
             value: script,
             root,

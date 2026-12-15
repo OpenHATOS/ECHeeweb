@@ -245,7 +245,7 @@ fn rooted_objects_are_held_until_the_handle_drops() {
 }
 
 #[test]
-fn rooted_primitives_need_no_root() {
+fn rooted_numbers_need_no_root() {
     let mut realm = realm();
     let rooted = realm.evaluate_rooted("1 + 2").unwrap();
     assert_eq!(realm.rooted_count(), 0);
@@ -346,4 +346,20 @@ fn modules_are_unsupported_until_issue_91_and_never_run_as_scripts() {
         realm.evaluate("typeof ran"),
         Ok(ScriptValue::String("undefined".to_owned()))
     );
+}
+
+#[test]
+fn string_handles_compare_original_utf16_units() {
+    let mut realm = realm();
+    let surrogate = realm.evaluate_rooted(r#"'\uD800'"#).unwrap();
+    let equal = realm
+        .evaluate_rooted("String.fromCharCode(0xd800)")
+        .unwrap();
+    let literal = realm.evaluate_rooted(r#"'\\uD800'"#).unwrap();
+    // Display text is escaped for the existing browser protocol.
+    assert_eq!(realm.inspect(&surrogate), realm.inspect(&literal));
+    assert_eq!(realm.same_object(&surrogate, &equal), Ok(true));
+    assert_eq!(realm.same_object(&surrogate, &literal), Ok(false));
+    drop((surrogate, equal, literal));
+    assert_eq!(realm.rooted_count(), 0);
 }
