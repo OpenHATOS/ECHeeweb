@@ -8,10 +8,12 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
+from unittest.mock import Mock
 
-from drivers import Snapshot, candidate
+from drivers import Reference, Snapshot, candidate
 from fixtures import WPT, inputs, origins
 from PIL import Image
+from selenium.common.exceptions import WebDriverException
 from suite import CASES, Trace, assess
 
 URLS = {"main": "http://127.0.0.1:8001", "publisher": "http://127.0.0.1:8002"}
@@ -37,6 +39,28 @@ def checks(name, snap, requests, back=None):
 
 
 class Oracle(unittest.TestCase):
+    def test_capture_restarts_only_for_confirmed_navigation(self):
+        driver = Mock()
+        driver.window_handles = ["first"]
+        driver.current_window_handle = "first"
+        driver.current_url = "after"
+        driver.execute_script.side_effect = [
+            ["old", "before"],
+            ["new", "after"],
+            ["new", "after"],
+        ]
+        driver.get_screenshot_as_png.side_effect = [
+            WebDriverException(),
+            b"new paint",
+            WebDriverException(),
+        ]
+        ref = Reference(driver)
+        snap = ref.capture()
+        self.assertEqual((snap.url, snap.dom, snap.png), ("after", "new", b"new paint"))
+        with self.assertRaises(WebDriverException):
+            ref.capture()
+        driver.get.assert_not_called()
+
     def test_checkpoint_requires_error_and_order(self):
         req = [request("/checkpoint.html")]
         snap = capture("start-throw-job-next", "/checkpoint.html")

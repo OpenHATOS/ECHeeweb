@@ -21,15 +21,19 @@ shell_suite spidermonkey "$inputs/sm/js"
 if [[ -n "${ECHEEWEB_D8:-}" ]]; then
   shell_suite d8 "$ECHEEWEB_D8"
 fi
+# Retain all configurations for diagnosis when a browser reports an
+# incomplete case. Never override a nonzero adapter exit with a comparison.
+failed=0
 browser_suite() {
   local runner=$1 mode
   shift
   for mode in headless headed; do
     python -u "$here/browser/run.py" --runner "$runner" --mode "$mode" "$@" \
-      --wpt "$inputs/wpt" --validator "$tool" --out "$out/$runner-$mode" --verbose
+      --wpt "$inputs/wpt" --validator "$tool" --out "$out/$runner-$mode" --verbose || failed=1
   done
 }
 browser_suite echeeweb --binary target/debug/echeeweb
 browser_suite chrome --binary "$inputs/refs/chrome-linux64/chrome" --driver "$inputs/refs/chromedriver-linux64/chromedriver"
 browser_suite firefox --binary "$inputs/refs/firefox/firefox" --driver "$inputs/refs/geckodriver"
 python "$here/baseline.py" "$out"
+exit "$failed"

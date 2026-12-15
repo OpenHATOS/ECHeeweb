@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.chrome.service import Service as ChromeService
 from selenium.webdriver.common.by import By
 from selenium.webdriver.firefox.service import Service as FirefoxService
@@ -182,7 +183,14 @@ class Reference:
             )
             if state:
                 dom, url, *layout = state
-                png = self.driver.get_screenshot_as_png()
+                # Firefox can lose its paint target during a meta refresh.
+                # Only re-read if navigation actually changed the URL.
+                try:
+                    png = self.driver.get_screenshot_as_png()
+                except WebDriverException:
+                    if url == self.driver.current_url:
+                        raise
+                    continue
                 if url == self.driver.current_url:
                     return Snapshot(
                         dom,
