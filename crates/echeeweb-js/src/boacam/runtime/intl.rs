@@ -2,6 +2,8 @@
 use super::*;
 use std::collections::HashSet;
 
+mod collator;
+pub(super) use collator::Collation;
 mod data;
 mod tag;
 

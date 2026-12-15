@@ -465,6 +465,10 @@ impl Runtime {
                 ..
             })) => self.proxy_call(key, receiver, args, new_target),
             Some(Cell::Object(JsObject {
+                kind: ObjectKind::Compare(state),
+                ..
+            })) if !construct => self.compare_strings(state.clone(), args),
+            Some(Cell::Object(JsObject {
                 kind: ObjectKind::Revoker(_),
                 ..
             })) if !construct => self.revoke(key),
@@ -897,7 +901,7 @@ impl Runtime {
 }
 
 impl Runtime {
-    fn function_metadata(&mut self, key: Key, length: f64, name: V) -> Js<()> {
+    pub(super) fn function_metadata(&mut self, key: Key, length: f64, name: V) -> Js<()> {
         for (field, value) in [("length", V::Number(length)), ("name", name)] {
             self.define_own(
                 key,

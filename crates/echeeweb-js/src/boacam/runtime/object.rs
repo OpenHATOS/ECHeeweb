@@ -10,6 +10,8 @@ pub(super) enum Kind {
     Error,
     Date(f64),
     Locale(Rc<str>),
+    Collator(Rc<intl::Collation>, Option<Key>),
+    Compare(Rc<intl::Collation>),
     RawJson(Rc<[u16]>),
     RegExp(regexp::Pattern),
     Matches(Option<regexp::Matches>),
@@ -247,7 +249,7 @@ impl Runtime {
         Ok(V::Object(k))
     }
     pub(super) fn callable(&self, value: &V) -> bool {
-        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::Bound{..}|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
+        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::Compare(_)|Kind::Bound{..}|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
     }
     fn property_owner(&mut self, k: Key, name: &str) -> Js<Option<Key>> {
         let mut cursor = Some(k);

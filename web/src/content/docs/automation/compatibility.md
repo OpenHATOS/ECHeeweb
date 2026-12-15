@@ -633,15 +633,19 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 224 scripts in both strictness modes with normal and stress collection, for 896 runs.
+The suite runs 297 scripts in both strictness modes with normal and stress collection, for 1,188 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
 It excludes tests that require subclasses, generators or a second realm.
 The suite includes all 22 pinned scripts for `getTextInfo` and `getWeekInfo`.
 It also includes all 18 scripts for `getCalendars` and `getHourCycles` and eight of ten scripts for `getNumberingSystems`.
 The other two scripts require `Intl.NumberFormat.supportedLocalesOf()`.
-All six time zone list scripts and 12 of 13 collation list scripts run.
-The other collation script requires `Intl.Collator`. Formatting services remain outside this suite.
+All six time zone list scripts and all 13 collation list scripts run.
+The suite includes 62 of 65 `Intl.Collator` scripts and all ten `String.prototype.localeCompare` scripts.
+Two collator scripts require a subclass or another realm.
+The third, `this-value-ignored.js`, also constructs `Intl.NumberFormat` and `Intl.DateTimeFormat`.
+The Rust tests check that a call to `Intl.Collator` ignores the receiver.
+Formatting services remain outside this suite.
 
 ### Use the Boacam interpreter from Rust
 
@@ -779,6 +783,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
+| `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
 | String pattern methods | `regexp_match_and_search` | Custom symbol methods, empty matches, UTF-16 positions and restoration of `lastIndex` |
@@ -831,7 +836,15 @@ Use `getCollations()` for a sorted list of CLDR collation identifiers.
 For example, `new Intl.Locale('de-AT').getCollations()` returns `['emoji', 'eor', 'phonebk']`.
 An explicit `co` value gives a list with only that value, even for an unknown identifier.
 The default lists exclude Lingala `phonetic` and Korean `searchjl`. ICU4X 2.4.0 has no data for these two choices.
-The list alone does not verify comparison behavior.
+Use `Intl.Collator.supportedLocalesOf(tags)` to filter a locale list.
+Both locale matchers use prefix lookup in the local CLDR data. The default locale for comparisons is `en-US`.
+Use `new Intl.Collator('en', {numeric: true}).compare('10', '2')` to compare the numbers in two strings.
+This example returns a positive value. The same options apply to `'10'.localeCompare('2', 'en', {numeric: true})`.
+The `compare` function retains its options when you pass it to `Array.prototype.sort`.
+Use `resolvedOptions()` to inspect the locale, usage, sensitivity, punctuation, collation, numeric order and case order.
+ICU4X 2.4.0 supplies sort data. For German search, Boacam uses the phonebook rules that CLDR specifies.
+Other search requests use the locale sort data. The compiled ICU4X data lacks dedicated search rules.
+
 Use `getTimeZones()` to list the time zones for an explicit region in alphabetical order.
 For example, `new Intl.Locale('en-GB').getTimeZones()` returns `['Europe/London']`.
 The method returns `undefined` without a region and an empty array for a region with no entries.

@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
+    ("Intl.Collator", "Intl.Collator.prototype", 0),
     ("Intl.Locale", "Intl.Locale.prototype", 1),
     ("String", "String.prototype", 1),
     ("RegExp", "RegExp.prototype", 2),
@@ -47,6 +48,10 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
 ];
 const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
 const METHODS: &[(&str, usize)] = &[
+    ("Intl.Collator.prototype.compare", 0),
+    ("Intl.Collator.prototype.resolvedOptions", 0),
+    ("Intl.Collator.supportedLocalesOf", 1),
+    ("String.prototype.localeCompare", 1),
     ("Intl.getCanonicalLocales", 1),
     ("Intl.Locale.prototype.getCalendars", 0),
     ("Intl.Locale.prototype.getCollations", 0),
@@ -556,10 +561,19 @@ impl Runtime {
         }
         self.install_math()?;
         let intl = self.intrinsic("Intl")?;
-        let locale = self.intrinsic("Intl.Locale")?;
-        self.object_mut(intl)?
-            .insert("Locale".into(), Property::hidden(V::Object(locale)));
-        for name in ["JSON", "Atomics", "Intl", "Intl.Locale.prototype"] {
+        for &(id, _, _) in CONSTRUCTORS {
+            if let Some(name) = id.strip_prefix("Intl.") {
+                let constructor = self.intrinsic(id)?;
+                self.object_mut(intl)?
+                    .insert(name.into(), Property::hidden(V::Object(constructor)));
+            }
+        }
+        for name in ["JSON", "Atomics", "Intl"].into_iter().chain(
+            CONSTRUCTORS
+                .iter()
+                .filter(|c| c.0.starts_with("Intl."))
+                .map(|c| c.1),
+        ) {
             let namespace = self.intrinsic(name)?;
             let key = self.symbols.well_known("toStringTag")?;
             let field: Rc<str> = key.symbol_name().into();
@@ -590,6 +604,7 @@ impl Runtime {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
             let getter = matches!(name, "size" | "description")
+                || id == "Intl.Collator.prototype.compare"
                 || views::is_getter(name)
                 || base == "RegExp.prototype" && regexp::getter(name)
                 || base == "Intl.Locale.prototype"
@@ -692,6 +707,9 @@ impl Runtime {
         }
         if matches!(id.split('.').next(), Some("String" | "Boolean" | "Number")) {
             return self.primitive_builtin(id, this, args, new_target);
+        }
+        if id.starts_with("Intl.Collator") {
+            return self.collator_builtin(id, this, args, new_target);
         }
         if id.starts_with("Intl.Locale") {
             return self.locale_builtin(id, this, args, new_target);

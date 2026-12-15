@@ -232,6 +232,11 @@ impl Runtime {
         let a = arg(args, 0);
         let b = arg(args, 1);
         match method {
+            "localeCompare" => {
+                let other = self.units(a)?;
+                let state = self.collation(b, arg(args, 2))?;
+                Ok(state.compare(&s, &other))
+            }
             "iterator" => {
                 let k = self.box_value(V::String(s))?;
                 self.cursor(k, "string", "StringIterator")

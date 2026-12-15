@@ -119,6 +119,7 @@ impl Trace for Kind {
                     visit(*env)
                 }
             }
+            Kind::Collator(_, Some(compare)) => visit(*compare),
             Kind::Matches(Some(iter)) => visit(iter.matcher),
             Kind::Bound {
                 target,

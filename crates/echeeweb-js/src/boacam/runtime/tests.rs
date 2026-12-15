@@ -2395,3 +2395,33 @@ fn regexp_string_sets() {
         }
     }
 }
+
+#[test]
+fn collator_comparison_and_options() {
+    for stress in [false, true] {
+        for source in [
+            "let a=new Intl.Collator();let b=Intl.Collator.call(a);a!==b&&b instanceof Intl.Collator&&a!==Intl.Collator.call({})",
+            "let base=Intl.Collator().resolvedOptions().locale;Intl.Collator(base+'-u-co-invalid').resolvedOptions().locale===base",
+            "let c=Intl.Collator('en',{numeric:true});c.compare===c.compare&&c.compare('10','2')>0&&c.resolvedOptions().numeric",
+            "let c=new Intl.Collator('de-DE-u-co-phonebk');c.resolvedOptions().locale==='de-DE-u-co-phonebk'&&c.compare('Ä','Ab')>0",
+            "let cmp=new Intl.Collator('sv').compare;cmp.call(null,'ä','z')>0&&'ä'.localeCompare('z','sv')>0",
+            "new Intl.Collator('en',{sensitivity:'base'}).compare('é','E')===0&&'x-'.localeCompare('x','en',{ignorePunctuation:true})===0",
+            "let a=new Intl.Collator('en-US-u-kf-upper-kn',{numeric:false}).resolvedOptions();a.caseFirst==='upper'&&!a.numeric&&a.locale==='en-US-u-kf-upper'",
+            "let log='';let o=new Proxy({},{get(t,k){log+=k+';'}});Intl.Collator('de',o);log==='usage;localeMatcher;collation;numeric;caseFirst;sensitivity;ignorePunctuation;'",
+            "let a=Intl.Collator.supportedLocalesOf(['zxx','DE-de','de-DE','zh-TW-u-co-stroke']);a.join()==='de-DE,zh-TW-u-co-stroke'",
+            "try{new Intl.Collator('de',{collation:'bad_value'})}catch(e){e instanceof RangeError}",
+            "let c=new Intl.Collator('fr');let a=c.resolvedOptions();a.usage='other';c.resolvedOptions().usage==='sort'&&c.compare('é','e\\u0301')===0",
+            "try{Intl.Collator.prototype.resolvedOptions.call({})}catch(e){e instanceof TypeError}",
+            "let c=new Intl.Collator('en');let cmp=c.compare;cmp(3,2)>0&&Object.keys(c).length===0&&Object.getOwnPropertyNames(cmp).join()==='length,name'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
