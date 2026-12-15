@@ -633,7 +633,7 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 297 scripts in both strictness modes with normal and stress collection, for 1,188 runs.
+The suite runs 346 scripts in both strictness modes with normal and stress collection, for 1,384 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
 It excludes tests that require subclasses, generators or a second realm.
@@ -645,6 +645,9 @@ The suite includes 62 of 65 `Intl.Collator` scripts and all ten `String.prototyp
 Two collator scripts require a subclass or another realm.
 The third, `this-value-ignored.js`, also constructs `Intl.NumberFormat` and `Intl.DateTimeFormat`.
 The Rust tests check that a call to `Intl.Collator` ignores the receiver.
+The suite includes 49 of 53 `Intl.PluralRules` scripts.
+The other four require subclass syntax, another realm, the Temporal helper or `Intl.DateTimeFormat`.
+Rust tests check constructor calls without `new` and the option read order directly.
 
 ### Check Boacam number formats with Test262
 
@@ -803,6 +806,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
+| `Intl.PluralRules` | `plural_selection_and_option_order`, `cldr_plural_examples` | Cardinal and ordinal categories, ranges, visible digits, compact exponents and CLDR examples |
 | `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values`, `compact_notation_scales_and_carries`, `number_range_conversion_parts_and_legacy_receivers`, `localized_currency_names` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
 | `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
@@ -866,6 +870,15 @@ Use `resolvedOptions()` to inspect the locale, usage, sensitivity, punctuation, 
 ICU4X 2.4.0 supplies sort data. For German search, Boacam uses the phonebook rules that CLDR specifies.
 Other search requests use the locale sort data. The compiled ICU4X data lacks dedicated search rules.
 
+Use `new Intl.PluralRules('en', {type:'ordinal'}).select(22)` to get `two`.
+The default type is `cardinal`. For example, `new Intl.PluralRules('gv').select(20)` returns `few` for Manx.
+Use `selectRange(start, end)` to choose a category for an interval.
+The two methods share the digit limits, rounding and notation options of the number formatter.
+Visible fraction digits can change the category. For example, English distinguishes `1` from `1.0` with one required fraction digit.
+Use `resolvedOptions().pluralCategories` to get the list of categories for a locale.
+The generator reads 225 cardinal, 109 ordinal and 92 range rule sets from CLDR 49.
+The Rust test checks 7,444 examples, including the endpoints of sample intervals.
+
 Use `new Intl.NumberFormat('de').format(1234.5)` to get `1.234,5`.
 Use `formatToParts()` to get a list of type and value pairs for the same output.
 The bound `format` function retains the options of the formatter.
@@ -880,7 +893,7 @@ For example, `Intl.NumberFormat('en', {style:'currency', currency:'USD', currenc
 The formatter uses the plural category of the rounded number. An unknown currency uses the three-letter code.
 Use `Intl.NumberFormat('en', {style:'unit', unit:'kilometer-per-hour', unitDisplay:'long'}).format(2)` to get `2 kilometers per hour`.
 Boacam supports long, short and narrow forms for 45 simple units and pairs of those units.
-CLDR 49 supplies unit patterns for 657 locales. ICU4X 2.4.0 selects a plural category after the formatter rounds the value.
+CLDR 49 supplies unit patterns for 657 locales. Boacam selects a plural category after it rounds the value.
 For a compound unit, Boacam first checks for a dedicated pattern. Otherwise it combines the two unit patterns.
 The generic compound form can differ from locale conventions for grammatical case.
 Use `Intl.NumberFormat('en', {notation:'compact'}).format(9876)` to get `9.9K`.

@@ -9,7 +9,7 @@ fn unit_valid(name: &str) -> bool {
     }
 }
 
-fn prefix<T>(mut base: &str, lookup: impl Fn(&str) -> Option<T>) -> Option<T> {
+pub(super) fn prefix<T>(mut base: &str, lookup: impl Fn(&str) -> Option<T>) -> Option<T> {
     loop {
         if let Some(v) = lookup(base) {
             return Some(v);
@@ -29,6 +29,111 @@ impl Runtime {
         }
         Ok(n.floor() as i16)
     }
+    pub(super) fn digit_options(
+        &mut self,
+        opt: Option<Key>,
+        notation: &str,
+        defaults: (i16, i16),
+    ) -> Js<Digits> {
+        let get = |rt: &mut Self, name: &str| match opt {
+            Some(key) => rt.get(key, name),
+            None => Ok(V::Undefined),
+        };
+        let text = |rt: &mut Self, name: &str, allowed: &[&str], default: &str| -> Js<String> {
+            Ok(rt
+                .intl_option(opt, name, allowed)?
+                .unwrap_or_else(|| default.into()))
+        };
+        let integer = get(self, "minimumIntegerDigits")?;
+        let minimum_integer = self.digit_value(integer, 1, 21, 1)?;
+        // Fetch all four properties before coercion. A getter may modify the next one.
+        let fmin = get(self, "minimumFractionDigits")?;
+        let fmax = get(self, "maximumFractionDigits")?;
+        let smin = get(self, "minimumSignificantDigits")?;
+        let smax = get(self, "maximumSignificantDigits")?;
+        let inc = get(self, "roundingIncrement")?;
+        let increment = self.digit_value(inc, 1, 5000, 1)?;
+        if !matches!(
+            increment,
+            1 | 2 | 5 | 10 | 20 | 25 | 50 | 100 | 200 | 250 | 500 | 1000 | 2000 | 2500 | 5000
+        ) {
+            return Err(invalid());
+        }
+        let mode = text(
+            self,
+            "roundingMode",
+            &[
+                "ceil",
+                "floor",
+                "expand",
+                "trunc",
+                "halfCeil",
+                "halfFloor",
+                "halfExpand",
+                "halfTrunc",
+                "halfEven",
+            ],
+            "halfExpand",
+        )?;
+        let mut priority = text(
+            self,
+            "roundingPriority",
+            &["auto", "morePrecision", "lessPrecision"],
+            "auto",
+        )?;
+        let trailing = text(
+            self,
+            "trailingZeroDisplay",
+            &["auto", "stripIfInteger"],
+            "auto",
+        )?;
+        let has_sig = smin != V::Undefined || smax != V::Undefined;
+        let has_frac = fmin != V::Undefined || fmax != V::Undefined;
+        let mut significant = None;
+        let mut fraction = None;
+        if priority != "auto" || has_sig {
+            let min = self.digit_value(smin, 1, 21, 1)?;
+            significant = Some((min, self.digit_value(smax, min, 21, 21)?));
+        }
+        if priority != "auto" || (!has_sig && (has_frac || notation != "compact")) {
+            let (low, mut high) = defaults;
+            if increment != 1 {
+                high = low;
+            }
+            let mut min = self.digit_value(fmin, 0, 100, -1)?;
+            let max = self.digit_value(fmax, 0, 100, high.max(min))?;
+            if min < 0 {
+                min = low.min(max)
+            }
+            if min > max {
+                return Err(invalid());
+            }
+            fraction = Some((min, max));
+        }
+        if fraction.is_none() && significant.is_none() {
+            fraction = Some((0, 0));
+            significant = Some((1, 2));
+            priority = "morePrecision".into();
+        }
+        if increment != 1 {
+            if significant.is_some() {
+                return Err(incompatible_number());
+            }
+            if fraction.is_some_and(|(a, b)| a != b) {
+                return Err(invalid());
+            }
+        }
+        Ok(Digits {
+            minimum_integer,
+            fraction,
+            significant,
+            increment,
+            mode,
+            priority,
+            trailing,
+        })
+    }
+
     pub(super) fn number_format_options(&mut self, locales: V, input: V) -> Js<Rc<NumberFormat>> {
         let tags = self.canonical_locales(locales)?;
         let opt = self.intl_options(input)?;
@@ -118,11 +223,7 @@ impl Runtime {
             "symbol",
         )?;
         let currency_name = if style == "currency" && currency_display == "name" {
-            let locale = base
-                .parse::<icu_locale::Locale>()
-                .map_err(|_| Fault::Internal)?;
-            let rules = icu_plurals::PluralRules::try_new_cardinal(locale.into())
-                .map_err(|_| Fault::Internal)?;
+            let rules = rules::Rules::new(base, false);
             let names = data::currency_names(base)
                 .or_else(|| prefix(&expanded, data::currency_names))
                 .and_then(|table| {
@@ -196,92 +297,15 @@ impl Runtime {
             &["standard", "scientific", "engineering", "compact"],
             "standard",
         )?;
-        let integer = get(self, "minimumIntegerDigits")?;
-        let minimum_integer = self.digit_value(integer, 1, 21, 1)?;
-        // Fetch all four properties before coercion. A getter may modify the next one.
-        let fmin = get(self, "minimumFractionDigits")?;
-        let fmax = get(self, "maximumFractionDigits")?;
-        let smin = get(self, "minimumSignificantDigits")?;
-        let smax = get(self, "maximumSignificantDigits")?;
-        let inc = get(self, "roundingIncrement")?;
-        let increment = self.digit_value(inc, 1, 5000, 1)?;
-        if !matches!(
-            increment,
-            1 | 2 | 5 | 10 | 20 | 25 | 50 | 100 | 200 | 250 | 500 | 1000 | 2000 | 2500 | 5000
-        ) {
-            return Err(invalid());
-        }
-        let mode = text(
-            self,
-            "roundingMode",
-            &[
-                "ceil",
-                "floor",
-                "expand",
-                "trunc",
-                "halfCeil",
-                "halfFloor",
-                "halfExpand",
-                "halfTrunc",
-                "halfEven",
-            ],
-            "halfExpand",
-        )?;
-        let mut priority = text(
-            self,
-            "roundingPriority",
-            &["auto", "morePrecision", "lessPrecision"],
-            "auto",
-        )?;
-        let trailing = text(
-            self,
-            "trailingZeroDisplay",
-            &["auto", "stripIfInteger"],
-            "auto",
-        )?;
-        let has_sig = smin != V::Undefined || smax != V::Undefined;
-        let has_frac = fmin != V::Undefined || fmax != V::Undefined;
-        let mut significant = None;
-        let mut fraction = None;
-        if priority != "auto" || has_sig {
-            let min = self.digit_value(smin, 1, 21, 1)?;
-            significant = Some((min, self.digit_value(smax, min, 21, 21)?));
-        }
-        if priority != "auto" || (!has_sig && (has_frac || notation != "compact")) {
-            let (low, mut high) = match style.as_str() {
-                "currency" if notation == "standard" => {
-                    let d = data::currency_digits(&currency);
-                    (d, d)
-                }
-                "percent" => (0, 0),
-                _ => (0, 3),
-            };
-            if increment != 1 {
-                high = low;
+        let defaults = match style.as_str() {
+            "currency" if notation == "standard" => {
+                let d = data::currency_digits(&currency);
+                (d, d)
             }
-            let mut min = self.digit_value(fmin, 0, 100, -1)?;
-            let max = self.digit_value(fmax, 0, 100, high.max(min))?;
-            if min < 0 {
-                min = low.min(max)
-            }
-            if min > max {
-                return Err(invalid());
-            }
-            fraction = Some((min, max));
-        }
-        if fraction.is_none() && significant.is_none() {
-            fraction = Some((0, 0));
-            significant = Some((1, 2));
-            priority = "morePrecision".into();
-        }
-        if increment != 1 {
-            if significant.is_some() {
-                return Err(incompatible_number());
-            }
-            if fraction.is_some_and(|(a, b)| a != b) {
-                return Err(invalid());
-            }
-        }
+            "percent" => (0, 0),
+            _ => (0, 3),
+        };
+        let digits = self.digit_options(opt, &notation, defaults)?;
         let compact = text(self, "compactDisplay", &["short", "long"], "short")?;
         let compact_format = if notation == "compact" {
             let lookup = |nu: &str| {
@@ -292,11 +316,7 @@ impl Runtime {
                 .or_else(|| lookup("latn"))
                 .or_else(|| data::compact(&format!("en:latn:{compact}")))
                 .ok_or(Fault::Internal)?;
-            let locale = base
-                .parse::<icu_locale::Locale>()
-                .map_err(|_| Fault::Internal)?;
-            let rules = icu_plurals::PluralRules::try_new_cardinal(locale.into())
-                .map_err(|_| Fault::Internal)?;
+            let rules = rules::Rules::new(base, false);
             Some(Compact { rules, rows })
         } else {
             None
@@ -336,13 +356,7 @@ impl Runtime {
             unit_display,
             unit_format,
             notation,
-            minimum_integer,
-            fraction,
-            significant,
-            increment,
-            mode,
-            priority,
-            trailing,
+            digits,
             compact,
             compact_format,
             grouping,
@@ -365,15 +379,7 @@ impl Runtime {
             set("unit", V::text(&n.unit))?;
             set("unitDisplay", V::text(&n.unit_display))?;
         }
-        set("minimumIntegerDigits", V::Number(n.minimum_integer.into()))?;
-        if let Some((min, max)) = n.fraction {
-            set("minimumFractionDigits", V::Number(min.into()))?;
-            set("maximumFractionDigits", V::Number(max.into()))?;
-        }
-        if let Some((min, max)) = n.significant {
-            set("minimumSignificantDigits", V::Number(min.into()))?;
-            set("maximumSignificantDigits", V::Number(max.into()))?;
-        }
+        n.digits.write_precision(&mut set)?;
         set(
             "useGrouping",
             if n.grouping.is_empty() {
@@ -387,10 +393,32 @@ impl Runtime {
             set("compactDisplay", V::text(&n.compact))?;
         }
         set("signDisplay", V::text(&n.sign))?;
-        set("roundingIncrement", V::Number(n.increment.into()))?;
-        set("roundingMode", V::text(&n.mode))?;
-        set("roundingPriority", V::text(&n.priority))?;
-        set("trailingZeroDisplay", V::text(&n.trailing))?;
+        n.digits.write_rounding(&mut set)?;
         Ok(V::Object(obj))
+    }
+}
+
+impl Digits {
+    pub(super) fn write_precision(&self, set: &mut impl FnMut(&str, V) -> Js<()>) -> Js<()> {
+        set(
+            "minimumIntegerDigits",
+            V::Number(self.minimum_integer.into()),
+        )?;
+        if let Some((min, max)) = self.fraction {
+            set("minimumFractionDigits", V::Number(min.into()))?;
+            set("maximumFractionDigits", V::Number(max.into()))?;
+        }
+        if let Some((min, max)) = self.significant {
+            set("minimumSignificantDigits", V::Number(min.into()))?;
+            set("maximumSignificantDigits", V::Number(max.into()))?;
+        }
+        Ok(())
+    }
+    pub(super) fn write_rounding(&self, set: &mut impl FnMut(&str, V) -> Js<()>) -> Js<()> {
+        set("roundingIncrement", V::Number(self.increment.into()))?;
+        set("roundingMode", V::text(&self.mode))?;
+        set("roundingPriority", V::text(&self.priority))?;
+        set("trailingZeroDisplay", V::text(&self.trailing))?;
+        Ok(())
     }
 }

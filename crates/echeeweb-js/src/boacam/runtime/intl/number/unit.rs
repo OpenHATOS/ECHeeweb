@@ -1,7 +1,7 @@
 //! CLDR unit widths, cardinal categories and compound patterns.
 use super::*;
 use fixed_decimal::Decimal;
-use icu_plurals::{PluralCategory, PluralRules};
+use rules::{Category as PluralCategory, Rules as PluralRules};
 
 #[derive(Debug)]
 pub(super) struct Unit {
@@ -27,10 +27,7 @@ pub(super) fn category_index(category: PluralCategory) -> usize {
 
 impl Unit {
     pub(super) fn new(base: &str, rows: &'static [u16], name: &str, width: &str) -> Js<Self> {
-        let locale = base
-            .parse::<icu_locale::Locale>()
-            .map_err(|_| Fault::Internal)?;
-        let rules = PluralRules::try_new_cardinal(locale.into()).map_err(|_| Fault::Internal)?;
+        let rules = PluralRules::new(base, false);
         let per = data::SIMPLE_UNITS.len() + data::RATIOS.len();
         let start = match width {
             "long" => 0,

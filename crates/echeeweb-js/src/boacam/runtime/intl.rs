@@ -6,7 +6,8 @@ mod collator;
 pub(super) use collator::Collation;
 mod data;
 mod number;
-pub(super) use number::NumberFormat;
+mod rules;
+pub(super) use number::{NumberFormat, PluralState};
 mod tag;
 
 impl Runtime {

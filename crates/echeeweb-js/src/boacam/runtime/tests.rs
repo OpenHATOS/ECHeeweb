@@ -2572,3 +2572,31 @@ fn localized_currency_names() {
         }
     }
 }
+
+#[test]
+fn plural_selection_and_option_order() {
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        assert_eq!(realm.evaluate_script("['ar','en','fa','fr','gv','ko','sl'].map(l=>new Intl.PluralRules(l).resolvedOptions().pluralCategories.join()).join('|')").unwrap(),ScriptValue::String("zero,one,two,few,many,other|one,other|one,other|one,many,other|one,two,few,many,other|other|one,two,few,other".into()));
+        for source in [
+            "let p=new Intl.PluralRules('en',{type:'ordinal'});[1,2,3,4,11,21].map(x=>p.select(x)).join()==='one,two,few,other,other,one'",
+            "let p=new Intl.PluralRules('en',{maximumFractionDigits:0});p.selectRange(0.9,1.1)==='one'&&p.selectRange(1,2)==='other'",
+            "let p=new Intl.PluralRules('ru');p.select('9007199254741001')==='one'&&p.select(9007199254741001n)==='one'",
+            "let p=new Intl.PluralRules('fr',{notation:'compact'});p.select(1500000)==='many'",
+            "let p=new Intl.PluralRules('en',{minimumFractionDigits:1});p.select(1)==='other'",
+            "let p=new Intl.PluralRules('en',{minimumFractionDigits:1,trailingZeroDisplay:'stripIfInteger'});p.select(1)==='one'",
+            "let reads=[];new Intl.PluralRules('en',new Proxy({},{get(t,k){reads.push(k)}}));reads.join()==='localeMatcher,type,notation,compactDisplay,minimumIntegerDigits,minimumFractionDigits,maximumFractionDigits,minimumSignificantDigits,maximumSignificantDigits,roundingIncrement,roundingMode,roundingPriority,trailingZeroDisplay'",
+            "try{Intl.PluralRules.call(new Intl.Collator())}catch(e){e instanceof TypeError}",
+            "let a=new Intl.PluralRules('fr');let x=a.resolvedOptions();x.pluralCategories.pop();a.resolvedOptions().pluralCategories.length===3",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

@@ -6,7 +6,8 @@ use fixed_decimal::{
 
 pub(super) type Parts = Vec<(&'static str, String)>;
 
-enum Input {
+#[derive(PartialEq)]
+pub(super) enum Input {
     Finite(Decimal),
     Infinity(bool),
     Nan,
@@ -45,7 +46,7 @@ fn decimal(text: &str) -> Js<Decimal> {
     Ok(n)
 }
 
-fn input(v: V) -> Js<Input> {
+pub(super) fn input(v: V) -> Js<Input> {
     if let V::Big(n) = &v {
         return decimal(&n.to_string()).map(Input::Finite);
     }
@@ -78,7 +79,7 @@ fn input(v: V) -> Js<Input> {
     decimal(ryu_js::Buffer::new().format(n)).map(Input::Finite)
 }
 
-impl NumberFormat {
+impl Digits {
     fn round(&self, n: &mut Decimal) -> Js<()> {
         let mode = match self.mode.as_str() {
             "ceil" => Mode::Ceil,
@@ -138,6 +139,49 @@ impl NumberFormat {
         Ok(())
     }
 
+    // NumberFormat and PluralRules must use the same scale after a carry.
+    pub(super) fn scale(
+        &self,
+        n: &mut Decimal,
+        notation: &str,
+        rows: Option<&'static [(i16, &'static str)]>,
+    ) -> Js<(i16, Option<&'static str>)> {
+        if notation == "standard" {
+            self.round(n)?;
+            return Ok((0, None));
+        }
+        let original = n.clone();
+        let mut magnitude = n.nonzero_magnitude_start();
+        for attempt in 0..2 {
+            let (power, labels) = if let Some(rows) = rows {
+                if magnitude < 3 {
+                    (0, Some("0"))
+                } else {
+                    let (shift, patterns) = *rows
+                        .get((magnitude - 3) as usize)
+                        .or_else(|| rows.last())
+                        .ok_or(Fault::Internal)?;
+                    (shift, Some(patterns))
+                }
+            } else {
+                let step = if notation == "engineering" { 3 } else { 1 };
+                (magnitude.div_euclid(step) * step, None)
+            };
+            n.multiply_pow10(-power);
+            self.round(n)?;
+            let rounded = n.nonzero_magnitude_start() + power;
+            if attempt == 0 && rounded > magnitude {
+                magnitude = rounded;
+                *n = original.clone();
+                continue;
+            }
+            return Ok((power, labels));
+        }
+        Err(Fault::Internal)
+    }
+}
+
+impl NumberFormat {
     fn render(&self, value: Input) -> Js<Parts> {
         let [
             point,
@@ -182,63 +226,30 @@ impl NumberFormat {
                     n.multiply_pow10(2);
                 }
                 let negative = n.sign() == Sign::Negative;
-                if let Some(compact) = &self.compact_format {
-                    let original = n.clone();
-                    let mut magnitude = n.nonzero_magnitude_start();
-                    // A carry can change the scale (999,500 -> 1M). Recompute
-                    // from the original value to avoid rounding twice.
-                    for attempt in 0..2 {
-                        let (shift, patterns) = if magnitude < 3 {
-                            (0, "0")
-                        } else {
-                            let i = (magnitude - 3) as usize;
-                            *compact
-                                .rows
-                                .get(i)
-                                .or_else(|| compact.rows.last())
-                                .ok_or(Fault::Internal)?
-                        };
-                        n = original.clone();
-                        n.multiply_pow10(-shift);
-                        self.round(&mut n)?;
-                        let rounded = n.nonzero_magnitude_start() + shift;
-                        if attempt == 0 && rounded > magnitude {
-                            magnitude = rounded;
-                            continue;
-                        }
-                        let index = if n.nonzero_magnitude_start() == 0
-                            && n.nonzero_magnitude_end() == 0
-                            && n.digit_at(0) == 1
-                            && patterns.split('|').nth(6).is_some()
-                        {
-                            6
-                        } else {
-                            unit::category_index(compact.rules.category_for(&n))
-                        };
-                        compact_pattern = Some(
-                            patterns
-                                .split('|')
-                                .nth(index)
-                                .filter(|s| !s.is_empty())
-                                .unwrap_or_else(|| patterns.split('|').next().unwrap_or("0")),
-                        );
-                        break;
-                    }
+                let (power, labels) = self.digits.scale(
+                    &mut n,
+                    &self.notation,
+                    self.compact_format.as_ref().map(|c| c.rows),
+                )?;
+                if let (Some(compact), Some(patterns)) = (&self.compact_format, labels) {
+                    let index = if n.nonzero_magnitude_start() == 0
+                        && n.nonzero_magnitude_end() == 0
+                        && n.digit_at(0) == 1
+                        && patterns.split('|').nth(6).is_some()
+                    {
+                        6
+                    } else {
+                        unit::category_index(compact.rules.category_for(&n))
+                    };
+                    compact_pattern = Some(
+                        patterns
+                            .split('|')
+                            .nth(index)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or_else(|| patterns.split('|').next().unwrap_or("0")),
+                    );
                 } else if matches!(self.notation.as_str(), "scientific" | "engineering") {
-                    let step = if self.notation == "engineering" { 3 } else { 1 };
-                    let mut power = n.nonzero_magnitude_start().div_euclid(step) * step;
-                    let original = n.clone();
-                    n.multiply_pow10(-power);
-                    self.round(&mut n)?;
-                    if n.nonzero_magnitude_start() >= step {
-                        power += step;
-                        n = original;
-                        n.multiply_pow10(-power);
-                        self.round(&mut n)?;
-                    }
                     exponent = Some(power);
-                } else {
-                    self.round(&mut n)?;
                 }
                 (negative, n.is_zero(), Some(n))
             }

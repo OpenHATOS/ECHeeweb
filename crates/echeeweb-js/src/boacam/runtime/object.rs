@@ -12,6 +12,7 @@ pub(super) enum Kind {
     Locale(Rc<str>),
     Collator(Rc<intl::Collation>, Option<Key>),
     Compare(Rc<intl::Collation>),
+    PluralRules(Rc<intl::PluralState>),
     NumberFormat(Rc<intl::NumberFormat>, Option<Key>),
     FormatNumber(Rc<intl::NumberFormat>),
     RawJson(Rc<[u16]>),

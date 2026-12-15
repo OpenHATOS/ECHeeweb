@@ -1,6 +1,8 @@
 //! ECMA-402 NumberFormat state shared by the instance and bound formatter.
 use super::*;
 mod options;
+mod plural;
+pub(in super::super) use plural::PluralState;
 mod render;
 mod unit;
 
@@ -21,6 +23,13 @@ pub(in super::super) struct NumberFormat {
     notation: String,
     compact: String,
     compact_format: Option<Compact>,
+    digits: Digits,
+    grouping: String,
+    sign: String,
+}
+
+#[derive(Debug)]
+struct Digits {
     minimum_integer: i16,
     fraction: Option<(i16, i16)>,
     significant: Option<(i16, i16)>,
@@ -28,20 +37,18 @@ pub(in super::super) struct NumberFormat {
     mode: String,
     priority: String,
     trailing: String,
-    grouping: String,
-    sign: String,
 }
 
 #[derive(Debug)]
 struct CurrencyName {
-    rules: icu_plurals::PluralRules,
+    rules: rules::Rules,
     names: Option<&'static str>,
     patterns: &'static str,
 }
 
 #[derive(Debug)]
 struct Compact {
-    rules: icu_plurals::PluralRules,
+    rules: rules::Rules,
     rows: &'static [(i16, &'static str)],
 }
 

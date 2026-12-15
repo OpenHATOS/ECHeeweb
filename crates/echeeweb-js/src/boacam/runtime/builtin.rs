@@ -5,6 +5,7 @@ use super::*;
 pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
     ("Intl.Collator", "Intl.Collator.prototype", 0),
+    ("Intl.PluralRules", "Intl.PluralRules.prototype", 0),
     ("Intl.NumberFormat", "Intl.NumberFormat.prototype", 0),
     ("Intl.Locale", "Intl.Locale.prototype", 1),
     ("String", "String.prototype", 1),
@@ -49,6 +50,10 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
 ];
 const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
 const METHODS: &[(&str, usize)] = &[
+    ("Intl.PluralRules.prototype.select", 1),
+    ("Intl.PluralRules.prototype.selectRange", 2),
+    ("Intl.PluralRules.prototype.resolvedOptions", 0),
+    ("Intl.PluralRules.supportedLocalesOf", 1),
     ("Intl.NumberFormat.prototype.format", 0),
     ("Intl.NumberFormat.prototype.formatToParts", 1),
     ("Intl.NumberFormat.prototype.formatRange", 2),
@@ -717,9 +722,14 @@ impl Runtime {
         }
         if matches!(
             id,
-            "Intl.Collator.supportedLocalesOf" | "Intl.NumberFormat.supportedLocalesOf"
+            "Intl.Collator.supportedLocalesOf"
+                | "Intl.NumberFormat.supportedLocalesOf"
+                | "Intl.PluralRules.supportedLocalesOf"
         ) {
             return self.supported_locales(args);
+        }
+        if id.starts_with("Intl.PluralRules") {
+            return self.plural_builtin(id, this, args, new_target);
         }
         if id.starts_with("Intl.NumberFormat")
             || matches!(
