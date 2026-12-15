@@ -253,6 +253,41 @@ class Contract(unittest.TestCase):
                 self.assertEqual(len(requests), 2)
 
     @unittest.skipUnless(os.getenv("ECHEEWEB_TEST_BINARY"), "requires a fixture build")
+    def test_same_url_replacement_and_chained_form_navigation(self):
+        files = {
+            "/first": Path(__file__)
+            .with_name("pages")
+            .joinpath("form.html")
+            .read_bytes(),
+            "/result.html": b"<script>location.href='/final';</script>",
+            "/final": b"<h1>done</h1>",
+        }
+        args = SimpleNamespace(
+            mode="headless", binary=os.environ["ECHEEWEB_TEST_BINARY"]
+        )
+        with TemporaryDirectory() as tmp, origins(files, Path(tmp)) as (urls, requests):
+            url = urls["main"] + "/first"
+            with candidate(args, Path(tmp), url, False, live=True) as browser:
+                browser.start(url)
+                flow = Flow(browser, browser.capture)
+                flow.read()
+                previous = flow.find("field", "input")
+                browser.call(
+                    "browsingContext.navigate",
+                    context=browser.context,
+                    url=url,
+                    wait="complete",
+                )
+                with self.assertRaisesRegex(Uncertain, "changed_control"):
+                    flow.click(previous)
+                flow.click(flow.find("field", "input"))
+                with self.assertRaisesRegex(RuntimeError, "invalid element state"):
+                    browser.keys("Rust\ue007suffix")
+                flow.read()
+                self.assertEqual(flow.last.url, urls["main"] + "/final")
+                self.assertEqual(requests[-2]["path"], "/result.html?q=Rust")
+
+    @unittest.skipUnless(os.getenv("ECHEEWEB_TEST_BINARY"), "requires a fixture build")
     def test_real_layout_click_history_and_scroll(self):
         files = {
             "/first": b'<a href="/second">next</a><p style="height:3000px">body</p>',

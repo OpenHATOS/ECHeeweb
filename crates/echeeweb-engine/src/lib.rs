@@ -90,6 +90,8 @@ pub struct WebPage {
     height: u32,
     scale: f32,
     created_at: Instant,
+    #[cfg(feature = "compat-fixtures")]
+    fixture_generation: u64,
     nav_sink: Arc<NavigationSink>,
     shell_sink: Arc<ShellSink>,
 }
@@ -166,6 +168,12 @@ impl WebPage {
             height,
             scale,
             created_at: Instant::now(),
+            #[cfg(feature = "compat-fixtures")]
+            fixture_generation: {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static NEXT: AtomicU64 = AtomicU64::new(1);
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            },
             nav_sink,
             shell_sink,
         };
@@ -269,6 +277,10 @@ impl WebPage {
     ) -> std::io::Result<()> {
         publish_fixture(dir, |pending| {
             if std::env::var_os("ECHEEWEB_FIXTURE_LAYOUT").is_some() {
+                std::fs::write(
+                    pending.join("generation"),
+                    self.fixture_generation.to_string(),
+                )?;
                 std::fs::write(pending.join("layout"), self.fixture_layout())?;
             }
             std::fs::write(pending.join("dom.html"), self.dump_dom())?;

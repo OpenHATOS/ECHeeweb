@@ -226,6 +226,7 @@ class Candidate:
             (ready / "paint.png").read_bytes(),
         )
         if (ready / "layout").exists():
+            snap.generation = int((ready / "generation").read_text())
             snap.layout = (ready / "layout").read_text()
         if (self.work / "rate-limit").exists():
             snap.status = 429

@@ -169,10 +169,10 @@ impl Browser {
         page.handle_pointer_move(x, y);
         page.handle_mouse_button(x, y, true);
         page.handle_mouse_button(x, y, false);
-        self.follow_pending(id).await
+        self.follow_pending(id).await.map(|_| ())
     }
 
-    async fn follow_pending(&mut self, id: u32) -> Result<(), String> {
+    async fn follow_pending(&mut self, id: u32) -> Result<bool, String> {
         if let Some(target) = self.record_mut(id)?.page.take_pending_navigation() {
             if target.replace {
                 let page = self.load(target.url, self.record(id)?.size).await?;
@@ -184,8 +184,9 @@ impl Browser {
             } else {
                 self.navigate(id, target.url.as_str()).await?;
             }
+            return Ok(true);
         }
-        Ok(())
+        Ok(false)
     }
 
     #[cfg(feature = "compat-fixtures")]
@@ -201,9 +202,25 @@ impl Browser {
     }
 
     #[cfg(feature = "compat-fixtures")]
-    pub async fn fixture_key(&mut self, id: u32, key: &str) -> Result<(), String> {
+    /// A key can submit a form. Follow its bounded navigation chain and
+    /// tell the adapter to stop the batch if the document or focus changed.
+    pub async fn fixture_key(&mut self, id: u32, key: &str) -> Result<bool, String> {
+        let focus = self.record(id)?.page.doc.borrow().get_focussed_node_id();
         self.key(id, key)?;
-        self.follow_pending(id).await
+        tokio::time::timeout(TIMEOUT, async {
+            for step in 0..10 {
+                if !self.follow_pending(id).await? {
+                    return Ok(step != 0
+                        || focus != self.record(id)?.page.doc.borrow().get_focussed_node_id());
+                }
+            }
+            if self.record(id)?.page.take_pending_navigation().is_some() {
+                return Err("Key navigation limit reached".into());
+            }
+            Ok(true)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     pub fn key(&mut self, id: u32, key: &str) -> Result<(), String> {

@@ -431,6 +431,8 @@ async fn input(browser: &mut Browser, params: &Value) -> Result<(), (&'static st
             }) {
                 return Err(invalid());
             }
+            #[cfg(feature = "compat-fixtures")]
+            let mut changed = false;
             for pair in actions.as_chunks::<2>().0 {
                 let key = string(&pair[0]["value"])?;
                 #[cfg(feature = "compat-fixtures")]
@@ -440,7 +442,16 @@ async fn input(browser: &mut Browser, params: &Value) -> Result<(), (&'static st
                     other => other,
                 };
                 #[cfg(feature = "compat-fixtures")]
-                browser.fixture_key(id, key).await.map_err(unknown)?;
+                if changed {
+                    return Err((
+                        "invalid element state",
+                        "Input target changed during key sequence".into(),
+                    ));
+                }
+                #[cfg(feature = "compat-fixtures")]
+                {
+                    changed = browser.fixture_key(id, key).await.map_err(unknown)?;
+                }
                 #[cfg(not(feature = "compat-fixtures"))]
                 browser.key(id, key).map_err(unknown)?;
             }
