@@ -10,6 +10,10 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+# Local characterization only. Do not enable in distribution builds.
+compat-fixtures = []
+
 [dependencies]
 ruzstd = "0.9"
 brotli = "8"

@@ -404,6 +404,21 @@ impl Browser {
             keyboard::Key::Character("r") if modifiers.command() => {
                 return self.update(Message::Reload);
             }
+            #[cfg(feature = "compat-fixtures")]
+            keyboard::Key::Named(key::Named::F8)
+                if let Some(dir) = std::env::var_os("ECHEEWEB_FIXTURE_CAPTURE") =>
+            {
+                if let Some(tab) = self.tabs.get(self.active)
+                    && !tab.loading
+                    && tab.frame.is_some()
+                {
+                    tab.send(PageCommand::FixtureSnapshot(dir.into(), self.tabs.len()));
+                } else {
+                    // Only a declined capture can be retried before publication.
+                    let _ = std::fs::write(std::path::Path::new(&dir).join("busy"), []);
+                }
+                return Task::none();
+            }
             keyboard::Key::Named(key::Named::F5) => return self.update(Message::Reload),
             keyboard::Key::Named(key::Named::ArrowLeft) if modifiers.alt() => {
                 return self.update(Message::Back);

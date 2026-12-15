@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>dom fixture</title>
+<script>
+window.__order = ['head'];
+</script>
+<style>
+html, body { margin: 0; padding: 0; background: #ffffff; }
+#target { position: absolute; left: 20px; top: 20px; margin: 0; font: 16px sans-serif; color: #000000; }
+#box { position: absolute; left: 20px; top: 60px; margin: 0; font: 16px sans-serif; color: #000000; }
+#trace { position: absolute; left: 20px; top: 100px; margin: 0; font: 16px sans-serif; color: #000000; }
+</style>
+</head>
+<body>
+<p id="target">original</p>
+<div id="box"></div>
+<p id="trace">dom-pending</p>
+<script>
+window.__order.push('body-a');
+document.getElementById('target').textContent = 'mutated';
+var span = document.createElement('span');
+span.id = 'added';
+span.textContent = 'added';
+document.getElementById('box').appendChild(span);
+</script>
+<script>
+window.__order.push('body-b');
+(function () {
+  var target = document.getElementById('target');
+  var added = document.getElementById('added');
+  if (window.__order.join(',') === 'head,body-a,body-b' &&
+      target.textContent === 'mutated' &&
+      added !== null &&
+      added.textContent === 'added' &&
+      added.parentNode === document.getElementById('box')) {
+    document.getElementById('trace').textContent = 'dom-ok';
+  }
+})();
+</script>
+</body>
+</html>

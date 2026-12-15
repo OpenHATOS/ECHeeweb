@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>form fixture</title>
+<style>
+html, body { margin: 0; padding: 0; background: #ffffff; }
+form { margin: 0; padding: 0; }
+#field { position: absolute; left: 20px; top: 100px; width: 200px; height: 30px; margin: 0; box-sizing: border-box; font: 16px sans-serif; }
+#submit { position: absolute; left: 240px; top: 100px; width: 100px; height: 30px; margin: 0; box-sizing: border-box; font: 16px sans-serif; }
+#trace { position: absolute; left: 20px; top: 160px; margin: 0; font: 16px sans-serif; color: #000000; }
+</style>
+</head>
+<body>
+<form action="/result.html" method="get">
+<input type="text" id="field" name="q" autocomplete="off">
+<button type="submit" id="submit">Submit</button>
+</form>
+<p id="trace">form-ok</p>
+</body>
+</html>

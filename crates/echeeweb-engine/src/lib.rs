@@ -260,6 +260,21 @@ impl WebPage {
         (self.width, self.height)
     }
 
+    #[cfg(feature = "compat-fixtures")]
+    fn fixture_snapshot(
+        &self,
+        dir: &std::path::Path,
+        tabs: usize,
+        png: &[u8],
+    ) -> std::io::Result<()> {
+        publish_fixture(dir, |pending| {
+            std::fs::write(pending.join("dom.html"), self.dump_dom())?;
+            std::fs::write(pending.join("url"), self.url().as_str())?;
+            std::fs::write(pending.join("paint.png"), png)?;
+            std::fs::write(pending.join("tabs"), tabs.to_string())
+        })
+    }
+
     pub fn dump_dom(&self) -> String {
         self.doc.borrow().root_element().outer_html()
     }
@@ -572,6 +587,56 @@ fn extract_title(doc: &BaseDocument, url: &Url) -> String {
         }
     }
     url.host_str().unwrap_or(url.as_str()).to_string()
+}
+
+/// Publish a single capture. A failed write may discard only the directory
+/// this call created, never an unread frame or another writer's work.
+#[cfg(feature = "compat-fixtures")]
+fn publish_fixture(
+    dir: &std::path::Path,
+    write: impl FnOnce(&std::path::Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let complete = dir.join("complete");
+    if complete.try_exists()? {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::WouldBlock,
+            "capture not consumed",
+        ));
+    }
+    let pending = dir.join("pending");
+    std::fs::create_dir(&pending)?;
+    let result = write(&pending).and_then(|()| std::fs::rename(&pending, complete));
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&pending);
+    }
+    result
+}
+
+#[cfg(all(test, feature = "compat-fixtures"))]
+#[test]
+fn failed_capture_allows_retry_and_preserves_unread_data() {
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("echeeweb-capture-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let pending = dir.join("pending");
+    fs::create_dir(&pending).unwrap();
+    assert!(publish_fixture(&dir, |_| Ok(())).is_err());
+    fs::remove_dir(&pending).unwrap();
+    assert!(
+        publish_fixture(&dir, |p| {
+            fs::write(p.join("partial"), "unfinished")?;
+            Err(std::io::Error::other("simulated write failure"))
+        })
+        .is_err()
+    );
+    assert!(!pending.exists());
+    publish_fixture(&dir, |p| fs::write(p.join("data"), "original")).unwrap();
+    assert!(publish_fixture(&dir, |_| Ok(())).is_err());
+    assert_eq!(
+        fs::read_to_string(dir.join("complete/data")).unwrap(),
+        "original"
+    );
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(test)]

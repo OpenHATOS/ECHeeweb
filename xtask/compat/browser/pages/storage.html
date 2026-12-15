@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>storage fixture</title>
+<style>
+html, body { margin: 0; padding: 0; background: #ffffff; }
+#trace { position: absolute; left: 20px; top: 20px; margin: 0; font: 16px sans-serif; color: #000000; }
+</style>
+</head>
+<body>
+<p id="trace">storage-pending</p>
+<script>
+(function () {
+  var key = 'echeeweb-fixture-roundtrip';
+  try {
+    localStorage.setItem(key, 'value-1');
+    if (localStorage.getItem(key) === 'value-1') {
+      document.getElementById('trace').textContent = 'storage-ok';
+    }
+  } catch (e) {
+    // Storage is unavailable. The trace keeps its pending value.
+  }
+})();
+</script>
+</body>
+</html>

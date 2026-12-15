@@ -27,6 +27,10 @@ pub(crate) fn tls_config() -> Result<Arc<ClientConfig>, NetError> {
     let roots = RootCertStore {
         roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
     };
+    client_with_roots(roots)
+}
+
+fn client_with_roots(roots: RootCertStore) -> Result<Arc<ClientConfig>, NetError> {
     let mut config = ClientConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
         .with_safe_default_protocol_versions()
         .map_err(|e| NetError::Tls(std::io::Error::other(e)))?
@@ -81,6 +85,24 @@ pub(crate) async fn get(
     if url.scheme() == "https" {
         let name = ServerName::try_from(bare_host.to_owned())
             .map_err(|e| NetError::InvalidUrl(e.to_string()))?;
+        // The fixture CA applies only to the numeric loopback host. Select
+        // the verifier per connection, including after an HTTP redirect.
+        #[cfg(feature = "compat-fixtures")]
+        let fixture;
+        #[cfg(feature = "compat-fixtures")]
+        let tls = if bare_host == "127.0.0.1"
+            && let Some(path) = std::env::var_os("ECHEEWEB_FIXTURE_CA")
+        {
+            let mut roots = RootCertStore::empty();
+            let der = std::fs::read(path).map_err(NetError::Io)?;
+            roots
+                .add(der.into())
+                .map_err(|e| NetError::Tls(std::io::Error::other(e)))?;
+            fixture = client_with_roots(roots)?;
+            &fixture
+        } else {
+            tls
+        };
         let connector = TlsConnector::from(tls.clone());
         let stream = connector.connect(name, tcp).await.map_err(NetError::Tls)?;
         let h2 = stream.get_ref().1.alpn_protocol() == Some(b"h2");

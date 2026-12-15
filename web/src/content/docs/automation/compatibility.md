@@ -197,6 +197,101 @@ The first script schedules a promise callback and throws an exception.
 The browser reports the exception and runs the callback before the next script.
 The paragraph shows `start-throw-job-next`. The test also checks the error message.
 
+## Run the browser fixtures
+
+[Issue #82](https://github.com/OpenHATOS/ECHeeweb/issues/82) adds 15 local cases.
+The runner tests ECHeeweb, Chrome and Firefox in separate headed and headless runs.
+It makes three repetitions with a new profile and new loopback servers for each repetition.
+The runner uses HTTP, a second HTTP origin for the publisher, and HTTPS.
+The servers delay the result page by 50 ms.
+
+:::caution
+Use a separate X11 test display for headed runs. The test sends keyboard and mouse input.
+Do not use your desktop session or a personal browser profile.
+Use the `compat-fixtures` feature only for local tests. Do not distribute this build.
+:::
+
+### Prepare the test system
+
+Use an x86-64 Linux workstation with Python 3.11 or later, OpenSSL, NSS `certutil`, Fontconfig, Xvfb and `xdotool`.
+The Python packages and browser drivers are test tools only.
+Use the same fonts for each reference run.
+
+1. Get the [pinned WPT files](https://github.com/web-platform-tests/wpt/tree/9d6f54afc511a3561cef32a36e1d5a7438699853).
+2. Keep the paths in the `WPT` table in `xtask/compat/browser/fixtures.py`.
+   The runner checks each SHA-256 digest before it starts a browser.
+3. Get Chrome for Testing and Firefox from `xtask/compat/pins.toml`.
+4. Check each archive against its pin.
+5. Get the matching ChromeDriver and geckodriver. The initial test used ChromeDriver 159.0.8154.59 and geckodriver 0.37.1.
+6. Set `WPT` to the WPT directory.
+7. Set `OUT` to an empty directory outside the repository.
+8. Set `CHROME`, `FIREFOX`, `CHROMEDRIVER` and `GECKODRIVER` to the executable paths.
+9. Run these commands from the repository root.
+
+```sh
+python3 -m venv "$OUT/env"
+. "$OUT/env/bin/activate"
+python -m pip install -r xtask/compat/browser/requirements.txt
+cargo build --locked -p xtask -p echeeweb --features echeeweb/compat-fixtures
+ECHEEWEB_TEST_BINARY="$PWD/target/debug/echeeweb" python -B -m unittest discover -s xtask/compat/browser
+```
+
+### Collect the six runs
+
+Use an isolated Xvfb display of at least 1600 × 1100 pixels.
+The example uses Bash and the `xvfb-run` helper.
+The runner sets the viewport to 1280 × 900 pixels at scale 1.
+It sets the time zone to UTC and the locale to `C.UTF-8`.
+
+```bash
+set -e
+for mode in headless headed; do
+  display=()
+  if [[ $mode == headed ]]; then
+    display=(xvfb-run -a -s "-screen 0 1600x1100x24 -nolisten tcp")
+  fi
+  for runner in echeeweb chrome firefox; do
+    case $runner in
+      echeeweb) opts=(--binary target/debug/echeeweb) ;;
+      chrome) opts=(--binary "$CHROME" --driver "$CHROMEDRIVER") ;;
+      firefox) opts=(--binary "$FIREFOX" --driver "$GECKODRIVER") ;;
+    esac
+    "${display[@]}" python -B xtask/compat/browser/run.py \
+      --runner "$runner" --mode "$mode" "${opts[@]}" \
+      --wpt "$WPT" --validator target/debug/xtask --out "$OUT/$runner-$mode"
+  done
+done
+```
+
+The fixture build uses `ECHEEWEB_FIXTURE_CA` only for HTTPS to `127.0.0.1`.
+The runner creates a temporary CA and a certificate for this IP address.
+Certificate checks stay on. The reference profiles trust the CA only for the test.
+The runner does not change the system trust store.
+
+In the ECHeeweb window, F8 saves the active page in `ECHEEWEB_FIXTURE_CAPTURE`.
+In headless mode, the runner uses BiDi for input and screenshots.
+The Back tests use MCP because the preview has no BiDi history command.
+Both paths save the DOM, URL, tab count and page pixels from the same page.
+The default build has no fixture capture or fixture CA option.
+
+### Read the browser results
+
+Each output directory contains `input.json`, three version 2 logs, source files, the WPT license and per-case artifacts.
+The runner checks each log with `compat-validate`.
+A test difference gives `incorrect_result`. Check the counts even if the command succeeds.
+A fixture failure or timeout gives a nonzero exit status.
+The fixture hash covers the case, input files and server code. Ports change between repetitions.
+Use the origin names in the event trace to compare destinations.
+The DOM files can contain temporary loopback ports.
+
+- Check the exception text and the mutation sequence for `checkpoint`.
+- Compare the form query, destination, tab count and request order for navigation cases.
+  Each redirect and fallback case also checks Back.
+- Compare the red box and white border with a tolerance of two units per RGB channel.
+- Check the WPT harness status and subtest codes for the DOM cases.
+  The HTML case compares the test and reference PNGs in the same browser.
+  Two blank images cannot pass.
+
 ## Offline checks and reference pins
 
 `xtask/compat/pins.toml` pins the release references and corpus revisions.
