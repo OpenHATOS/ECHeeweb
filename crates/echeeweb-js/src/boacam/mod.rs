@@ -176,7 +176,57 @@ pub fn parse(source: &Source, goal: Goal) -> Result<Program, Error> {
     })
 }
 
+// Oxc accepts UTF-8 only. Re-parse the literal with isolated surrogates
+// represented by JS escapes. Never substitute a real U+FFFD or change the
+// offsets of subsequent tokens. The caller retains the original token span.
+fn check_pattern(units: &[u16]) -> Result<(), String> {
+    use std::fmt::Write;
+    let mut pattern = String::new();
+    let mut escaped = false;
+    for ch in char::decode_utf16(units.iter().copied()) {
+        match ch {
+            Ok(c) => {
+                pattern.push(c);
+                escaped = c == '\\' && !escaped;
+            }
+            Err(e) => {
+                if escaped {
+                    if units
+                        .iter()
+                        .rev()
+                        .take_while(|&&c| c != u16::from(b'/'))
+                        .any(|&c| c == u16::from(b'u') || c == u16::from(b'v'))
+                    {
+                        return Err("Invalid Unicode identity escape".into());
+                    }
+                    pattern.pop();
+                }
+                write!(pattern, "\\u{:04X}", e.unpaired_surrogate()).expect("write to string");
+                escaped = false;
+            }
+        }
+    }
+    let arena = Allocator::default();
+    let parsed = Parser::new(&arena, &pattern, SourceType::script())
+        .with_options(ParseOptions {
+            parse_regular_expression: true,
+            ..ParseOptions::default()
+        })
+        .parse();
+    if let Some(error) = parsed.diagnostics.first() {
+        return Err(error.to_string());
+    }
+    if parsed.fatal_error {
+        return Err("invalid regular expression".into());
+    }
+    Ok(())
+}
+
 fn analyze(source: &Source, goal: Goal) -> Result<Program, Error> {
+    const MEMBER: &str = ".x ";
+    const WIDTH: u32 = MEMBER.len() as u32;
+    let projected = source.text().contains('\u{fffd}')
+        && char::decode_utf16(source.units().iter().copied()).any(|c| c.is_err());
     let mut text = std::borrow::Cow::Borrowed(source.text());
     // Oxc rejects Annex B call targets before it builds the AST. Insert
     // a temporary member only at a reported target end. Validate every
@@ -191,14 +241,14 @@ fn analyze(source: &Source, goal: Goal) -> Result<Program, Error> {
         let parsed = Parser::new(&allocator, &text, source_type)
             .with_config(TokensParserConfig)
             .with_options(ParseOptions {
-                parse_regular_expression: true,
+                parse_regular_expression: !projected,
                 ..ParseOptions::default()
             })
             .parse();
         let original = |byte: u32| {
             let mut mapped = byte;
             for &start in &insertions {
-                mapped -= byte.saturating_sub(start).min(2);
+                mapped -= byte.saturating_sub(start).min(WIDTH);
             }
             mapped
         };
@@ -220,10 +270,10 @@ fn analyze(source: &Source, goal: Goal) -> Result<Program, Error> {
                         });
                     }
                     drop(parsed);
-                    text.to_mut().insert_str(end as usize, ".x");
+                    text.to_mut().insert_str(end as usize, MEMBER);
                     for pos in &mut insertions {
                         if *pos >= end {
-                            *pos += 2;
+                            *pos += WIDTH;
                         }
                     }
                     insertions.push(end);
@@ -258,8 +308,13 @@ fn analyze(source: &Source, goal: Goal) -> Result<Program, Error> {
             if !token.kind().is_eof()
                 && !insertions
                     .iter()
-                    .any(|&p| (p..p + 2).contains(&token.span().start))
+                    .any(|&p| (p..p + WIDTH).contains(&token.span().start))
             {
+                if projected && token.kind() == oxc_parser::Kind::RegExp {
+                    let range = span(token.span())?;
+                    check_pattern(&source.units()[range.start as usize..range.end as usize])
+                        .map_err(|message| diagnostic(message, Some(token.span().start)))?;
+                }
                 tokens.push(Token {
                     span: span(token.span())?,
                     kind: token.kind().to_str(),
@@ -455,5 +510,51 @@ mod tests {
             assert!(matches!(script(&input), Err(Error::Limit { .. })));
         }
         assert!(script(&"x++;".repeat(10000)).is_ok());
+    }
+    #[test]
+    fn surrogate_ranges_use_original_endpoints() {
+        for (left, right, valid) in [
+            (0xd800, 0xd801, true),
+            (0xd802, 0xd801, false),
+            (0xfffd, 0xd801, false),
+        ] {
+            let mut units: Vec<_> = "/[".encode_utf16().collect();
+            units.push(left);
+            units.extend(format!("-\\u{right:04X}]/u").encode_utf16());
+            let src = Source::from_utf16(&units).unwrap();
+            let result = parse(&src, Goal::Script);
+            if valid {
+                assert_eq!(result.unwrap().tokens[0].raw(&src), units);
+            } else {
+                assert!(matches!(result, Err(Error::Syntax { .. })));
+            }
+        }
+    }
+
+    #[test]
+    fn projected_source_keeps_regexp_rejections() {
+        let mut reversed: Vec<_> = "/[\\uD801-".encode_utf16().collect();
+        reversed.push(0xd800);
+        reversed.extend("]/u".encode_utf16());
+        let mut replacement = vec![39, 0xd800, 39, 59];
+        replacement.extend("/[\u{fffd}-\\uD801]/u".encode_utf16());
+        for units in [reversed, replacement] {
+            let source = Source::from_utf16(&units).unwrap();
+            assert!(matches!(
+                parse(&source, Goal::Script),
+                Err(Error::Syntax { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn legacy_loop_keyword_needs_no_space() {
+        for text in ["for (f()in {}) {}", "for (f()of []) {}"] {
+            let p = script(text).unwrap();
+            assert_eq!(p.legacy_call_targets.len(), 1);
+            assert_eq!(p.legacy_call_targets[0], 5..8);
+            assert_eq!(p.tokens[5].span, 8..10);
+            assert_eq!(p.tokens.last().unwrap().span.end as usize, text.len());
+        }
     }
 }
