@@ -272,7 +272,8 @@ impl Operation {
                     (*catch || *finally) && n == 1 + u32::from(*catch) + u32::from(*finally)
                 }
                 Class { named, extends, .. } => n >= 1 + u32::from(*named) + u32::from(*extends),
-                Break | Continue | Yield { .. } => n <= 1,
+                Break | Continue | Yield { delegate: false } => n <= 1,
+                Yield { delegate: true } => n == 1,
                 Declarator | ShorthandTarget | Catch | Parameter | DynamicImport(_) => {
                     (1..=2).contains(&n)
                 }
@@ -382,12 +383,17 @@ impl Bytecode {
         let count = blocks.len();
         let mut linked = vec![false; count];
         linked[0] = true;
-        for (i, block) in blocks.iter_mut().enumerate() {
+        // Reference records and blocks use the same semantic node order.
+        // Compare identities as well as spelling, including unbound names.
+        let mut references = metadata.references.iter();
+        for i in 0..count {
+            let block = &mut blocks[i];
             if !linked[i] || block.scope >= metadata.scopes.len() {
                 return Err(InvalidBlock(i));
             }
             block.peak = verify_flow(&block.code, source_len, constants.len(), names.len(), count)
                 .map_err(|reason| Flow { block: i, reason })?;
+            let block = &blocks[i];
             // Suspended blocks never share a stack with ordinary values.
             // Require the entire block to be closures, one consumer, and a
             // return. No jump may enter partway through the argument list.
@@ -401,6 +407,18 @@ impl Bytecode {
                     }
                 }
                 match &ins.op {
+                    Op::Resolve(slot) => {
+                        let name = &names[*slot as usize];
+                        let r = references.next().ok_or(InvalidBlock(i))?;
+                        if r.scope != block.scope
+                            || r.span != ins.span
+                            || name.binding != r.binding
+                            || name.spelling != r.name
+                            || delayed != 0
+                        {
+                            return Err(InvalidBlock(i));
+                        }
+                    }
                     Op::Closure(_) => delayed += 1,
                     Op::Apply {
                         operation: Operation::Deferred(action),
@@ -410,7 +428,13 @@ impl Bytecode {
                             || delayed as usize != pc
                             || pc + 2 != block.code.len()
                             || !matches!(block.code[pc + 1].op, Op::Return)
-                            || matches!(action,Action::Bind(id) if *id as usize>=names.len())
+                            || !valid_children(
+                                action,
+                                &block.code[..pc],
+                                &blocks,
+                                &names,
+                                &constants,
+                            )
                         {
                             return Err(InvalidBlock(i));
                         }
@@ -421,6 +445,9 @@ impl Bytecode {
                 }
             }
         }
+        if references.next().is_some() {
+            return Err(InvalidMetadata);
+        }
         Ok(Self {
             goal,
             metadata,
@@ -430,6 +457,41 @@ impl Bytecode {
             source_len,
         })
     }
+}
+
+// The flow pass has already checked every child index. Check the
+// operand roles that cannot be inferred from stack depth alone.
+fn valid_children(
+    action: &Action,
+    args: &[Instruction],
+    blocks: &[Block],
+    names: &[Name],
+    constants: &[Constant],
+) -> bool {
+    if let Action::Bind(id) = action {
+        return names
+            .get(*id as usize)
+            .is_some_and(|name| name.binding.is_some());
+    }
+    let mut previous = None;
+    for (slot, arg) in args.iter().enumerate() {
+        let Op::Closure(child) = arg.op else {
+            return false;
+        };
+        if matches!(action, Action::Template) {
+            let literal = matches!(blocks[child as usize].code.as_slice(),
+                [Instruction{op:Op::Constant(k),..},Instruction{op:Op::Return,..}]
+                    if matches!(constants.get(*k as usize),Some(Constant::Template(_))));
+            if literal != (slot % 2 == 0) {
+                return false;
+            }
+        } else if previous.is_some_and(|last| child <= last) {
+            // Only templates reorder the parser's direct children.
+            return false;
+        }
+        previous = Some(child);
+    }
+    true
 }
 
 #[cfg(test)]
@@ -756,5 +818,129 @@ mod tests {
             at.column
         };
         assert_eq!(offset("f() = 0; /*🦀*/"), offset("0;"));
+    }
+
+    #[test]
+    fn reject_forged_delegation() {
+        let mut unit = script("function* f(){ yield; yield 1; yield* items; }");
+        let op = unit
+            .blocks
+            .iter_mut()
+            .flat_map(|b| &mut b.code)
+            .find(|i| {
+                matches!(
+                    i.op,
+                    Op::Apply {
+                        operation: Operation::Deferred(Action::Yield { delegate: false }),
+                        argc: 0
+                    }
+                )
+            })
+            .unwrap();
+        op.op = Op::Apply {
+            operation: Operation::Deferred(Action::Yield { delegate: true }),
+            argc: 0,
+        };
+        assert!(matches!(
+            check(unit),
+            Err(VerificationError::Flow {
+                reason: FlowError::Arity { .. },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn reject_shadow_binding_substitution() {
+        let mut unit = script("let x=1; {let x=2; x;}");
+        let outer = unit
+            .metadata
+            .bindings
+            .iter()
+            .position(|b| b.scope == 0)
+            .unwrap();
+        let slot = ops(&unit)
+            .find_map(|op| {
+                if let Op::Resolve(id) = op {
+                    Some(*id as usize)
+                } else {
+                    None
+                }
+            })
+            .unwrap();
+        assert_ne!(unit.names[slot].binding, Some(outer));
+        unit.names[slot].binding = Some(outer);
+        assert!(check(unit).is_err());
+    }
+
+    #[test]
+    fn reject_unbound_declaration() {
+        let mut unit = script("let x=1; y;");
+        let unbound = unit.names.iter().position(|n| n.binding.is_none()).unwrap();
+        let slot = unit
+            .blocks
+            .iter_mut()
+            .flat_map(|b| &mut b.code)
+            .find_map(|i| match &mut i.op {
+                Op::Apply {
+                    operation: Operation::Deferred(Action::Bind(id)),
+                    ..
+                } => Some(id),
+                _ => None,
+            })
+            .unwrap();
+        *slot = unbound as u32;
+        assert!(check(unit).is_err());
+    }
+
+    #[test]
+    fn reject_swapped_template_operands() {
+        let mut unit = script("`a${x}b`");
+        let template = unit
+            .blocks
+            .iter_mut()
+            .find(|b| {
+                b.code.iter().any(|i| {
+                    matches!(
+                        i.op,
+                        Op::Apply {
+                            operation: Operation::Deferred(Action::Template),
+                            ..
+                        }
+                    )
+                })
+            })
+            .unwrap();
+        template.code.swap(0, 1);
+        assert!(check(unit).is_err());
+    }
+
+    #[test]
+    fn if_converts_empty_branch_to_undefined() {
+        for text in ["1; if(true);", "1; if(false) 2; else ;"] {
+            let unit = script(text);
+            let block = unit
+                .blocks
+                .iter()
+                .find(|b| {
+                    b.code
+                        .iter()
+                        .any(|ins| matches!(ins.op, Op::JumpIfFalse(_)))
+                })
+                .unwrap();
+            let Op::Constant(slot) = block.code[0].op else {
+                panic!("missing undefined fallback")
+            };
+            assert_eq!(unit.constants[slot as usize], Constant::Undefined);
+            assert_eq!(block.code[2].op, Op::JumpIfFalse(5));
+            assert_eq!(block.code[4].op, Op::Jump(6));
+            assert_eq!(
+                block.code[6].op,
+                Op::Apply {
+                    operation: Operation::UpdateEmpty,
+                    argc: 2
+                }
+            );
+        }
     }
 }

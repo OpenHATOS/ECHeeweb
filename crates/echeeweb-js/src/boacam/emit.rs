@@ -203,19 +203,33 @@ pub(super) fn emit(
                 put(Op::Pop);
                 put(Op::Eval(right));
             }
-            K::IfStatement(_) | K::ConditionalExpression(_) => {
+            K::IfStatement(_) => {
                 let &[test, yes, ref no @ ..] = args.as_slice() else {
-                    return Err(Error::Internal("branch operands"));
+                    return Err(Error::Internal("if operands"));
                 };
+                // Both arms converge at UpdateEmpty. A selected empty
+                // statement yields undefined, not a previous script value.
+                put(pools.constant(Constant::Undefined));
                 put(Op::Eval(test));
-                put(Op::JumpIfFalse(4));
+                put(Op::JumpIfFalse(5));
                 put(Op::Eval(yes));
-                put(Op::Jump(5));
+                put(Op::Jump(6));
                 if let Some(&other) = no.first() {
                     put(Op::Eval(other));
                 } else {
                     put(pools.constant(Constant::Undefined));
                 }
+                put(apply(Operation::UpdateEmpty, 2));
+            }
+            K::ConditionalExpression(_) => {
+                let &[test, yes, no] = args.as_slice() else {
+                    return Err(Error::Internal("conditional operands"));
+                };
+                put(Op::Eval(test));
+                put(Op::JumpIfFalse(4));
+                put(Op::Eval(yes));
+                put(Op::Jump(5));
+                put(Op::Eval(no));
             }
             K::StaticMemberExpression(_) if program.legacy_call_targets.contains(&range) => {
                 // The synthetic property is never read. Consume its block
