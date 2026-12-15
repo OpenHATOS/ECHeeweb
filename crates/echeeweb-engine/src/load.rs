@@ -22,6 +22,8 @@ use crate::WebPage;
 pub struct Document {
     pub url: Url,
     html: String,
+    #[cfg(feature = "compat-fixtures")]
+    status: u16,
 }
 
 #[derive(Clone)]
@@ -74,6 +76,8 @@ impl Session {
                 _ => "<h1>ECHeeweb</h1><p>Enter an address to open a page.</p>",
             };
             return Ok(Document {
+                #[cfg(feature = "compat-fixtures")]
+                status: 0,
                 url,
                 html: format!("<!doctype html><title>ECHeeweb</title>{body}"),
             });
@@ -85,6 +89,18 @@ impl Session {
                 .get(url.clone())
                 .await
                 .inspect_err(|err| self.count_blocked(err))?;
+            #[cfg(feature = "compat-fixtures")]
+            if response.status.as_u16() == 429
+                && std::env::var_os("ECHEEWEB_FIXTURE_LAYOUT").is_some()
+                && let Some(dir) = std::env::var_os("ECHEEWEB_FIXTURE_CAPTURE")
+            {
+                let _ = std::fs::write(std::path::Path::new(&dir).join("rate-limit"), b"429");
+                return Ok(Document {
+                    status: 429,
+                    url: response.url,
+                    html: String::from("<title>Too many requests</title>"),
+                });
+            }
             let content_type = response
                 .header(http::header::CONTENT_TYPE)
                 .unwrap_or_default();
@@ -109,6 +125,8 @@ impl Session {
                 continue;
             }
             return Ok(Document {
+                #[cfg(feature = "compat-fixtures")]
+                status: response.status.as_u16(),
                 url: response.url,
                 html,
             });
@@ -142,6 +160,8 @@ impl Session {
                     .replace('<', "&lt;")
                     .replace('>', "&gt;");
                 Document {
+                    #[cfg(feature = "compat-fixtures")]
+                    status: 0,
                     url,
                     html: format!(
                         "<!doctype html><title>Cannot load page</title><h1>Cannot load page</h1><p>{error}</p>"
@@ -337,6 +357,10 @@ pub async fn build_page(
         fonts,
         session.javascript,
     );
+    #[cfg(feature = "compat-fixtures")]
+    {
+        page.fixture_status = doc.status;
+    }
     page.resources = state;
     if session.javascript {
         page.start_scripts(session).await;

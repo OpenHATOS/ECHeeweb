@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 # Local characterization only. Do not enable in distribution builds.
-compat-fixtures = ["echeeweb-engine/compat-fixtures"]
+compat-fixtures = ["echeeweb-engine/compat-fixtures", "echeeweb-bidi/compat-fixtures"]
 default = ["gui"]
 gui = ["dep:iced", "dep:parley"]
 

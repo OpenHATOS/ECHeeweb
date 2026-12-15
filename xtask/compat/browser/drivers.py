@@ -28,6 +28,10 @@ class Snapshot:
     tabs: int
     png: bytes
     error: bool = False
+    layout: str = ""
+    indexed: bool = False
+    status: int = 0
+    generation: float = 0
 
 
 def trust(profile, work):
@@ -64,7 +68,7 @@ def browser_flags(runner, mode):
 
 
 @contextmanager
-def reference(args, work):
+def reference(args, work, *, live=False):
     """Use explicit binaries and drivers. Do not let Selenium download either."""
     env = dict(
         os.environ,
@@ -75,7 +79,9 @@ def reference(args, work):
     )
     if args.runner == "chrome":
         options = webdriver.ChromeOptions()
-        trust(work / ".pki/nssdb", work)
+        options.enable_bidi = live
+        if not live:
+            trust(work / ".pki/nssdb", work)
         for flag in browser_flags(args.runner, args.mode):
             options.add_argument(flag.replace("$PROFILE", str(work / "chrome")))
 
@@ -86,7 +92,11 @@ def reference(args, work):
     else:
         options = webdriver.FirefoxOptions()
         profile = work / "firefox"
-        trust(profile, work)
+        options.enable_bidi = live
+        if live:
+            profile.mkdir()
+        else:
+            trust(profile, work)
         options.add_argument("-profile")
         options.add_argument(str(profile))
         options.set_preference("layout.css.devPixelsPerPx", "1.0")
@@ -112,7 +122,10 @@ def reference(args, work):
             "return [innerWidth,innerHeight,devicePixelRatio]"
         ) != [1280, 900, 1]:
             raise RuntimeError("reference viewport mismatch")
-        yield Reference(driver)
+        ref = Reference(driver)
+        if live:
+            driver.script.add_javascript_error_handler(lambda _: ref.error.set())
+        yield ref
     finally:
         driver.quit()
 
@@ -120,6 +133,7 @@ def reference(args, work):
 class Reference:
     def __init__(self, driver):
         self.driver = driver
+        self.error = threading.Event()
         self.first = driver.current_window_handle
 
     def start(self, url):
@@ -139,7 +153,18 @@ class Reference:
     def back(self):
         self.driver.back()
 
-    def capture(self):
+    def click_at(self, x, y):
+        actions = webdriver.ActionChains(self.driver)
+        actions.w3c_actions.pointer_action.move_to_location(x, y)
+        actions.click().perform()
+
+    def scroll(self, dy):
+        webdriver.ActionChains(self.driver).scroll_by_amount(0, dy).perform()
+
+    def keys(self, text):
+        webdriver.ActionChains(self.driver).send_keys(text).perform()
+
+    def capture(self, *, live=False):
         handles = self.driver.window_handles
         if len(handles) > 1:
             self.driver.switch_to.window(next(h for h in handles if h != self.first))
@@ -147,15 +172,28 @@ class Reference:
         # URL calls. Read them in one task and check again after painting.
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            state = self.driver.execute_script("""
+            state = self.driver.execute_script(
+                LIVE_LAYOUT
+                if live
+                else """
                 return document.readyState === 'complete' && document.documentElement
                     ? [document.documentElement.outerHTML, location.href] : null;
-            """)
+            """
+            )
             if state:
-                dom, url = state
+                dom, url, *layout = state
                 png = self.driver.get_screenshot_as_png()
                 if url == self.driver.current_url:
-                    return Snapshot(dom, url, len(handles), png)
+                    return Snapshot(
+                        dom,
+                        url,
+                        len(handles),
+                        png,
+                        indexed=live,
+                        status=layout[1] if live else 0,
+                        generation=layout[2] if live else 0,
+                        layout=layout[0] if live else "",
+                    )
             time.sleep(0.05)
         raise TimeoutError("document changed during capture")
 
@@ -187,6 +225,12 @@ class Candidate:
             int((ready / "tabs").read_text()),
             (ready / "paint.png").read_bytes(),
         )
+        if (ready / "layout").exists():
+            snap.status = int((ready / "status").read_text())
+            snap.generation = int((ready / "generation").read_text())
+            snap.layout = (ready / "layout").read_text()
+        if (self.work / "rate-limit").exists():
+            snap.status = 429
         shutil.rmtree(ready)
         return snap
 
@@ -219,11 +263,32 @@ class Window(Candidate):
         self.x(*args)
 
     def click(self, element):
-        x, y = POINTS[element]
+        self.click_at(*POINTS[element])
+
+    def click_at(self, x, y):
         self.focused("mousemove", "--window", self.window, x, y + 84, "click", 1)
 
     def type(self, text):
         self.focused("type", "--delay", 40, text)
+
+    def keys(self, text):
+        if text in ("\ue007", "\ue00c"):
+            self.focused("key", "Return" if text == "\ue007" else "Escape")
+        else:
+            self.type(text)
+
+    def scroll(self, dy):
+        self.focused(
+            "mousemove",
+            "--window",
+            self.window,
+            640,
+            534,
+            "click",
+            "--repeat",
+            max(1, abs(dy) // 100),
+            5 if dy > 0 else 4,
+        )
 
     def back(self):
         self.focused("key", "alt+Left")
@@ -270,7 +335,9 @@ class Bidi(Candidate):
         )
 
     def click(self, element):
-        x, y = POINTS[element]
+        self.click_at(*POINTS[element])
+
+    def click_at(self, x, y):
         self.actions(
             "pointer",
             [
@@ -287,6 +354,27 @@ class Bidi(Candidate):
                 {"type": kind, "value": char}
                 for char in text
                 for kind in ("keyDown", "keyUp")
+            ],
+        )
+
+    keys = type
+
+    def back(self):
+        self.call("browsingContext.traverseHistory", context=self.context, delta=-1)
+
+    def scroll(self, dy):
+        self.actions(
+            "wheel",
+            [
+                {
+                    "type": "scroll",
+                    "origin": "viewport",
+                    "deltaX": 0,
+                    "deltaY": dy,
+                    "x": 640,
+                    "y": 450,
+                    "duration": 0,
+                }
             ],
         )
 
@@ -350,7 +438,7 @@ def candidate_flags(mode, history, url):
 
 
 @contextmanager
-def candidate(args, work, url, history):
+def candidate(args, work, url, history, *, live=False):
     headed = args.mode == "headed"
     env = dict(
         os.environ,
@@ -359,6 +447,16 @@ def candidate(args, work, url, history):
     )
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("ECHEEWEB_SMOKE_PNG", None)
+    if live:
+        env.pop("ECHEEWEB_FIXTURE_CA")
+        env.update(
+            ECHEEWEB_FIXTURE_LAYOUT="1",
+            HOME=str(work),
+            XDG_CONFIG_HOME=str(work / "config"),
+            XDG_CACHE_HOME=str(work / "cache"),
+        )
+        if not headed:
+            env.pop("DISPLAY", None)
     flags = candidate_flags(args.mode, history, url)
     # A failed capture cannot leave files for a subsequent process.
     with (
@@ -371,6 +469,11 @@ def candidate(args, work, url, history):
 @contextmanager
 def launch(args, work, headed, history, flags, env):
     env["ECHEEWEB_FIXTURE_CAPTURE"] = str(work)
+    diagnostic = (
+        b"Page script:"
+        if env.get("ECHEEWEB_FIXTURE_LAYOUT")
+        else b"Page script: Error: checkpoint-test"
+    )
     monitor = None
     with (work / "stderr").open("wb") as errors:
         p = subprocess.Popen(
@@ -397,7 +500,7 @@ def launch(args, work, headed, history, flags, env):
                 # boolean for the known exception from subsequent diagnostics.
                 def observe():
                     for line in p.stderr:
-                        if b"Page script: Error: checkpoint-test" in line:
+                        if diagnostic in line:
                             driver.error.set()
 
                 monitor = threading.Thread(target=observe, daemon=True)
@@ -416,5 +519,43 @@ def launch(args, work, headed, history, flags, env):
             for stream in (p.stdin, p.stdout, p.stderr):
                 if stream:
                     stream.close()
-    if b"Page script: Error: checkpoint-test" in (work / "stderr").read_bytes():
-        driver.error.set()
+            if headed or history:
+                errors.flush()
+                with (work / "stderr").open("rb") as diagnostics:
+                    if any(diagnostic in line for line in diagnostics):
+                        driver.error.set()
+
+
+# Read geometry and markup together. Only the input adapters perform actions.
+LIVE_LAYOUT = r"""
+if (document.readyState !== 'complete' || !document.documentElement) return null;
+const rows = [scrollY];
+// Match boxes to an inert copy by index before HTML serialization. Inert
+// template and noscript markup must not shift the indexes of real buttons.
+const inert = document.implementation.createHTMLDocument();
+const root = inert.importNode(document.documentElement, true);
+for (const el of root.querySelectorAll("template,noscript,script,style")) el.textContent = "";
+for (const el of root.querySelectorAll("[data-fixture-index]")) el.removeAttribute("data-fixture-index");
+for (const tag of "a button summary input textarea h1 h2 h3 pre code p article dialog table section mdn-code-example".split(" ")) {
+  const nodes = document.getElementsByTagName(tag);
+  const copies = root.getElementsByTagName(tag);
+  if (nodes.length !== copies.length) return null;
+  for(let i=0; i<Math.min(nodes.length,4096); i++) {
+    const node=nodes[i], copy=copies[i];
+    let box=node;
+    if (tag === "mdn-code-example") {
+      box=node.shadowRoot?.querySelector("pre");
+      if (!box) continue;
+      copy.textContent=box.innerText;
+    }
+    const r=box.getBoundingClientRect();
+    if (!r.width || !r.height || !box.checkVisibility({opacityProperty:true, visibilityProperty:true})) continue;
+    const x=Math.floor((Math.max(0,r.x)+Math.min(innerWidth,r.right))/2);
+    const y=Math.floor((Math.max(0,r.y)+Math.min(innerHeight,r.bottom))/2);
+    const hit = x>=r.left && x<r.right && y>=r.top && y<r.bottom && node.contains(document.elementFromPoint(x,y)) && !node.disabled;
+    copy.setAttribute("data-fixture-index",i);
+    rows.push([tag,i,r.x,r.y,r.width,r.height,+hit,+(node===document.activeElement)].join(' '));
+  }
+}
+return [root.outerHTML,location.href,rows.join("\n"),performance.getEntriesByType("navigation")[0]?.responseStatus || 0,performance.timeOrigin];
+"""

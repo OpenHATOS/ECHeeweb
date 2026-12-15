@@ -1,0 +1,72 @@
+name: Compatibility (live sites)
+
+# Runs the live compatibility suite against real websites. It is off until
+# the repository variable BOACAM_LIVE_ENABLED is set to "true". Scheduled
+# runs require that variable. A manual run starts the suite without it.
+# The job has no secrets, a read-only token and only redacted output.
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Twice a month, on the 1st and the 15th, at 04:23 UTC.
+    - cron: "23 4 1,15 * *"
+
+permissions: {}
+
+concurrency:
+  group: compat-live-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  live:
+    name: Live compatibility run (x86-64 Linux)
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' || vars.BOACAM_LIVE_ENABLED == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install display and GTK runtime packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool libgtk-3-0t64
+
+      - name: Fetch the pinned reference browsers
+        run: bash xtask/compat/browser/references.sh "$RUNNER_TEMP/refs"
+
+      - name: Create the Python environment
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install --disable-pip-version-check -r xtask/compat/browser/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Build the browser with compatibility fixtures
+        run: cargo build --locked -p echeeweb --features compat-fixtures
+
+      - name: Run the live suite under a virtual display
+        run: >-
+          xvfb-run -a -s "-screen 0 1600x1100x24"
+          python xtask/compat/browser/live.py --live
+          --references "$RUNNER_TEMP/refs"
+          --binary target/debug/echeeweb
+          --out "$RUNNER_TEMP/redacted"
+
+      - name: Upload the redacted results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: compat-live-redacted-${{ github.run_id }}
+          path: ${{ runner.temp }}/redacted
+          if-no-files-found: warn
+          retention-days: 5

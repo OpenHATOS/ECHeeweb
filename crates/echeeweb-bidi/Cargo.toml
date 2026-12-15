@@ -10,6 +10,9 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+compat-fixtures = ["echeeweb-engine/compat-fixtures"]
+
 [dependencies]
 base64 = "0.23"
 echeeweb-engine = { path = "../echeeweb-engine", version = "0.1.0" }

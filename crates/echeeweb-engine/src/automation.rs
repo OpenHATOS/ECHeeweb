@@ -169,7 +169,11 @@ impl Browser {
         page.handle_pointer_move(x, y);
         page.handle_mouse_button(x, y, true);
         page.handle_mouse_button(x, y, false);
-        if let Some(target) = page.take_pending_navigation() {
+        self.follow_pending(id).await.map(|_| ())
+    }
+
+    async fn follow_pending(&mut self, id: u32) -> Result<bool, String> {
+        if let Some(target) = self.record_mut(id)?.page.take_pending_navigation() {
             if target.replace {
                 let page = self.load(target.url, self.record(id)?.size).await?;
                 let record = self.record_mut(id)?;
@@ -180,8 +184,43 @@ impl Browser {
             } else {
                 self.navigate(id, target.url.as_str()).await?;
             }
+            return Ok(true);
         }
+        Ok(false)
+    }
+
+    #[cfg(feature = "compat-fixtures")]
+    pub fn wheel(&mut self, id: u32, x: u32, y: u32, delta: i32) -> Result<(), String> {
+        let record = self.record_mut(id)?;
+        if x >= record.size.0 || y >= record.size.1 {
+            return Err("outside viewport".into());
+        }
+        record
+            .page
+            .handle_wheel(x as f32, y as f32, 0.0, -f64::from(delta));
         Ok(())
+    }
+
+    #[cfg(feature = "compat-fixtures")]
+    /// A key can submit a form. Follow its bounded navigation chain and
+    /// tell the adapter to stop the batch if the document or focus changed.
+    pub async fn fixture_key(&mut self, id: u32, key: &str) -> Result<bool, String> {
+        let focus = self.record(id)?.page.doc.borrow().get_focussed_node_id();
+        self.key(id, key)?;
+        tokio::time::timeout(TIMEOUT, async {
+            for step in 0..10 {
+                if !self.follow_pending(id).await? {
+                    return Ok(step != 0
+                        || focus != self.record(id)?.page.doc.borrow().get_focussed_node_id());
+                }
+            }
+            if self.record(id)?.page.take_pending_navigation().is_some() {
+                return Err("Key navigation limit reached".into());
+            }
+            Ok(true)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     pub fn key(&mut self, id: u32, key: &str) -> Result<(), String> {

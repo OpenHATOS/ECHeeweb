@@ -189,6 +189,19 @@ impl Connection {
                 }
                 return Ok(json!({"context":browser.create().await.map_err(unknown)?.to_string()}));
             }
+            #[cfg(feature = "compat-fixtures")]
+            "browsingContext.traverseHistory" => {
+                if params["delta"].as_i64() != Some(-1) {
+                    return Err((
+                        "unsupported operation",
+                        "Only one Back step is supported".into(),
+                    ));
+                }
+                browser
+                    .back(context_id(&params["context"])?)
+                    .await
+                    .map_err(unknown)?;
+            }
             "browsingContext.getTree" => {
                 let root = params.get("root").map(context_id).transpose()?;
                 let contexts: Vec<_> = browser.contexts()
@@ -358,6 +371,34 @@ async fn input(browser: &mut Browser, params: &Value) -> Result<(), (&'static st
     };
     let actions = source["actions"].as_array().ok_or_else(invalid)?;
     match source["type"].as_str() {
+        #[cfg(feature = "compat-fixtures")]
+        Some("wheel") => {
+            let [action] = actions.as_slice() else {
+                return Err(invalid());
+            };
+            if action["type"] != "scroll" || action["origin"] != "viewport" || action["deltaX"] != 0
+            {
+                return Err(invalid());
+            }
+            let dy = action["deltaY"]
+                .as_i64()
+                .filter(|n| (-4096..=4096).contains(n))
+                .ok_or_else(invalid)?;
+            let coordinate = |v: &Value| {
+                v.as_u64()
+                    .filter(|n| *n < 4096)
+                    .map(|v| v as u32)
+                    .ok_or_else(invalid)
+            };
+            browser
+                .wheel(
+                    id,
+                    coordinate(&action["x"])?,
+                    coordinate(&action["y"])?,
+                    dy as i32,
+                )
+                .map_err(unknown)?;
+        }
         Some("pointer") => {
             let [mov, down, up] = actions.as_slice() else {
                 return Err(invalid());
@@ -390,10 +431,29 @@ async fn input(browser: &mut Browser, params: &Value) -> Result<(), (&'static st
             }) {
                 return Err(invalid());
             }
+            #[cfg(feature = "compat-fixtures")]
+            let mut changed = false;
             for pair in actions.as_chunks::<2>().0 {
-                browser
-                    .key(id, string(&pair[0]["value"])?)
-                    .map_err(unknown)?;
+                let key = string(&pair[0]["value"])?;
+                #[cfg(feature = "compat-fixtures")]
+                let key = match key {
+                    "\u{e007}" => "Enter",
+                    "\u{e00c}" => "Escape",
+                    other => other,
+                };
+                #[cfg(feature = "compat-fixtures")]
+                if changed {
+                    return Err((
+                        "invalid element state",
+                        "Input target changed during key sequence".into(),
+                    ));
+                }
+                #[cfg(feature = "compat-fixtures")]
+                {
+                    changed = browser.fixture_key(id, key).await.map_err(unknown)?;
+                }
+                #[cfg(not(feature = "compat-fixtures"))]
+                browser.key(id, key).map_err(unknown)?;
             }
         }
         _ => return Err(invalid()),
