@@ -66,6 +66,16 @@ pub struct Binding {
     pub declaration: Span,
 }
 
+/// A source occurrence of a declaration. Multiple occurrences may
+/// introduce the same binding, including repeated var declarations.
+#[derive(Debug)]
+pub struct Declaration {
+    pub span: Span,
+    /// Scope at the source site, which can differ from the symbol owner.
+    pub scope: usize,
+    pub binding: usize,
+}
+
 #[derive(Debug)]
 pub struct Reference {
     pub name: String,
@@ -86,6 +96,7 @@ pub struct Program {
     pub tokens: Vec<Token>,
     pub scopes: Vec<Scope>,
     pub bindings: Vec<Binding>,
+    pub declarations: Vec<Declaration>,
     pub references: Vec<Reference>,
 }
 
@@ -416,8 +427,20 @@ fn analyze<T>(
                 declaration: span(table.symbol_span(id))?,
             });
         }
+        let mut declarations = Vec::with_capacity(bindings.len());
         let mut references = Vec::with_capacity(table.references_len());
         for node in semantic.nodes().iter() {
+            if let AstKind::BindingIdentifier(ident) = node.kind() {
+                let id = ident
+                    .symbol_id
+                    .get()
+                    .ok_or(Error::Internal("missing declaration symbol"))?;
+                declarations.push(Declaration {
+                    span: span(ident.span)?,
+                    scope: node.scope_id().index(),
+                    binding: id.index(),
+                });
+            }
             if let AstKind::IdentifierReference(ident) = node.kind() {
                 let id = ident
                     .reference_id
@@ -440,6 +463,7 @@ fn analyze<T>(
                 tokens,
                 scopes,
                 bindings,
+                declarations,
                 references,
             },
             semantic.nodes(),

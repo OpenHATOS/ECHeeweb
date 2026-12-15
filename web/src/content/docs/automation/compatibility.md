@@ -525,7 +525,8 @@ The report gives separate results for syntax errors, compiler errors and verific
 A resource limit always fails the check.
 
 The Rust module `echeeweb_js::boacam` uses the Oxc lexer, parser and semantic checks.
-It records scopes, bindings, references and token spans in UTF-16 code units.
+It records scopes, bindings, declaration sites, references and token spans in UTF-16 code units.
+Each declaration site identifies its binding, even if several declarations share one binding.
 Use the original source units for literal values that contain isolated surrogates.
 The parser sees a replacement character for each isolated surrogate.
 The frontend records legacy call targets for a runtime error in non-strict scripts.

@@ -385,6 +385,7 @@ impl Bytecode {
         linked[0] = true;
         // Reference records and blocks use the same semantic node order.
         // Compare identities as well as spelling, including unbound names.
+        let mut declarations = metadata.declarations.iter();
         let mut references = metadata.references.iter();
         for i in 0..count {
             let block = &mut blocks[i];
@@ -428,15 +429,19 @@ impl Bytecode {
                             || delayed as usize != pc
                             || pc + 2 != block.code.len()
                             || !matches!(block.code[pc + 1].op, Op::Return)
-                            || !valid_children(
-                                action,
-                                &block.code[..pc],
-                                &blocks,
-                                &names,
-                                &constants,
-                            )
+                            || !valid_children(action, &block.code[..pc], &blocks, &constants)
                         {
                             return Err(InvalidBlock(i));
+                        }
+                        if let Action::Bind(slot) = action {
+                            let declaration = declarations.next().ok_or(InvalidBlock(i))?;
+                            let name = names.get(*slot as usize).ok_or(InvalidBlock(i))?;
+                            if name.binding != Some(declaration.binding)
+                                || declaration.span != ins.span
+                                || declaration.scope != block.scope
+                            {
+                                return Err(InvalidBlock(i));
+                            }
                         }
                         delayed = 0;
                     }
@@ -445,7 +450,7 @@ impl Bytecode {
                 }
             }
         }
-        if references.next().is_some() {
+        if references.next().is_some() || declarations.next().is_some() {
             return Err(InvalidMetadata);
         }
         Ok(Self {
@@ -465,14 +470,8 @@ fn valid_children(
     action: &Action,
     args: &[Instruction],
     blocks: &[Block],
-    names: &[Name],
     constants: &[Constant],
 ) -> bool {
-    if let Action::Bind(id) = action {
-        return names
-            .get(*id as usize)
-            .is_some_and(|name| name.binding.is_some());
-    }
     // Template operands interleave two ordered lists. All other
     // operations consume one list in semantic node order.
     let mut previous = [None; 2];
@@ -951,5 +950,36 @@ mod tests {
                 }
             );
         }
+    }
+
+    #[test]
+    fn reject_swapped_bound_declarations_but_allow_redeclarations() {
+        for text in [
+            "var x; var x; x;",
+            "function f(x) {var x; return x;}",
+            "function f(){} function f(){}",
+        ] {
+            check(script(text)).unwrap();
+        }
+        let mut unit = script("let x=1; {let x=2; x;}");
+        let mut ids = unit
+            .blocks
+            .iter_mut()
+            .flat_map(|b| &mut b.code)
+            .filter_map(|ins| match &mut ins.op {
+                Op::Apply {
+                    operation: Operation::Deferred(Action::Bind(slot)),
+                    ..
+                } => Some(slot),
+                _ => None,
+            });
+        let outer = ids.next().unwrap();
+        let inner = ids.next().unwrap();
+        assert_ne!(
+            unit.names[*outer as usize].binding,
+            unit.names[*inner as usize].binding
+        );
+        *outer = *inner;
+        assert!(check(unit).is_err());
     }
 }
