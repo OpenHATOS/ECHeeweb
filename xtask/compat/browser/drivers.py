@@ -183,6 +183,16 @@ class Reference:
             )
             if state:
                 dom, url, *layout = state
+                # Keep a sampled HTTP error even if a navigation replaces
+                # the document before paint. Flow must see the stop status.
+                if live and 400 <= layout[1] <= 599:
+                    try:
+                        png = self.driver.get_screenshot_as_png()
+                        if url != self.driver.current_url:
+                            png = b""
+                    except WebDriverException:
+                        png = b""
+                    return Snapshot(dom, url, len(handles), png, status=layout[1])
                 # Firefox can lose its paint target during a meta refresh.
                 # Only re-read if navigation actually changed the URL.
                 try:

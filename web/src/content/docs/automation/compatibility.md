@@ -386,7 +386,7 @@ python3 -m venv "$work/env"
 . "$work/env/bin/activate"
 python -m pip install -r xtask/compat/browser/requirements.txt
 python -B xtask/compat/acquire.py "$work/inputs"
-xvfb-run -a -s "-screen 0 1600x1100x24" \\
+xvfb-run -a -s "-screen 0 1600x1100x24" \
   bash xtask/compat/collect.sh "$work/inputs" "$work/results"
 ```
 

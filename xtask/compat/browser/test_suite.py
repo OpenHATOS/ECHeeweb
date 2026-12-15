@@ -12,6 +12,7 @@ from unittest.mock import Mock
 
 from drivers import Reference, Snapshot, candidate
 from fixtures import WPT, inputs, origins
+from flows import Flow, Uncertain
 from PIL import Image
 from selenium.common.exceptions import WebDriverException
 from suite import CASES, Trace, assess
@@ -39,6 +40,26 @@ def checks(name, snap, requests, back=None):
 
 
 class Oracle(unittest.TestCase):
+    def test_live_http_error_survives_navigation_before_paint(self):
+        for status, reason in ((429, "rate_limit"), (503, "outage"), (403, "challenge")):
+            with self.subTest(status=status):
+                driver = Mock()
+                driver.window_handles = ["first"]
+                driver.current_url = "https://example.org/after"
+                driver.execute_script.side_effect = [
+                    ["old", "https://example.org/before", "0", status, 1],
+                    ["new", driver.current_url, "0", 200, 2],
+                ]
+                driver.get_screenshot_as_png.side_effect = WebDriverException()
+                ref = Reference(driver)
+                flow = Flow(ref, lambda ref=ref: ref.capture(live=True))
+                with self.assertRaisesRegex(Uncertain, reason):
+                    flow.read()
+                self.assertEqual(flow.last.status, status)
+                driver.execute_script.assert_called_once()
+                self.assertEqual(flow.last.png, b"")
+                driver.get_screenshot_as_png.assert_called_once()
+
     def test_capture_restarts_only_for_confirmed_navigation(self):
         driver = Mock()
         driver.window_handles = ["first"]
