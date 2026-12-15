@@ -21,13 +21,13 @@ from PIL import Image
 
 __all__ = [
     "KNOWN_HOSTS",
-    "PaintError",
-    "SEMANTIC_TAGS",
     "MAX_DOM_CHARS",
     "MAX_PNG_BYTES",
     "MAX_PNG_DIMENSION",
     "MAX_PNG_PIXELS",
     "OUTPUT_SIZE",
+    "SEMANTIC_TAGS",
+    "PaintError",
     "safe_dom",
     "safe_paint",
     "safe_url",
@@ -95,7 +95,9 @@ _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 # Four gray levels: 0, 85, 170 and 255.
 _LEVELS = 4
-_QUANTIZE = bytes((value * _LEVELS // 256) * (255 // (_LEVELS - 1)) for value in range(256))
+_QUANTIZE = bytes(
+    (value * _LEVELS // 256) * (255 // (_LEVELS - 1)) for value in range(256)
+)
 
 
 class PaintError(ValueError):
@@ -139,7 +141,7 @@ class _TagCounter(HTMLParser):
         self.counts = dict.fromkeys(SEMANTIC_TAGS, 0)
         self._skip_depth = 0
 
-    def handle_starttag(self, tag, attrs):  # noqa: ARG002 - attributes are never kept
+    def handle_starttag(self, tag, attrs):
         if tag in _SKIPPED_TAGS:
             self._skip_depth += 1
         elif self._skip_depth == 0 and tag in _SEMANTIC_SET:
@@ -172,7 +174,7 @@ def safe_dom(dom: str) -> dict:
     try:
         counter.feed(dom)
         counter.close()
-    except Exception:  # HTMLParser can raise on malformed input; keep partial counts.
+    except Exception:  # noqa: BLE001 - do not expose untrusted diagnostics
         parse_error = True
     return {
         "tags": dict(counter.counts),
@@ -227,7 +229,7 @@ def safe_paint(png: bytes) -> bytes:
             rgba = source.convert("RGBA")
     except PaintError:
         raise
-    except Exception:  # Pillow raises several error types; report one fixed error.
+    except Exception:  # noqa: BLE001 - do not expose untrusted diagnostics
         raise PaintError("input could not be decoded") from None
 
     background = Image.new("RGBA", rgba.size, (255, 255, 255, 255))

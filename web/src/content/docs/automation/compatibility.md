@@ -292,6 +292,62 @@ The DOM files can contain temporary loopback ports.
   The HTML case compares the test and reference PNGs in the same browser.
   Two blank images cannot pass.
 
+## Run the live browser checks
+
+[Issue #83](https://github.com/OpenHATOS/ECHeeweb/issues/83) adds five public site tests.
+These tests send requests to the sites and their page resources.
+The tests use new profiles without a sign-in.
+They use the public query `Rust programming language` and do not accept personal input.
+
+Use the Linux test system and Python environment from the browser fixture procedure.
+Install `curl`, `unzip`, `tar`, `xauth` and `xvfb-run`.
+Use an isolated test account without private data.
+Do not use your desktop display.
+
+```sh
+work=$(mktemp -d)
+bash xtask/compat/browser/references.sh "$work/refs"
+cargo build --locked -p echeeweb --features compat-fixtures
+xvfb-run -a -s "-screen 0 1600x1100x24" \
+  python xtask/compat/browser/live.py --live \
+  --references "$work/refs" --binary target/debug/echeeweb --out "$work/redacted"
+```
+
+The download script checks four archive digests before extraction.
+The runner uses the usual TLS checks. It does not install the loopback certificate.
+The test build adds viewport data, a wheel action, Enter, Escape and one Back operation for the tests.
+
+| Site | Evidence for a pass |
+| --- | --- |
+| Google | Search results, a Rust site heading after a click and the results again after Back |
+| Slashdot | A story link to a publisher on the test list, the expected tab count, publisher host, title and article text |
+| Wikipedia | A new fragment and scroll position, an internal article heading and the Rust article after Back |
+| MDN | The Promise heading, an example and the Promise.all() method page after a click |
+| GitHub | The Code menu, its dismissal with Escape and README.md contents after a click |
+
+The runner tests each site once per browser and mode.
+It waits at least 30 seconds between tests of the same site.
+A rate limit stops subsequent tests of that site.
+Do not try to pass an access challenge or accept a consent request.
+
+Read `redacted/summary.json` after the run.
+The separate `boacam-live/1` report lists the action, observed host sequence, tab counts, script error flag and DOM tag counts.
+A PNG shows coarse gray blocks from the last available frame.
+The report removes paths, queries, fragments, external host names, page text and exception messages.
+It cannot show redirects between two observations.
+Delete the temporary directory after review.
+
+A comparison needs a pass from all three browsers in the same mode.
+A challenge, consent page, outage, timeout or missing control gives an inconclusive test.
+If both references pass, examine each unexpected ECHeeweb page or absent control in `difference_needs_review`.
+Reproduce a difference with a small loopback fixture before attribution to the engine.
+The command returns a nonzero exit code for any incomplete comparison or difference.
+
+The **Compatibility (live sites)** workflow accepts a manual request on the default branch.
+Set the repository variable `BOACAM_LIVE_ENABLED` to `true` to permit runs on the first and fifteenth of each month.
+The workflow keeps only the redacted report and images for five days.
+It does not run on pull requests.
+
 ## Offline checks and reference pins
 
 `xtask/compat/pins.toml` pins the release references and corpus revisions.

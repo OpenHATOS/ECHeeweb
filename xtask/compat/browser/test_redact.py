@@ -5,9 +5,8 @@ import struct
 import unittest
 import zlib
 
-from PIL import Image, PngImagePlugin
-
 import redact
+from PIL import Image, PngImagePlugin
 from redact import (
     KNOWN_HOSTS,
     MAX_DOM_CHARS,
@@ -43,8 +42,11 @@ def png_chunks(data):
 def ihdr_only(width, height):
     """A PNG header that claims a size, with no image data after it."""
     body = b"IHDR" + struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
-    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I", 13) + body + struct.pack(
-        ">I", zlib.crc32(body) & 0xFFFFFFFF
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + struct.pack(">I", 13)
+        + body
+        + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
     )
 
 
@@ -227,10 +229,7 @@ class SafeDom(unittest.TestCase):
         self.assertEqual(tags["section"], 0)
 
     def test_nested_template_keeps_skipping_until_outer_close(self):
-        dom = (
-            "<template><template><p>x</p></template><p>y</p></template>"
-            "<p>visible</p>"
-        )
+        dom = "<template><template><p>x</p></template><p>y</p></template><p>visible</p>"
         self.assertEqual(safe_dom(dom)["tags"]["p"], 1)
 
     def test_stray_closing_skip_tag_does_not_go_negative(self):
@@ -290,7 +289,9 @@ class SafePaint(unittest.TestCase):
     def test_fine_detail_and_text_are_not_recoverable(self):
         # A one-pixel checkerboard is averaged away inside each tile.
         source = Image.new("L", (1280, 900))
-        source.putdata([0 if (x + y) % 2 else 255 for y in range(900) for x in range(1280)])
+        source.putdata(
+            [0 if (x + y) % 2 else 255 for y in range(900) for x in range(1280)]
+        )
         out = decode_output(safe_paint(png_bytes(source)))
         self.assertEqual(len(set(out.tobytes())), 1)
 
@@ -324,7 +325,9 @@ class SafePaint(unittest.TestCase):
     def test_palette_and_16_bit_inputs_are_accepted(self):
         palette = Image.new("P", (30, 30), 1)
         palette.putpalette([0, 0, 0, 255, 255, 255] + [0] * 762)
-        self.assertEqual(decode_output(safe_paint(png_bytes(palette))).size, OUTPUT_SIZE)
+        self.assertEqual(
+            decode_output(safe_paint(png_bytes(palette))).size, OUTPUT_SIZE
+        )
         sixteen = Image.new("I;16", (30, 30), 40000)
         try:
             data = png_bytes(sixteen)
@@ -354,9 +357,8 @@ class SafePaint(unittest.TestCase):
 
     def test_empty_and_garbage_inputs_are_refused(self):
         for data in [b"", b"\x89PNG", b"not an image at all" * 5, bytes(40)]:
-            with self.subTest(data=data[:8]):
-                with self.assertRaises(PaintError):
-                    safe_paint(data)
+            with self.subTest(data=data[:8]), self.assertRaises(PaintError):
+                safe_paint(data)
 
     def test_truncated_png_is_refused(self):
         data = png_bytes(Image.new("RGB", (200, 200), "blue"))
