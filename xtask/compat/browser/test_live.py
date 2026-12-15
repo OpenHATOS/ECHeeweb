@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
 from bs4 import BeautifulSoup
-from drivers import Snapshot, candidate
+from drivers import Snapshot, Window, candidate
 from fixtures import origins
 from flows import QUERY, START, Flow, Page, Uncertain
 from live import attempt, compare, run
@@ -115,6 +115,21 @@ class Contract(unittest.TestCase):
             self.play("mdn", snap)
         snap.layout += "\nmdn-code-example 0 10 90 200 100 1"
         self.assertTrue(Page(snap).visible("mdn-code-example"))
+
+    def test_window_query_preserves_first_post_input_outage(self):
+        browser = Window(None, None)
+        browser.start = Mock()
+        browser.click_at = Mock()
+        browser.focused = Mock()
+        field = frame(START["google"], "<input name=q>")
+        outage = frame(START["google"], "")
+        outage.status = 503
+        browser.capture = Mock(side_effect=[field, field, field, outage, field])
+        flow = Flow(browser, browser.capture)
+        with patch("flows.time.sleep"), self.assertRaisesRegex(Uncertain, "outage"):
+            flow.run("google")
+        browser.focused.assert_called_once_with("type", "--delay", 40, QUERY)
+        self.assertIs(flow.last, outage)
 
     def test_search_requires_return_to_results(self):
         results = frame(

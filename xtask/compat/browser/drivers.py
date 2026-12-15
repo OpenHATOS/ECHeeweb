@@ -286,8 +286,11 @@ class Window(Candidate):
     def click_at(self, x, y):
         self.focused("mousemove", "--window", self.window, x, y + 84, "click", 1)
 
-    def type(self, text):
+    def _type_text(self, text):
         self.focused("type", "--delay", 40, text)
+
+    def type(self, text):
+        self._type_text(text)
         # F8 shares the keyboard queue. Wait for the page thread to process
         # the last key before a submit click can overtake it via the pointer.
         self.capture()
@@ -296,7 +299,8 @@ class Window(Candidate):
         if text in ("\ue007", "\ue00c"):
             self.focused("key", "Return" if text == "\ue007" else "Escape")
         else:
-            self.type(text)
+            # Flow.recheck uses the first F8 snapshot after live input.
+            self._type_text(text)
 
     def scroll(self, dy):
         self.focused(
