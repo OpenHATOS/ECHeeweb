@@ -2550,3 +2550,25 @@ fn number_range_conversion_parts_and_legacy_receivers() {
         }
     }
 }
+
+#[test]
+fn localized_currency_names() {
+    for stress in [false, true] {
+        for source in [
+            "let n=Intl.NumberFormat('en',{style:'currency',currency:'USD',currencyDisplay:'name'});n.format(1)==='1.00 US dollars'&&n.format(-2)==='-2.00 US dollars'",
+            "let n=Intl.NumberFormat('en',{style:'currency',currency:'USD',currencyDisplay:'name',maximumFractionDigits:0});n.format(1.2)==='1 US dollar'&&n.format(1.8)==='2 US dollars'",
+            "let n=Intl.NumberFormat('ja',{style:'currency',currency:'USD',currencyDisplay:'name'});n.format(1)==='1.00米ドル'&&n.formatToParts(1).map(p=>p.type).join()==='integer,decimal,fraction,currency'",
+            "let n=Intl.NumberFormat('ru',{style:'currency',currency:'USD',currencyDisplay:'name',maximumFractionDigits:0});n.format(2)==='2 доллара США'&&n.format(5)==='5 долларов США'",
+            "Intl.NumberFormat('en',{style:'currency',currency:'zzz',currencyDisplay:'name'}).format(2)==='2.00 ZZZ'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

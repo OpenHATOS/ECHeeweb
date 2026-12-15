@@ -117,7 +117,31 @@ impl Runtime {
             &["code", "symbol", "narrowSymbol", "name"],
             "symbol",
         )?;
-        let currency_symbol = if style == "currency" && currency_display != "code" {
+        let currency_name = if style == "currency" && currency_display == "name" {
+            let locale = base
+                .parse::<icu_locale::Locale>()
+                .map_err(|_| Fault::Internal)?;
+            let rules = icu_plurals::PluralRules::try_new_cardinal(locale.into())
+                .map_err(|_| Fault::Internal)?;
+            let names = data::currency_names(base)
+                .or_else(|| prefix(&expanded, data::currency_names))
+                .and_then(|table| {
+                    table
+                        .lines()
+                        .find_map(|row| row.strip_prefix(currency.as_str()))
+                });
+            let [.., patterns, _, _] = *symbols;
+            Some(CurrencyName {
+                rules,
+                names,
+                patterns,
+            })
+        } else {
+            None
+        };
+        let currency_symbol = if style == "currency"
+            && matches!(currency_display.as_str(), "symbol" | "narrowSymbol")
+        {
             let local = data::currency_symbols(base)
                 .or_else(|| prefix(&expanded, data::currency_symbols))
                 .unwrap_or_default();
@@ -305,6 +329,7 @@ impl Runtime {
             style,
             currency,
             currency_symbol,
+            currency_name,
             currency_display,
             currency_sign,
             unit,

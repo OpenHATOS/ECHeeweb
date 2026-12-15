@@ -93,6 +93,36 @@ def table(name, rows):
     yield "}"
 
 
+CATEGORIES = ("other", "one", "two", "few", "many", "zero")
+
+
+def plural_forms(item, field, default):
+    values = [item.get(f"{field}-count-{key}", "") for key in CATEGORIES]
+    values[0] = values[0] or default
+    if any(any(ch in text for ch in "|\r\n") for text in values):
+        raise ValueError("Unexpected delimiter in plural data")
+    return "|".join(values).rstrip("|")
+
+
+def currency_names(tables):
+    # Group identical locale files and keep each dictionary in one static
+    # string. The constructor looks up the ISO code once per formatter.
+    yield "#[rustfmt::skip]"
+    yield "pub(super) fn currency_names(locale: &str) -> Option<&'static str> {"
+    yield "    match locale {"
+    for rows, tags in sorted(tables.items()):
+        tags = sorted(tags)
+        labels = "\n        | ".join(
+            " | ".join(map(json.dumps, tags[i:i+8])) for i in range(0, len(tags), 8)
+        )
+        row = json.dumps(rows, ensure_ascii=False)
+        row = "".join(f"\\u{{{ord(c):x}}}" if ord(c) > 127 and not c.isprintable() else c for c in row)
+        yield f"        {labels} => Some({row}),"
+    yield "        _ => None,"
+    yield "    }"
+    yield "}"
+
+
 def currency_symbols(rows):
     # Store the most frequent pair per ISO code once, then group locales
     # with identical exceptions. Missing codes display the ISO code itself.
@@ -157,7 +187,7 @@ def unit_tables(directory):
     names = SIMPLE_UNITS + ratios
     yield f"pub(super) const SIMPLE_UNITS: &[&str] = &{json.dumps(SIMPLE_UNITS)};"
     yield f"pub(super) const RATIOS: &[&str] = &{json.dumps(ratios)};"
-    categories = ["other", "one", "two", "few", "many", "zero"]
+    categories = CATEGORIES
     patterns = {}
     groups = {}
     with archive(directory, "cldr-units-full-49.0.0.tgz") as f:
@@ -218,7 +248,7 @@ def compact_tables(formats):
         records = []
         for power in range(3, max(rows) + 1):
             row = rows[power]
-            categories = ("other", "one", "two", "few", "many", "zero", "1")
+            categories = (*CATEGORIES, "1")
             pattern = row["other"]
             shift = 0 if pattern == "0" else power + 1 - pattern.count("0")
             values = "|".join(row.get(cat, "") for cat in categories).rstrip("|")
@@ -307,11 +337,20 @@ def generate(directory):
         entries = {}
         symbols = {}
         currencies = {}
+        localized_names = {}
         compact = {}
         for member in numbers:
             if member.name.endswith("/currencies.json"):
                 tag = member.name.split("/")[-2]
                 data = json.load(numbers.extractfile(member))["main"][tag]["numbers"]
+                rows = []
+                for code, info in sorted(data["currencies"].items()):
+                    if len(code) != 3 or not code.isascii() or not code.isupper():
+                        raise ValueError(f"Invalid currency identifier {code}")
+                    forms = plural_forms(info, "displayName", info.get("displayName", code))
+                    if forms != code:
+                        rows.append(code + forms)
+                localized_names.setdefault("\n".join(rows), []).append(tag)
                 currencies[tag] = {
                     code: (info.get("symbol", code), info.get("symbol-alt-narrow", info.get("symbol", code)))
                     for code, info in data["currencies"].items()
@@ -333,6 +372,7 @@ def generate(directory):
                     row.append(formats["standard"])
                     if style == "currency":
                         row.append(formats.get("accounting", formats["standard"]))
+                        row.append(plural_forms(formats, "unitPattern", "{0} {1}"))
                 misc = data[f"miscPatterns-numberSystem-{system}"]
                 separator = misc["range"].removeprefix("{0}").removesuffix("{1}")
                 approximation = misc["approximately"].removesuffix("{0}")
@@ -363,10 +403,11 @@ def generate(directory):
             if distinct.get(prefix, ["latn"]) != list(dict.fromkeys(values)):
                 raise ValueError(f"Number system mismatch for {tag}")
         yield from compact_tables(compact)
+        yield from currency_names(localized_names)
         yield from currency_symbols(currencies)
         yield from table("numbers", distinct)
         yield "#[rustfmt::skip]"
-        yield "pub(super) fn symbols(key: &str) -> Option<&'static [&'static str; 15]> {"
+        yield "pub(super) fn symbols(key: &str) -> Option<&'static [&'static str; 16]> {"
         yield "    match key {"
         groups = {}
         for key, values in sorted(symbols.items()):

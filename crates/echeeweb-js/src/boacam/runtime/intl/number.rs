@@ -8,10 +8,11 @@ mod unit;
 pub(in super::super) struct NumberFormat {
     locale: String,
     system: String,
-    symbols: &'static [&'static str; 15],
+    symbols: &'static [&'static str; 16],
     style: String,
     currency: String,
     currency_symbol: String,
+    currency_name: Option<CurrencyName>,
     currency_display: String,
     currency_sign: String,
     unit: String,
@@ -29,6 +30,13 @@ pub(in super::super) struct NumberFormat {
     trailing: String,
     grouping: String,
     sign: String,
+}
+
+#[derive(Debug)]
+struct CurrencyName {
+    rules: icu_plurals::PluralRules,
+    names: Option<&'static str>,
+    patterns: &'static str,
 }
 
 #[derive(Debug)]

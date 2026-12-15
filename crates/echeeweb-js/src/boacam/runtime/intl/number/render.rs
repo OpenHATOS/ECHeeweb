@@ -139,9 +139,6 @@ impl NumberFormat {
     }
 
     fn render(&self, value: Input) -> Js<Parts> {
-        if self.style == "currency" && self.currency_display == "name" {
-            return Err(Fault::Unsupported("number format style or notation"));
-        }
         let [
             point,
             group,
@@ -161,7 +158,7 @@ impl NumberFormat {
         let pct = self.style == "percent";
         let pattern = if pct {
             percent_pattern
-        } else if self.style == "currency" {
+        } else if self.style == "currency" && self.currency_name.is_none() {
             if self.currency_sign == "accounting" {
                 accounting
             } else {
@@ -378,10 +375,43 @@ impl NumberFormat {
             }
         }
         affix(&mut out, &pattern[last + 1..], false);
+        if let Some(currency) = &self.currency_name {
+            let category = number
+                .as_ref()
+                .map(|n| unit::category_index(currency.rules.category_for(n)))
+                .unwrap_or(0);
+            let select = |row: &'static str| {
+                row.split('|')
+                    .nth(category)
+                    .filter(|text| !text.is_empty())
+                    .or_else(|| row.split('|').next())
+            };
+            let name = currency.names.and_then(select).unwrap_or(&self.currency);
+            let template = select(currency.patterns).ok_or(Fault::Internal)?;
+            let (prefix, suffix) = template.split_once("{0}").ok_or(Fault::Internal)?;
+            let mut result = Parts::new();
+            currency_affix(&mut result, prefix, name);
+            result.extend(out);
+            currency_affix(&mut result, suffix, name);
+            return Ok(result);
+        }
         if let Some(unit) = &self.unit_format {
             return Ok(unit.wrap(number.as_ref(), out));
         }
         Ok(out)
+    }
+}
+
+fn currency_affix(out: &mut Parts, text: &str, name: &str) {
+    let Some((before, after)) = text.split_once("{1}") else {
+        return;
+    };
+    if !before.is_empty() {
+        out.push(("literal", before.into()));
+    }
+    out.push(("currency", name.into()));
+    if !after.is_empty() {
+        out.push(("literal", after.into()));
     }
 }
 

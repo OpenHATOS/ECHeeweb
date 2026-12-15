@@ -803,7 +803,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
-| `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values`, `compact_notation_scales_and_carries`, `number_range_conversion_parts_and_legacy_receivers` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
+| `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values`, `compact_notation_scales_and_carries`, `number_range_conversion_parts_and_legacy_receivers`, `localized_currency_names` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
 | `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
@@ -873,8 +873,11 @@ The locale methods on numbers and BigInts use the same formatter. The default lo
 CLDR 49 supplies the digits, signs, separators and group sizes. The Rust crate `fixed_decimal` 0.7.3 rounds the decimal digits.
 Boacam supports standard, scientific and engineering notation for decimal and percent output.
 The percent style multiplies the value by 100. The percent unit leaves the value unchanged.
-For currency amounts, select a three-letter code and a display option of `symbol`, `narrowSymbol` or `code`.
+For currency amounts, select a three-letter code and a display option of `symbol`, `narrowSymbol`, `code` or `name`.
 For example, `Intl.NumberFormat('en-US', {style:'currency', currency:'USD', currencySign:'accounting'}).format(-1)` returns `($1.00)`.
+Set `currencyDisplay` to `name` for a localized currency name.
+For example, `Intl.NumberFormat('en', {style:'currency', currency:'USD', currencyDisplay:'name'}).format(2)` returns `2.00 US dollars`.
+The formatter uses the plural category of the rounded number. An unknown currency uses the three-letter code.
 Use `Intl.NumberFormat('en', {style:'unit', unit:'kilometer-per-hour', unitDisplay:'long'}).format(2)` to get `2 kilometers per hour`.
 Boacam supports long, short and narrow forms for 45 simple units and pairs of those units.
 CLDR 49 supplies unit patterns for 657 locales. ICU4X 2.4.0 selects a plural category after the formatter rounds the value.
@@ -883,7 +886,7 @@ The generic compound form can differ from locale conventions for grammatical cas
 Use `Intl.NumberFormat('en', {notation:'compact'}).format(9876)` to get `9.9K`.
 The locale sets the scale. For example, Japanese uses `万` for ten thousand.
 Boacam checks the scale again when rounding adds a digit. The parts list identifies compact labels with `compact`.
-Compact currency output uses decimal abbreviations with the standard currency pattern. Currency names remain incomplete.
+Compact currency output uses decimal abbreviations with the standard currency pattern.
 
 Use `formatRange(start, end)` for a localized interval.
 For example, `Intl.NumberFormat('en', {maximumFractionDigits:0}).formatRange(2.9, 3.1)` returns `~3`.
