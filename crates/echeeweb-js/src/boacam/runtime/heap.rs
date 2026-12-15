@@ -57,7 +57,7 @@ struct Slot<T> {
     generation: u64,
     /// `None` when the slot is vacant.
     value: Option<T>,
-    /// Set during marking, and cleared by the sweep.
+    /// Static roots stay marked. Sweep clears marks on other survivors.
     marked: bool,
     // All intrinsics remain roots until realm teardown. At installation
     // we verify which of them only reference other permanent roots.
@@ -71,6 +71,9 @@ pub(super) struct Arena<T: Trace> {
     limit: usize,
     live: usize,
     slots: Vec<Slot<T>>,
+    // Each live slot appears once, except permanent roots whose edges
+    // only reach permanent roots. A mutable borrow ends this exemption.
+    tracked: Vec<usize>,
     /// Vacant slots that can be reused. A slot whose generation is exhausted
     /// is not in this list, so it is never reused.
     free: Vec<usize>,
@@ -102,8 +105,10 @@ impl<T: Trace> Arena<T> {
                     fixed &= self.index_of(key).is_some_and(|j| self.slots[j].permanent);
                 });
                 self.slots[i].static_edges = fixed;
+                self.slots[i].marked = fixed;
             }
         }
+        self.tracked.retain(|&i| !self.slots[i].static_edges);
     }
 
     /// Create an empty arena that holds at most `limit` live objects.
@@ -114,6 +119,7 @@ impl<T: Trace> Arena<T> {
             limit,
             live: 0,
             slots: Vec::new(),
+            tracked: Vec::new(),
             free: Vec::new(),
         }
     }
@@ -137,6 +143,7 @@ impl<T: Trace> Arena<T> {
                 self.slots.len() - 1
             }
         };
+        self.tracked.push(index);
         let slot = &mut self.slots[index];
         debug_assert!(slot.value.is_none(), "free list named a live slot");
         slot.value = Some(value);
@@ -161,7 +168,10 @@ impl<T: Trace> Arena<T> {
         let index = self.index_of(key)?;
         // A script can add any edge through a mutable reference. Always
         // trace that object in full from this point on.
-        self.slots[index].static_edges = false;
+        if self.slots[index].static_edges {
+            self.tracked.push(index);
+            self.slots[index].static_edges = false;
+        }
         self.slots[index].value.as_mut()
     }
 
@@ -194,9 +204,10 @@ impl<T: Trace> Arena<T> {
         // A trace that unwound during an earlier collection may have left
         // marks set. Clear them before this collection starts.
         let mut worklist = Vec::new();
-        for (i, slot) in self.slots.iter_mut().enumerate() {
+        for &i in &self.tracked {
+            let slot = &mut self.slots[i];
             slot.marked = slot.permanent;
-            if slot.permanent && !slot.static_edges {
+            if slot.permanent {
                 worklist.push(i)
             }
         }
@@ -271,13 +282,12 @@ impl<T: Trace> Arena<T> {
         let mut reclaimed = 0;
         let slots = &mut self.slots;
         let free = &mut self.free;
-        for (index, slot) in slots.iter_mut().enumerate() {
-            if slot.value.is_none() {
-                continue;
-            }
+        self.tracked.retain(|&index| {
+            let slot = &mut slots[index];
+            debug_assert!(slot.value.is_some() && !slot.static_edges);
             if slot.marked {
                 slot.marked = false;
-                continue;
+                return true;
             }
             slot.value = None;
             reclaimed += 1;
@@ -287,7 +297,8 @@ impl<T: Trace> Arena<T> {
                 slot.generation = next;
                 free.push(index);
             }
-        }
+            false
+        });
         self.live -= reclaimed;
         reclaimed
     }
@@ -336,6 +347,29 @@ mod tests {
         arena.get_mut(b).unwrap().edges.clear();
         assert_eq!(arena.collect([]), 1);
         assert!(arena.get(leaf).is_some());
+    }
+
+    #[test]
+    fn static_roots_rejoin_tracking_once_and_vacant_slots_leave_it() {
+        let mut arena = Arena::new(1);
+        let a = arena.intrinsic(node(vec![])).unwrap();
+        let b = arena.intrinsic(node(vec![a])).unwrap();
+        arena.finish_install();
+        assert!(arena.tracked.is_empty());
+        assert_eq!(arena.collect([b]), 0);
+        let old = arena.alloc(node(vec![a])).unwrap();
+        assert_eq!(arena.collect([]), 1);
+        assert!(arena.tracked.is_empty());
+        let live = arena.alloc(node(vec![])).unwrap();
+        assert_eq!(old.index, live.index);
+        arena.get_mut(a).unwrap().edges.push(live);
+        arena.get_mut(a).unwrap().edges.push(old);
+        assert_eq!(arena.tracked.len(), 2);
+        assert_eq!(arena.collect([]), 0);
+        arena.get_mut(a).unwrap().edges.clear();
+        assert_eq!(arena.collect([]), 1);
+        assert_eq!(arena.tracked, [a.index]);
+        assert!(arena.get(b).is_some());
     }
 
     fn node(edges: Vec<Key>) -> Node {
