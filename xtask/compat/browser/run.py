@@ -81,7 +81,7 @@ def config(args, files):
         "host": {
             "os": platform.system(),
             "kernel": platform.release(),
-            "cpu": platform.processor() or "unknown",
+            "cpu": platform.processor() or platform.machine() or "unknown",
             "arch": platform.machine(),
             "libc": " ".join(platform.libc_ver()),
             "display": "X11" if args.mode == "headed" else "none",

@@ -40,10 +40,25 @@ jobs:
       - name: Install display and GTK runtime packages
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool libgtk-3-0t64
+          sudo apt-get install --no-install-recommends -y xvfb xauth xdotool libgtk-3-0t64 libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1
 
       - name: Fetch the pinned reference browsers
         run: bash xtask/compat/browser/references.sh "$RUNNER_TEMP/refs"
+
+      # Use the hosted runner's Chrome sandbox for the unpacked test build.
+      # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
+      - name: Check pinned Chrome startup with an isolated blank page
+        run: |
+          helper=/opt/google/chrome/chrome-sandbox
+          # The hosted image can omit the setuid bit on the system package.
+          test -f "$helper" && test ! -L "$helper"
+          test "$(stat -c %u "$helper")" = 0
+          dpkg-query -S "$helper" | grep -Fx "google-chrome-stable: $helper"
+          sudo chmod 4755 "$helper"
+          export CHROME_DEVEL_SANDBOX="$helper"
+          timeout 30 "$RUNNER_TEMP/refs/chrome-linux64/chrome" --headless --disable-gpu \
+            --disable-background-networking --user-data-dir="$RUNNER_TEMP/blank" --dump-dom about:blank
+          echo "CHROME_DEVEL_SANDBOX=$helper" >> "$GITHUB_ENV"
 
       - name: Create the Python environment
         run: |

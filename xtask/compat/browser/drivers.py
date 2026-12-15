@@ -15,6 +15,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
 from selenium.webdriver.chrome.service import Service as ChromeService
 from selenium.webdriver.common.by import By
 from selenium.webdriver.firefox.service import Service as FirefoxService
@@ -182,7 +183,24 @@ class Reference:
             )
             if state:
                 dom, url, *layout = state
-                png = self.driver.get_screenshot_as_png()
+                # Keep a sampled HTTP error even if a navigation replaces
+                # the document before paint. Flow must see the stop status.
+                if live and 400 <= layout[1] <= 599:
+                    try:
+                        png = self.driver.get_screenshot_as_png()
+                        if url != self.driver.current_url:
+                            png = b""
+                    except WebDriverException:
+                        png = b""
+                    return Snapshot(dom, url, len(handles), png, status=layout[1])
+                # Firefox can lose its paint target during a meta refresh.
+                # Only re-read if navigation actually changed the URL.
+                try:
+                    png = self.driver.get_screenshot_as_png()
+                except WebDriverException:
+                    if url == self.driver.current_url:
+                        raise
+                    continue
                 if url == self.driver.current_url:
                     return Snapshot(
                         dom,
@@ -268,14 +286,21 @@ class Window(Candidate):
     def click_at(self, x, y):
         self.focused("mousemove", "--window", self.window, x, y + 84, "click", 1)
 
-    def type(self, text):
+    def _type_text(self, text):
         self.focused("type", "--delay", 40, text)
+
+    def type(self, text):
+        self._type_text(text)
+        # F8 shares the keyboard queue. Wait for the page thread to process
+        # the last key before a submit click can overtake it via the pointer.
+        self.capture()
 
     def keys(self, text):
         if text in ("\ue007", "\ue00c"):
             self.focused("key", "Return" if text == "\ue007" else "Escape")
         else:
-            self.type(text)
+            # Flow.recheck uses the first F8 snapshot after live input.
+            self._type_text(text)
 
     def scroll(self, dy):
         self.focused(

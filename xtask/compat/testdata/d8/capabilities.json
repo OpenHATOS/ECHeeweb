@@ -1,0 +1,563 @@
+[
+  {
+    "async": true,
+    "module": true,
+    "module_phase_calibrated": false,
+    "prelude_delivery_calibrated": true,
+    "probes": [
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "module-import",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "invalid",
+        "output_limit": false,
+        "passed": false,
+        "probe": "module-parse",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "528d66c1c3151cd821388fb803ba8bb2f4e283e545c00ea1ddbf26bc1665a098",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "module-resolution",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "module-runtime",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-success",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "prelude",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-prelude",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "665190db8b35b1f04d3f214f9ff7191b339de3263e1e5d2c04f7fde6926bf8f5",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "prelude",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-prelude-job",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "665190db8b35b1f04d3f214f9ff7191b339de3263e1e5d2c04f7fde6926bf8f5",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "jobs",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-missing",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "93a8cccae327ea9fefaa22ab3530cbf69beb5ca33edd2262b1eef28db4192095",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "jobs",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-failure",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "93a8cccae327ea9fefaa22ab3530cbf69beb5ca33edd2262b1eef28db4192095",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "jobs",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-duplicate",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "93a8cccae327ea9fefaa22ab3530cbf69beb5ca33edd2262b1eef28db4192095",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "parse",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "runtime",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": true,
+        "probe": "declaration",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "prelude-delivery",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "strict-global-var",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "nonconfigurable-global-var",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      }
+    ],
+    "repetition": 1,
+    "script_phase_calibrated": false,
+    "script_semantics_calibrated": true
+  },
+  {
+    "async": true,
+    "module": true,
+    "module_phase_calibrated": false,
+    "prelude_delivery_calibrated": true,
+    "probes": [
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "module-import",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "invalid",
+        "output_limit": false,
+        "passed": false,
+        "probe": "module-parse",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "528d66c1c3151cd821388fb803ba8bb2f4e283e545c00ea1ddbf26bc1665a098",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "module-resolution",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "module-runtime",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-success",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "prelude",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-prelude",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "665190db8b35b1f04d3f214f9ff7191b339de3263e1e5d2c04f7fde6926bf8f5",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "prelude",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-prelude-job",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "665190db8b35b1f04d3f214f9ff7191b339de3263e1e5d2c04f7fde6926bf8f5",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "jobs",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-missing",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "93a8cccae327ea9fefaa22ab3530cbf69beb5ca33edd2262b1eef28db4192095",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "jobs",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-failure",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "93a8cccae327ea9fefaa22ab3530cbf69beb5ca33edd2262b1eef28db4192095",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "jobs",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-duplicate",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "93a8cccae327ea9fefaa22ab3530cbf69beb5ca33edd2262b1eef28db4192095",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "parse",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "runtime",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": true,
+        "probe": "declaration",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "prelude-delivery",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "strict-global-var",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "nonconfigurable-global-var",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      }
+    ],
+    "repetition": 2,
+    "script_phase_calibrated": false,
+    "script_semantics_calibrated": true
+  },
+  {
+    "async": true,
+    "module": true,
+    "module_phase_calibrated": false,
+    "prelude_delivery_calibrated": true,
+    "probes": [
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "module-import",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "invalid",
+        "output_limit": false,
+        "passed": false,
+        "probe": "module-parse",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "528d66c1c3151cd821388fb803ba8bb2f4e283e545c00ea1ddbf26bc1665a098",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "module-resolution",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "module-runtime",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-success",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "prelude",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-prelude",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "665190db8b35b1f04d3f214f9ff7191b339de3263e1e5d2c04f7fde6926bf8f5",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "prelude",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-prelude-job",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "665190db8b35b1f04d3f214f9ff7191b339de3263e1e5d2c04f7fde6926bf8f5",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "jobs",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-missing",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "93a8cccae327ea9fefaa22ab3530cbf69beb5ca33edd2262b1eef28db4192095",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "jobs",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-failure",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "93a8cccae327ea9fefaa22ab3530cbf69beb5ca33edd2262b1eef28db4192095",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "7aebcf7a60c0b0055f897d76f95a083cf283c41fd9f89398f90f96fb5af91dc2",
+        "exit_success": true,
+        "observed_stage": "jobs",
+        "output_limit": false,
+        "passed": true,
+        "probe": "async-duplicate",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "93a8cccae327ea9fefaa22ab3530cbf69beb5ca33edd2262b1eef28db4192095",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "parse",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": false,
+        "probe": "runtime",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": "a076233d0cb04ba9ca0dfc69ebe7957d35cf77860cd2ac130266684b5b03bf21",
+        "exit_success": true,
+        "observed_stage": "parse-or-evaluate",
+        "output_limit": false,
+        "passed": true,
+        "probe": "declaration",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "8641def5ea10b1228597dded2c4a50fb479bdf1d0bdd59674ffaf277afe80b45",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "prelude-delivery",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "strict-global-var",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      },
+      {
+        "constructor_sha256": null,
+        "exit_success": true,
+        "observed_stage": "done",
+        "output_limit": false,
+        "passed": true,
+        "probe": "nonconfigurable-global-var",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stdout_sha256": "1a983cd81375e61b5396cc63f8380302e50c90c792d06e417aa88e74f9afd13f",
+        "timeout": false
+      }
+    ],
+    "repetition": 3,
+    "script_phase_calibrated": false,
+    "script_semantics_calibrated": true
+  }
+]

@@ -1,0 +1,100 @@
+name: Boacam baseline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: boacam-baseline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  baseline:
+    name: Deterministic shell and browser baseline
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool libnss3-tools libgtk-3-0t64 libxkbcommon-x11-0 libxrandr2 libxi6 libxcursor1 fontconfig
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -m pip install -r xtask/compat/browser/requirements.txt
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+
+      - name: Check the report and measurement tools
+        run: python -B -m unittest discover -s xtask/compat
+
+      - name: Check out pinned Test262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tc39/test262
+          ref: 3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9
+          path: test262-checkout
+          persist-credentials: false
+
+      - name: Acquire pinned test inputs
+        run: |
+          mv test262-checkout "$RUNNER_TEMP/test262"
+          python xtask/compat/acquire.py "$RUNNER_TEMP/inputs" --test262 "$RUNNER_TEMP/test262"
+
+      # Use the hosted runner's Chrome sandbox for the unpacked test build.
+      # https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md
+      - name: Check pinned Chrome startup with an isolated blank page
+        run: |
+          helper=/opt/google/chrome/chrome-sandbox
+          # The hosted image can omit the setuid bit on the system package.
+          test -f "$helper" && test ! -L "$helper"
+          test "$(stat -c %u "$helper")" = 0
+          dpkg-query -S "$helper" | grep -Fx "google-chrome-stable: $helper"
+          sudo chmod 4755 "$helper"
+          export CHROME_DEVEL_SANDBOX="$helper"
+          timeout 30 "$RUNNER_TEMP/inputs/refs/chrome-linux64/chrome" --headless --disable-gpu \
+            --disable-background-networking --user-data-dir="$RUNNER_TEMP/blank" --dump-dom about:blank
+          echo "CHROME_DEVEL_SANDBOX=$helper" >> "$GITHUB_ENV"
+
+      - name: Run the matrix and check recorded d8 evidence
+        run: |
+          xvfb-run -a -s "-screen 0 1600x1100x24" bash xtask/compat/collect.sh "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/results"
+
+      - name: Check loopback and live test adapters offline
+        run: |
+          ECHEEWEB_TEST_BINARY="$PWD/target/debug/echeeweb" python -B -m unittest discover -s xtask/compat/browser
+
+      - name: Publish the comparison
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/results/summary.md"; then
+            cat "$RUNNER_TEMP/results/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Incomplete baseline. See the failed step." >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Keep the deterministic evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boacam-baseline-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/results/summary.md
+            ${{ runner.temp }}/results/baseline.json
+            ${{ runner.temp }}/results/measure.json
+            ${{ runner.temp }}/results/*/input.json
+            ${{ runner.temp }}/results/*/capabilities.json
+            ${{ runner.temp }}/results/*/rep-*.jsonl
+          if-no-files-found: error
+          retention-days: 30

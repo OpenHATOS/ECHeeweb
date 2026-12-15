@@ -723,6 +723,33 @@ fn retain(out: &Path, bytes: &[u8]) -> Result<String, String> {
     fs::write(out.join("inputs").join(&h), bytes).map_err(err)?;
     Ok(h)
 }
+/// Record the protocol completion flag, not an invented JavaScript return
+/// value. Only accepted stage names and a hash of the constructor may leave
+/// the child. The original stage order matters even when the test passes.
+fn completion(output: &Output, module: bool) -> Result<(Value, Value, Vec<Value>), String> {
+    let result = stage(&output.stdout, module);
+    if !output.healthy() || matches!(result, Stage::Bad) {
+        return Ok((Value::Null, Value::Null, vec![]));
+    }
+    let graph = json!({"objects":[],"symbols":[],"root":{"kind":"boolean","value":matches!(result,Stage::Done)}});
+    let digest = hash(&compat::canonical_bytes(graph.clone())?);
+    let mut events = vec![];
+    for line in std::str::from_utf8(&output.stdout).map_err(err)?.lines() {
+        if line == "@@DONE {}" {
+            events.push(json!({"event":"done"}));
+        } else if let Some(rest) = line.strip_prefix("@@STAGE ")
+            && let Some((name, status)) = rest.split_once(' ')
+        {
+            if status == "ok" {
+                events.push(json!({"event":name,"result":"ok"}));
+            } else if let Stage::Throw(_, ctor) = &result {
+                events.push(json!({"event":name,"result":"throw","constructor_sha256":ctor.as_ref().map(|s|hash(s.as_bytes()))}));
+            }
+        }
+    }
+    Ok((graph, json!(digest), events))
+}
+
 fn classify(
     output: Output,
     negative: Option<&(String, String)>,
@@ -1293,6 +1320,8 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
         let mut counts: BTreeMap<String, u64> = BTreeMap::new();
         for c in &cases {
             let t = Instant::now();
+            let (mut observation, mut observation_sha256, mut trace) =
+                (Value::Null, Value::Null, vec![]);
             let (outcome, phase, detail) = if let Some(f) = &c.failure {
                 ("fixture_failure", "none", Some(f.clone()))
             } else if !script_ok {
@@ -1317,6 +1346,7 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
                 let output = invoke_source(
                     &binary, &runner, &driver, &work, &c.source, &c.prelude, &c.mode,
                 )?;
+                (observation, observation_sha256, trace) = completion(&output, c.mode.module)?;
                 let evidence = format!(
                     "stdout_sha256={} stderr_sha256={}",
                     hash(&output.stdout),
@@ -1348,7 +1378,7 @@ fn run_at_pin(args: &[String], pin: &str) -> Result<(), String> {
                 .negative
                 .as_ref()
                 .map_or(("none", None), |(p, t)| (p.as_str(), Some(t)));
-            records.push(json!({"record":"case","case_id":c.id,"variant":{"kind":"shell","goal":if c.flags.iter().any(|f|f=="module") {"module"} else {"script"},"strict":c.strict,"flags":c.flags},"features":c.features,"fixture_sha256":c.fixture,"expected":{"phase":exp,"error_type":kind,"assertion":null},"observed_phase":phase,"outcome":outcome,"detail":detail,"duration_ms":t.elapsed().as_millis(),"observation":null,"observation_sha256":null,"trace":[],"artifacts":[]}));
+            records.push(json!({"record":"case","case_id":c.id,"variant":{"kind":"shell","goal":if c.flags.iter().any(|f|f=="module") {"module"} else {"script"},"strict":c.strict,"flags":c.flags},"features":c.features,"fixture_sha256":c.fixture,"expected":{"phase":exp,"error_type":kind,"assertion":null},"observed_phase":phase,"outcome":outcome,"detail":detail,"duration_ms":t.elapsed().as_millis(),"observation":observation,"observation_sha256":observation_sha256,"trace":trace,"artifacts":[]}));
         }
         let finished = now()?;
         let unique = std::time::SystemTime::now()

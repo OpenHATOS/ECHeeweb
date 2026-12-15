@@ -1,0 +1,10 @@
+{
+  "source": "https://github.com/OpenHATOS/ECHeeweb/issues/83#issuecomment-7722402152",
+  "sites": {
+    "Google": ["Search challenge", "Unexpected page", "Unexpected page"],
+    "Slashdot": ["Inconclusive", "Inconclusive", "Inconclusive"],
+    "Wikipedia": ["Pass", "Fragment missing", "Fragment missing"],
+    "MDN": ["Pass", "Timeout", "Pass"],
+    "GitHub": ["Pass", "Control unavailable", "Transport failure"]
+  }
+}
