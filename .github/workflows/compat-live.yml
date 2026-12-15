@@ -50,7 +50,11 @@ jobs:
       - name: Check pinned Chrome startup with an isolated blank page
         run: |
           helper=/opt/google/chrome/chrome-sandbox
-          test -x "$helper"
+          # The hosted image can omit the setuid bit on the system package.
+          test -f "$helper" && test ! -L "$helper"
+          test "$(stat -c %u "$helper")" = 0
+          dpkg-query -S "$helper" | grep -Fx "google-chrome-stable: $helper"
+          sudo chmod 4755 "$helper"
           export CHROME_DEVEL_SANDBOX="$helper"
           timeout 30 "$RUNNER_TEMP/refs/chrome-linux64/chrome" --headless --disable-gpu \
             --disable-background-networking --user-data-dir="$RUNNER_TEMP/blank" --dump-dom about:blank
