@@ -328,6 +328,12 @@ The test build adds viewport data, a wheel action, Enter, Escape and one Back op
 The runner tests each site once per browser and mode.
 It waits at least 30 seconds between tests of the same site.
 A rate limit stops subsequent tests of that site.
+An HTTP 5xx response gives an inconclusive outage result.
+A key can start a sequence of requests.
+If the sequence stops at an error or limit, the test discards the profile.
+The browser cannot cancel requests that it already sent.
+If you use the test protocol directly, check the current page after an error.
+Do not repeat the key sequence.
 Do not try to pass an access challenge or accept a consent request.
 
 Read `redacted/summary.json` after the run.

@@ -134,6 +134,7 @@ def barrier(soup, url):
             "privacy error",
             "server not found",
             "connection failed",
+            "cannot load page",
         )
     ) or text in ("bad gateway", "forbidden", "service unavailable"):
         return "outage"
@@ -152,6 +153,10 @@ class Page:
         reason = barrier(self.dom, self.url)
         if reason:
             raise Uncertain(reason)
+        if snapshot.status in (401, 403):
+            raise Uncertain("challenge")
+        if 400 <= snapshot.status <= 499:
+            raise Uncertain("unexpected_response")
         first, *rows = snapshot.layout.splitlines()
         self.scroll = float(first)
         self.boxes = {}

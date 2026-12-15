@@ -92,6 +92,8 @@ pub struct WebPage {
     created_at: Instant,
     #[cfg(feature = "compat-fixtures")]
     fixture_generation: u64,
+    #[cfg(feature = "compat-fixtures")]
+    fixture_status: u16,
     nav_sink: Arc<NavigationSink>,
     shell_sink: Arc<ShellSink>,
 }
@@ -168,6 +170,8 @@ impl WebPage {
             height,
             scale,
             created_at: Instant::now(),
+            #[cfg(feature = "compat-fixtures")]
+            fixture_status: 0,
             #[cfg(feature = "compat-fixtures")]
             fixture_generation: {
                 use std::sync::atomic::{AtomicU64, Ordering};
@@ -281,6 +285,7 @@ impl WebPage {
                     pending.join("generation"),
                     self.fixture_generation.to_string(),
                 )?;
+                std::fs::write(pending.join("status"), self.fixture_status.to_string())?;
                 std::fs::write(pending.join("layout"), self.fixture_layout())?;
             }
             std::fs::write(pending.join("dom.html"), self.dump_dom())?;

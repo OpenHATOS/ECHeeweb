@@ -51,6 +51,19 @@ class Contract(unittest.TestCase):
         with self.assertRaisesRegex(Uncertain, "rate_limit"):
             Page(snap)
 
+    def test_empty_server_error_is_inconclusive(self):
+        for code, reason in [
+            (403, "challenge"),
+            (404, "unexpected_response"),
+            (500, "outage"),
+            (503, "outage"),
+            (599, "outage"),
+        ]:
+            snap = frame(START["google"], "")
+            snap.status = code
+            with self.assertRaisesRegex(Uncertain, reason):
+                Page(snap)
+
     def test_stale_and_subpixel_controls_do_not_receive_clicks(self):
         browser = Mock()
         url = START["github"]
@@ -271,6 +284,7 @@ class Contract(unittest.TestCase):
                 browser.start(url)
                 flow = Flow(browser, browser.capture)
                 flow.read()
+                self.assertEqual(flow.last.status, 200)
                 previous = flow.find("field", "input")
                 browser.call(
                     "browsingContext.navigate",
