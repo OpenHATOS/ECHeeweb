@@ -1,7 +1,12 @@
 //! Boacam frontend. The page still executes scripts with the Boa adapter.
-//! The parser arena and its syntax types do not escape a compilation.
+//! No data borrowed from the parser arena escapes compilation.
+pub mod bytecode;
+mod emit;
 mod source;
+mod verify;
+pub use bytecode::Bytecode;
 pub use source::{Location, MAX_CODE_UNITS, Source, SourceError};
+pub use verify::FlowError;
 
 use oxc_allocator::Allocator;
 use oxc_ast::{AstKind, ast::Expression};
@@ -31,6 +36,7 @@ pub enum Error {
         resource: &'static str,
     },
     Internal(&'static str),
+    Verification(bytecode::VerificationError),
 }
 
 #[derive(Debug)]
@@ -161,6 +167,26 @@ fn preflight(source: &Source, raw: bool) -> Result<(), Error> {
 /// Parse one script or module and check static semantics. This cannot load
 /// modules, call the browser host, or execute a script.
 pub fn parse(source: &Source, goal: Goal) -> Result<Program, Error> {
+    frontend(source, goal, |program, _, _| Ok(program))
+}
+
+/// Emit and verify a heap-independent program. No code runs here.
+pub fn compile(source: &Source, goal: Goal) -> Result<Bytecode, Error> {
+    frontend(source, goal, |program, nodes, span| {
+        emit::emit(source, goal, program, nodes, span)
+    })
+}
+
+fn frontend<T: Send>(
+    source: &Source,
+    goal: Goal,
+    finish: impl FnOnce(
+        Program,
+        &oxc_semantic::AstNodes<'_>,
+        &dyn Fn(ByteSpan) -> Result<Span, Error>,
+    ) -> Result<T, Error>
+    + Send,
+) -> Result<T, Error> {
     // Regexps and templates can contain apparent quotes or comments.
     // Also scan raw input so that these cannot mask a deep suffix.
     preflight(source, true)?;
@@ -169,7 +195,7 @@ pub fn parse(source: &Source, goal: Goal) -> Result<Program, Error> {
     thread::scope(|scope| {
         thread::Builder::new()
             .stack_size(64 * 1024 * 1024)
-            .spawn_scoped(scope, || analyze(source, goal))
+            .spawn_scoped(scope, || analyze(source, goal, finish))
             .map_err(|_| Error::Internal("cannot start parser thread"))?
             .join()
             .map_err(|_| Error::Internal("parser thread failed"))?
@@ -230,7 +256,15 @@ fn check_pattern(units: &[u16]) -> Result<(), String> {
     Ok(())
 }
 
-fn analyze(source: &Source, goal: Goal) -> Result<Program, Error> {
+fn analyze<T>(
+    source: &Source,
+    goal: Goal,
+    finish: impl FnOnce(
+        Program,
+        &oxc_semantic::AstNodes<'_>,
+        &dyn Fn(ByteSpan) -> Result<Span, Error>,
+    ) -> Result<T, Error>,
+) -> Result<T, Error> {
     const MEMBER: &str = ".x ";
     const WIDTH: u32 = MEMBER.len() as u32;
     let projected = source.text().contains('\u{fffd}')
@@ -400,13 +434,17 @@ fn analyze(source: &Source, goal: Goal) -> Result<Program, Error> {
                 });
             }
         }
-        return Ok(Program {
-            legacy_call_targets,
-            tokens,
-            scopes,
-            bindings,
-            references,
-        });
+        return finish(
+            Program {
+                legacy_call_targets,
+                tokens,
+                scopes,
+                bindings,
+                references,
+            },
+            semantic.nodes(),
+            &span,
+        );
     }
 }
 
