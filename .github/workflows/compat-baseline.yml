@@ -74,7 +74,7 @@ jobs:
         run: |
           ECHEEWEB_TEST_BINARY="$PWD/target/debug/echeeweb" python -B -m unittest discover -s xtask/compat/browser
 
-      - name: Check Boacam syntax and scope analysis on pinned Test262
+      - name: Compile and verify Boacam bytecode on pinned Test262
         run: |
           ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_REPORT="$RUNNER_TEMP/results/frontend.tsv" \
             cargo test --locked -p xtask boacam_test262 -- --ignored --nocapture

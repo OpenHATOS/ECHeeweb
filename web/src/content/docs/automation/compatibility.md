@@ -516,14 +516,17 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_REPORT="$PWD/frontend.tsv" \
 The baseline workflow saves `frontend.tsv` with the CI artifact.
 The report lists each excluded path with the first unsupported tag.
 For each selected variant, it gives the result, path, goal, strict flag, expected parse failure and diagnostic.
-The last row gives the revision and totals.
+The last row gives the revision, variant totals and instruction count.
 The current pin selects 24,470 paths and excludes 29,523.
 The 45,776 variants include 3,824 expected syntax errors.
-A resolution or runtime error still requires a successful parse.
+The other 41,952 variants require verified bytecode.
+This includes tests that expect a module resolution error or a runtime error.
+The report gives separate results for syntax errors, compiler errors and verification failures.
 A resource limit always fails the check.
 
 The Rust module `echeeweb_js::boacam` uses the Oxc lexer, parser and semantic checks.
-It records scopes, bindings, references and token spans in UTF-16 code units.
+It records scopes, bindings, declaration sites, references and token spans in UTF-16 code units.
+Each declaration site identifies its binding, even if several declarations share one binding.
 Use the original source units for literal values that contain isolated surrogates.
 The parser sees a replacement character for each isolated surrogate.
 The frontend records legacy call targets for a runtime error in non-strict scripts.
@@ -533,6 +536,33 @@ The frontend accepts up to 4,194,304 UTF-16 code units.
 It checks raw delimiter depth and work before it calls the parser.
 Text in a comment or a literal can also reach a limit.
 The browser script limit stays the same.
+
+#### Inspect the bytecode
+
+Call `echeeweb_js::boacam::compile` with a source and a script or module goal.
+Use `parse` for syntax and scope checks only.
+A successful compilation returns a read-only `Bytecode` value.
+It owns the instructions, spans, names, constants and scope data.
+Block zero is the entry point.
+Each block gives its scope and peak stack depth.
+A jump uses an instruction index in the same block.
+A `Resolve` instruction produces a name reference.
+An `Eval` instruction runs a child block and reads the value of a reference.
+A `Forward` instruction keeps a reference across parentheses.
+The `UpdateEmpty` operation keeps the previous result if a statement gives an empty completion.
+A `Closure` instruction passes a child block to an operation for later use.
+For example, a loop can use the same body on each iteration.
+The verifier checks operands, jumps, stack depth at each branch, and links between blocks.
+It rejects unreachable instructions and cycles between blocks.
+
+The compiler permits 524,288 blocks, 512 levels below the root and 2,097,152 instructions per input.
+The maximum operand stack depth is 65,536 per block.
+Verification checks the structure of the bytecode. It does not prove JavaScript runtime behavior.
+Run the unit tests for valid and invalid code with this command.
+
+```sh
+cargo test --locked -p echeeweb-js boacam::
+```
 
 ### Check a local d8 build
 

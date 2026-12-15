@@ -1,7 +1,12 @@
 //! Boacam frontend. The page still executes scripts with the Boa adapter.
-//! The parser arena and its syntax types do not escape a compilation.
+//! No data borrowed from the parser arena escapes compilation.
+pub mod bytecode;
+mod emit;
 mod source;
+mod verify;
+pub use bytecode::Bytecode;
 pub use source::{Location, MAX_CODE_UNITS, Source, SourceError};
+pub use verify::FlowError;
 
 use oxc_allocator::Allocator;
 use oxc_ast::{AstKind, ast::Expression};
@@ -31,6 +36,7 @@ pub enum Error {
         resource: &'static str,
     },
     Internal(&'static str),
+    Verification(bytecode::VerificationError),
 }
 
 #[derive(Debug)]
@@ -60,6 +66,16 @@ pub struct Binding {
     pub declaration: Span,
 }
 
+/// A source occurrence of a declaration. Multiple occurrences may
+/// introduce the same binding, including repeated var declarations.
+#[derive(Debug)]
+pub struct Declaration {
+    pub span: Span,
+    /// Scope at the source site, which can differ from the symbol owner.
+    pub scope: usize,
+    pub binding: usize,
+}
+
 #[derive(Debug)]
 pub struct Reference {
     pub name: String,
@@ -80,6 +96,7 @@ pub struct Program {
     pub tokens: Vec<Token>,
     pub scopes: Vec<Scope>,
     pub bindings: Vec<Binding>,
+    pub declarations: Vec<Declaration>,
     pub references: Vec<Reference>,
 }
 
@@ -161,6 +178,26 @@ fn preflight(source: &Source, raw: bool) -> Result<(), Error> {
 /// Parse one script or module and check static semantics. This cannot load
 /// modules, call the browser host, or execute a script.
 pub fn parse(source: &Source, goal: Goal) -> Result<Program, Error> {
+    frontend(source, goal, |program, _, _| Ok(program))
+}
+
+/// Emit and verify a heap-independent program. No code runs here.
+pub fn compile(source: &Source, goal: Goal) -> Result<Bytecode, Error> {
+    frontend(source, goal, |program, nodes, span| {
+        emit::emit(source, goal, program, nodes, span)
+    })
+}
+
+fn frontend<T: Send>(
+    source: &Source,
+    goal: Goal,
+    finish: impl FnOnce(
+        Program,
+        &oxc_semantic::AstNodes<'_>,
+        &dyn Fn(ByteSpan) -> Result<Span, Error>,
+    ) -> Result<T, Error>
+    + Send,
+) -> Result<T, Error> {
     // Regexps and templates can contain apparent quotes or comments.
     // Also scan raw input so that these cannot mask a deep suffix.
     preflight(source, true)?;
@@ -169,7 +206,7 @@ pub fn parse(source: &Source, goal: Goal) -> Result<Program, Error> {
     thread::scope(|scope| {
         thread::Builder::new()
             .stack_size(64 * 1024 * 1024)
-            .spawn_scoped(scope, || analyze(source, goal))
+            .spawn_scoped(scope, || analyze(source, goal, finish))
             .map_err(|_| Error::Internal("cannot start parser thread"))?
             .join()
             .map_err(|_| Error::Internal("parser thread failed"))?
@@ -230,7 +267,15 @@ fn check_pattern(units: &[u16]) -> Result<(), String> {
     Ok(())
 }
 
-fn analyze(source: &Source, goal: Goal) -> Result<Program, Error> {
+fn analyze<T>(
+    source: &Source,
+    goal: Goal,
+    finish: impl FnOnce(
+        Program,
+        &oxc_semantic::AstNodes<'_>,
+        &dyn Fn(ByteSpan) -> Result<Span, Error>,
+    ) -> Result<T, Error>,
+) -> Result<T, Error> {
     const MEMBER: &str = ".x ";
     const WIDTH: u32 = MEMBER.len() as u32;
     let projected = source.text().contains('\u{fffd}')
@@ -382,8 +427,20 @@ fn analyze(source: &Source, goal: Goal) -> Result<Program, Error> {
                 declaration: span(table.symbol_span(id))?,
             });
         }
+        let mut declarations = Vec::with_capacity(bindings.len());
         let mut references = Vec::with_capacity(table.references_len());
         for node in semantic.nodes().iter() {
+            if let AstKind::BindingIdentifier(ident) = node.kind() {
+                let id = ident
+                    .symbol_id
+                    .get()
+                    .ok_or(Error::Internal("missing declaration symbol"))?;
+                declarations.push(Declaration {
+                    span: span(ident.span)?,
+                    scope: node.scope_id().index(),
+                    binding: id.index(),
+                });
+            }
             if let AstKind::IdentifierReference(ident) = node.kind() {
                 let id = ident
                     .reference_id
@@ -400,13 +457,18 @@ fn analyze(source: &Source, goal: Goal) -> Result<Program, Error> {
                 });
             }
         }
-        return Ok(Program {
-            legacy_call_targets,
-            tokens,
-            scopes,
-            bindings,
-            references,
-        });
+        return finish(
+            Program {
+                legacy_call_targets,
+                tokens,
+                scopes,
+                bindings,
+                declarations,
+                references,
+            },
+            semantic.nodes(),
+            &span,
+        );
     }
 }
 

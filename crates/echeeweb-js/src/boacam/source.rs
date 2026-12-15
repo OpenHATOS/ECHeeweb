@@ -158,7 +158,13 @@ impl Source {
     ///
     /// Returns `None` in the same cases as [`Source::offset`].
     pub fn location(&self, byte: u32) -> Option<Location> {
-        let offset = self.offset(byte)?;
+        self.unit_location(self.offset(byte)?)
+    }
+
+    pub(super) fn unit_location(&self, offset: u32) -> Option<Location> {
+        if offset as usize > self.units.len() {
+            return None;
+        }
         // The first line start is 0, so at least one start is <= offset.
         let index = self
             .line_starts

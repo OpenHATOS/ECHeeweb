@@ -1,7 +1,7 @@
-//! Parse-only Test262 gate. An expected runtime or resolution failure still
-//! requires a successful parse. Never execute tests or preload the harness.
+//! Compile and verify Test262 gate. An expected runtime or resolution failure still
+//! requires verified bytecode. Never execute tests or preload the harness.
 use super::{compat, git, metadata, test_source, variants};
-use echeeweb_js::boacam::{Error, Goal, Source, parse};
+use echeeweb_js::boacam::{Error, Goal, Source, compile};
 use std::{
     collections::BTreeMap,
     env, fs,
@@ -30,6 +30,8 @@ fn boacam_test262() -> Result<(), String> {
     let mut selected = 0;
     let mut negative_count = 0;
     let mut count = 0;
+    let mut verified = 0;
+    let mut instructions = 0u64;
     let names = git(&repo, &["ls-tree", "-rz", "--name-only", "HEAD", "test"])?;
     for path in names
         .split_terminator('\0')
@@ -78,9 +80,17 @@ fn boacam_test262() -> Result<(), String> {
                     continue;
                 }
             };
-            let result = parse(&source, goal);
+            let result = compile(&source, goal);
             let status = match &result {
-                Ok(_) if !negative => "pass",
+                Ok(unit) if !negative => {
+                    verified += 1;
+                    instructions += unit
+                        .blocks()
+                        .iter()
+                        .map(|b| b.code.len() as u64)
+                        .sum::<u64>();
+                    "pass"
+                }
                 Err(Error::Syntax { .. })
                     if negative && meta.negative.as_ref().unwrap().1 == "SyntaxError" =>
                 {
@@ -88,7 +98,9 @@ fn boacam_test262() -> Result<(), String> {
                 }
                 Ok(_) => "accepted-invalid",
                 Err(Error::Syntax { .. }) => "rejected-valid",
-                Err(_) => "fixture-failure",
+                Err(Error::Verification(_)) => "verification-failure",
+                Err(Error::Internal(_)) => "internal-error",
+                Err(Error::Limit { .. }) => "resource-limit",
             };
             if status != "pass" {
                 failures += 1;
@@ -102,13 +114,15 @@ fn boacam_test262() -> Result<(), String> {
         }
     }
     let excluded: usize = totals.values().sum();
-    writeln!(report,"summary\t{revision}\tpaths={paths}\tselected={selected}\texcluded={excluded}\tvariants={count}\tnegative={negative_count}\tfailures={failures}").map_err(super::err)?;
+    writeln!(report,"summary\t{revision}\tpaths={paths}\tselected={selected}\texcluded={excluded}\tvariants={count}\tnegative={negative_count}\tverified={verified}\tinstructions={instructions}\tfailures={failures}").map_err(super::err)?;
     report.flush().map_err(super::err)?;
     println!(
-        "Test262 {revision}: {paths} paths, {selected} selected, {excluded} excluded, {count} variants, {negative_count} negatives, {failures} failures"
+        "Test262 {revision}: {paths} paths, {selected} selected, {excluded} excluded, {count} variants, {negative_count} negatives, {verified} verified, {instructions} instructions, {failures} failures"
     );
     assert!(count > 0 && negative_count > 0);
     assert_eq!(paths, selected + excluded);
     assert_eq!(failures, 0);
+    assert_eq!(verified + negative_count, count);
+    assert!(instructions > 0);
     Ok(())
 }
