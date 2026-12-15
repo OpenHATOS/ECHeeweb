@@ -114,6 +114,22 @@ impl Runtime {
         if self.is_proxy(k) {
             return self.proxy_define(k, name, d);
         }
+        if let Some((view, i)) = self.typed_index(k, &name)? {
+            if i >= self.element_count(view)?
+                || d.get.is_some()
+                || d.set.is_some()
+                || d.configurable == Some(false)
+                || d.enumerable == Some(false)
+                || d.writable == Some(false)
+            {
+                return Ok(false);
+            }
+            // An omitted value must not rewrite a NaN payload in the buffer.
+            if let Some(value) = d.value {
+                self.view_write(view, i, &value)?;
+            }
+            return Ok(true);
+        }
         let p = d.complete(self.own(k, &name)?);
         self.define_own(k, name, p)
     }
@@ -191,6 +207,14 @@ impl Runtime {
         }
         if id.starts_with("Object.prototype.") {
             let k = this.key()?;
+            let target = if matches!(
+                id,
+                "Object.prototype.hasOwnProperty" | "Object.prototype.propertyIsEnumerable"
+            ) {
+                self.primitive(target, "string")?
+            } else {
+                target
+            };
             return match id {
                 "Object.prototype.hasOwnProperty" => {
                     Ok(V::Bool(self.own(k, &target.property_key()?)?.is_some()))
@@ -239,6 +263,20 @@ impl Runtime {
                 };
             }
             _ => return Err(Fault::Native(NativeError::Type, "Expected object")),
+        };
+        let second = if matches!(
+            method,
+            "defineProperty"
+                | "getOwnPropertyDescriptor"
+                | "deleteProperty"
+                | "hasOwn"
+                | "has"
+                | "get"
+                | "set"
+        ) {
+            self.primitive(second, "string")?
+        } else {
+            second
         };
         let outcome = |ok| {
             if reflect {

@@ -220,6 +220,9 @@ impl Runtime {
     }
     pub(super) fn delete_property(&mut self, k: Key, name: &str) -> Js<bool> {
         if !self.is_proxy(k) {
+            if let Some((view, i)) = self.typed_index(k, name)? {
+                return Ok(i >= self.element_count(view)?);
+            }
             return Ok(self.object_mut(k)?.delete(name));
         }
         self.with_proxy(k, "deleteProperty", |rt, t, h, f| {
@@ -237,6 +240,9 @@ impl Runtime {
     }
     pub(super) fn own(&mut self, k: Key, name: &str) -> Js<Option<Property>> {
         if !self.is_proxy(k) {
+            if let Some((view, i)) = self.typed_index(k, name)? {
+                return Ok(self.element_value(view, i)?.map(Property::data));
+            }
             return Ok(self.object(k)?.fields.get(name).cloned());
         }
         self.with_proxy(k, "getOwnPropertyDescriptor", |rt, t, h, f| {
@@ -348,7 +354,23 @@ impl Runtime {
     }
     pub(super) fn own_keys(&mut self, k: Key) -> Js<Vec<Rc<str>>> {
         if !self.is_proxy(k) {
-            return Ok(self.object(k)?.keys());
+            let keys = self.object(k)?.keys();
+            if let Kind::View(view) = self.object(k)?.kind
+                && view.element.is_some()
+            {
+                let len = self.element_count(view)?;
+                if len > self.limits.operands.saturating_sub(keys.len()) {
+                    return Err(Fault::Limit("typed array keys"));
+                }
+                let mut out = Vec::with_capacity(len + keys.len());
+                for i in 0..len {
+                    self.tick()?;
+                    out.push(i.to_string().into())
+                }
+                out.extend(keys);
+                return Ok(out);
+            }
+            return Ok(keys);
         }
         self.with_proxy(k, "ownKeys", |rt, t, h, f| {
             if f.nullish() {

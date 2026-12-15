@@ -46,6 +46,7 @@ impl Runtime {
                 }
                 let target = f.take()?;
                 let v = self.read(target.clone())?;
+                let v = self.primitive(v, "number")?;
                 let (old, one) = if matches!(v, V::Big(_)) {
                     (v, V::big(ibig::IBig::from(1)))
                 } else {
@@ -153,6 +154,7 @@ impl Runtime {
                     f.last = V::text("");
                 } else {
                     let item = self.read(f.take()?)?;
+                    let item = self.text_value(item)?;
                     f.last = self.concat(&f.last, &item)?;
                     f.index += 1;
                 }
@@ -181,7 +183,8 @@ impl Runtime {
                     f.eval(1, 2)
                 }
                 _ => {
-                    let name = self.read(f.take()?)?.property_key()?;
+                    let value = self.read(f.take()?)?;
+                    let name = self.primitive(value, "string")?.property_key()?;
                     match f.pop()? {
                         V::Object(key) => f.result(V::Ref {
                             owner: Some(key),
@@ -472,7 +475,7 @@ impl Runtime {
         };
         if f.phase == 1 {
             let name = self.read(f.take()?)?;
-            f.stack.push(name);
+            f.stack.push(self.primitive(name, "string")?);
             return f.enter(child(&f.unit, f.arg(f.index)?, 1)?, 2);
         }
         if f.phase == 2 {

@@ -259,6 +259,47 @@ fn int32(n: f64) -> i32 {
 }
 
 impl Runtime {
+    pub(super) fn primitive(&mut self, value: V, hint: &str) -> Js<V> {
+        let V::Object(k) = value else {
+            return Ok(value);
+        };
+        let method = self.get(k, &self.symbols.well_known("toPrimitive")?.symbol_name())?;
+        if !method.nullish() {
+            let v = self.invoke(method, value, &[V::text(hint)], false)?;
+            if !matches!(v, V::Object(_)) {
+                return Ok(v);
+            }
+        } else {
+            let order = if hint == "string" {
+                ["toString", "valueOf"]
+            } else {
+                ["valueOf", "toString"]
+            };
+            for name in order {
+                let f = self.get(k, name)?;
+                if self.callable(&f) {
+                    let v = self.invoke(f, V::Object(k), &[], false)?;
+                    if !matches!(v, V::Object(_)) {
+                        return Ok(v);
+                    }
+                }
+            }
+        }
+        Err(Fault::Native(
+            NativeError::Type,
+            "Expected a primitive value",
+        ))
+    }
+    pub(super) fn text_value(&mut self, value: V) -> Js<V> {
+        match self.primitive(value, "string")? {
+            v @ V::String(_) => Ok(v),
+            V::Symbol(_) => Err(Fault::Native(
+                NativeError::Type,
+                "Cannot convert symbol to string",
+            )),
+            v => Ok(V::text(&v.display())),
+        }
+    }
     pub(super) fn concat(&mut self, a: &V, b: &V) -> Js<V> {
         let mut result = Vec::new();
         for value in [a, b] {
@@ -282,7 +323,9 @@ impl Runtime {
     }
     pub(super) fn binary(&mut self, op: &str, a: &V, b: &V) -> Js<V> {
         if op == "in" {
-            return Ok(V::Bool(self.has(b.key()?, &a.property_key()?)?));
+            let target = b.key()?;
+            let key = self.primitive(a.clone(), "string")?.property_key()?;
+            return Ok(V::Bool(self.has(target, &key)?));
         }
         if op == "instanceof" {
             if !self.callable(b) {
@@ -296,6 +339,25 @@ impl Runtime {
         }
         if matches!(op, "===" | "!==") {
             return Ok(V::Bool((a == b) == (op == "===")));
+        }
+        let equality = matches!(op, "==" | "!=");
+        if equality
+            && (a.nullish() || b.nullish() || matches!((a, b), (V::Object(_), V::Object(_))))
+        {
+            return Ok(V::Bool(
+                (a == b || a.nullish() && b.nullish()) == (op == "=="),
+            ));
+        }
+        let hint = if equality || op == "+" {
+            "default"
+        } else {
+            "number"
+        };
+        let left = self.primitive(a.clone(), hint)?;
+        let right = self.primitive(b.clone(), hint)?;
+        let (a, b) = (&left, &right);
+        if equality && (matches!(a, V::Symbol(_)) || matches!(b, V::Symbol(_))) {
+            return Ok(V::Bool((a == b) == (op == "==")));
         }
         if matches!(a, V::Big(_)) || matches!(b, V::Big(_)) {
             if op == "+" && (matches!(a, V::String(_)) || matches!(b, V::String(_))) {

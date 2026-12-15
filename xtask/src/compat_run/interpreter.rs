@@ -59,7 +59,14 @@ fn boacam_builtins() -> Result<(), String> {
         "Array/prototype/toSpliced/holes-not-preserved.js",
         "Array/prototype/with/holes-not-preserved.js",
         "ArrayBuffer/negative-length-throws.js",
+        "ArrayBuffer/prototype/byteLength/invoked-as-accessor.js",
+        "ArrayBuffer/prototype/byteLength/invoked-as-func.js",
+        "ArrayBuffer/prototype/byteLength/return-bytelength.js",
         "BigInt/asIntN/arithmetic.js",
+        "DataView/prototype/byteLength/invoked-as-accessor.js",
+        "DataView/prototype/byteLength/invoked-as-func.js",
+        "DataView/prototype/byteLength/return-bytelength.js",
+        "DataView/prototype/getUint8/return-abrupt-from-tonumber-byteoffset.js",
         "DataView/prototype/getUint8/return-value-clean-arraybuffer.js",
         "Error/cause_abrupt.js",
         "Error/error-message-tostring-symbol.js",
@@ -90,18 +97,25 @@ fn boacam_builtins() -> Result<(), String> {
         "Proxy/revocable/proxy.js",
         "Proxy/set/boolean-trap-result-is-false-boolean-return-false.js",
         "Proxy/setPrototypeOf/toboolean-trap-result-true-target-is-extensible.js",
+        "Reflect/get/return-abrupt-from-property-key.js",
         "Reflect/get/return-value-from-receiver.js",
         "Reflect/get/return-value-from-symbol-key.js",
         "Reflect/set/different-property-descriptors.js",
+        "Reflect/set/return-abrupt-from-property-key.js",
         "Reflect/set/return-false-if-receiver-is-not-writable.js",
         "Set/prototype/forEach/iterates-values-deleted-then-readded.js",
         "Set/prototype/values/values-iteration-mutable.js",
         "SuppressedError/newtarget-proto-custom.js",
         "Symbol/for/retrieve-value.js",
+        "TypedArrayConstructors/internals/Set/key-is-in-bounds-receiver-is-not-typed-array.js",
+        "TypedArrayConstructors/internals/Set/key-is-out-of-bounds-receiver-is-not-object.js",
+        "TypedArrayConstructors/internals/Set/key-is-out-of-bounds-receiver-is-not-typed-array.js",
+        "TypedArrayConstructors/internals/Set/key-is-out-of-bounds-receiver-is-proto.js",
+        "TypedArrayConstructors/internals/Set/resized-out-of-bounds-to-in-bounds-index.js",
         "WeakMap/prototype/get/returns-value-with-symbol-key.js",
         "WeakMap/prototype/set/throw-if-key-cannot-be-held-weakly.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 232)
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 288)
 }
 
 fn run_suite(

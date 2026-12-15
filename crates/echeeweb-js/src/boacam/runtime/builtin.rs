@@ -45,6 +45,20 @@ const METHODS: &[(&str, usize)] = &[
     ("BigInt.asIntN", 2),
     ("BigInt.prototype.valueOf", 0),
     ("BigInt.prototype.toString", 1),
+    ("ArrayBuffer.prototype.byteLength", 0),
+    ("ArrayBuffer.prototype.maxByteLength", 0),
+    ("ArrayBuffer.prototype.resizable", 0),
+    ("ArrayBuffer.prototype.detached", 0),
+    ("SharedArrayBuffer.prototype.byteLength", 0),
+    ("SharedArrayBuffer.prototype.maxByteLength", 0),
+    ("SharedArrayBuffer.prototype.growable", 0),
+    ("TypedArray.prototype.buffer", 0),
+    ("TypedArray.prototype.length", 0),
+    ("TypedArray.prototype.byteOffset", 0),
+    ("TypedArray.prototype.byteLength", 0),
+    ("DataView.prototype.buffer", 0),
+    ("DataView.prototype.byteOffset", 0),
+    ("DataView.prototype.byteLength", 0),
     ("ArrayBuffer.isView", 1),
     ("ArrayBuffer.prototype.resize", 1),
     ("ArrayBuffer.prototype.transfer", 0),
@@ -315,8 +329,14 @@ impl Runtime {
         for &(id, length) in METHODS {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
-            let func = self.install_function(id, name, length)?;
-            let desc = if matches!(name, "size" | "description") {
+            let getter = matches!(name, "size" | "description") || views::is_getter(name);
+            let display = if getter {
+                format!("get {name}")
+            } else {
+                name.to_owned()
+            };
+            let func = self.install_function(id, &display, length)?;
+            let desc = if getter {
                 Property {
                     enumerable: false,
                     ..Property::accessor(V::Object(func), V::Undefined)

@@ -180,61 +180,104 @@ impl Runtime {
             }),
         )))
     }
-    pub(super) fn view_read(&self, k: Key, name: &str) -> Js<Option<V>> {
+    // Canonical numeric keys stop prototype lookup even when the index is
+    // invalid. No view can reach usize::MAX under the buffer byte quota.
+    pub(super) fn typed_index(&self, k: Key, name: &str) -> Js<Option<(View, usize)>> {
+        let Kind::View(v) = self.object(k)?.kind else {
+            return Ok(None);
+        };
+        if v.element.is_none() {
+            return Ok(None);
+        }
+        let i = if let Some(i) = object::index(name) {
+            i as usize
+        } else if name == "-0"
+            || name
+                .parse::<f64>()
+                .is_ok_and(|n| ryu_js::Buffer::new().format(n) == name)
+        {
+            usize::MAX
+        } else {
+            return Ok(None);
+        };
+        Ok(Some((v, i)))
+    }
+    pub(super) fn element_count(&self, v: View) -> Js<usize> {
+        Ok(v.span(self.storage(v.buffer)?).unwrap_or(0) / v.width())
+    }
+    pub(super) fn element_value(&self, v: View, i: usize) -> Js<Option<V>> {
+        if i >= self.element_count(v)? {
+            return Ok(None);
+        }
+        let e = v.element.ok_or_else(incompatible)?;
+        Ok(Some(
+            e.read(
+                &self.storage(v.buffer)?.bytes,
+                v.start + i * e.width(),
+                true,
+            )
+            .ok_or(Fault::Internal)?
+            .into(),
+        ))
+    }
+    fn buffer_getter(&self, k: Key, class: &str, name: &str) -> Js<V> {
         match &self.object(k)?.kind {
-            Kind::Storage(s) => Ok(match name {
-                "byteLength" => Some(V::Number(s.bytes.len() as f64)),
-                "maxByteLength" => Some(V::Number(if s.detached {
-                    0.0
-                } else {
-                    s.maximum.unwrap_or(s.bytes.len()) as f64
-                })),
-                "resizable" if !s.shared => Some(V::Bool(s.maximum.is_some())),
-                "growable" if s.shared => Some(V::Bool(s.maximum.is_some())),
-                "detached" if !s.shared => Some(V::Bool(s.detached)),
-                _ => None,
-            }),
-            Kind::View(v) => {
-                let store = self.storage(v.buffer)?;
-                let size = v.span(store);
-                if name == "buffer" {
-                    return Ok(Some(V::Object(v.buffer)));
+            Kind::Storage(s)
+                if class
+                    == if s.shared {
+                        "SharedArrayBuffer"
+                    } else {
+                        "ArrayBuffer"
+                    } =>
+            {
+                match name {
+                    "byteLength" => Ok(V::Number(s.bytes.len() as f64)),
+                    "maxByteLength" => Ok(V::Number(if s.detached {
+                        0.
+                    } else {
+                        s.maximum.unwrap_or(s.bytes.len()) as f64
+                    })),
+                    "resizable" | "growable" => Ok(V::Bool(s.maximum.is_some())),
+                    "detached" => Ok(V::Bool(s.detached)),
+                    _ => Err(incompatible()),
                 }
-                if v.element.is_none()
-                    && size.is_none()
-                    && matches!(name, "byteLength" | "byteOffset")
-                {
+            }
+            Kind::View(v)
+                if class
+                    == if v.element.is_some() {
+                        "TypedArray"
+                    } else {
+                        "DataView"
+                    } =>
+            {
+                if name == "buffer" {
+                    return Ok(V::Object(v.buffer));
+                }
+                let size = v.span(self.storage(v.buffer)?);
+                if v.element.is_none() && size.is_none() {
                     return Err(incompatible());
                 }
                 let bytes = size.unwrap_or(0);
-                Ok(match name {
-                    "length" if v.element.is_some() => Some(V::Number((bytes / v.width()) as f64)),
-                    "byteLength" => Some(V::Number(bytes as f64)),
+                Ok(V::Number(match name {
+                    "length" => bytes / v.width(),
+                    "byteLength" => bytes,
                     "byteOffset" => {
-                        Some(V::Number(if size.is_some() { v.start as f64 } else { 0. }))
-                    }
-                    _ => {
-                        if let (Some(e), Some(i)) = (v.element, object::index(name)) {
-                            let i = i as usize;
-                            Some(if i >= bytes / e.width() {
-                                V::Undefined
-                            } else {
-                                e.read(&store.bytes, v.start + i * e.width(), true)
-                                    .ok_or(Fault::Internal)?
-                                    .into()
-                            })
+                        if size.is_some() {
+                            v.start
                         } else {
-                            None
+                            0
                         }
                     }
-                })
+                    _ => return Err(incompatible()),
+                } as f64))
             }
-            _ => Ok(None),
+            _ => Err(incompatible()),
         }
     }
     pub(super) fn view_write(&mut self, v: View, i: usize, value: &V) -> Js<bool> {
         let e = v.element.ok_or_else(incompatible)?;
-        let n = numeric(e, value)?;
+        let primitive = self.primitive(value.clone(), "number")?;
+        let n = numeric(e, &primitive)?;
         let s = self.storage_mut(v.buffer)?;
         if i >= v.span(s).unwrap_or(0) / e.width() {
             return Ok(false);
@@ -291,7 +334,14 @@ impl Runtime {
         }
         let write = method.starts_with("set");
         let e = element(method.get(3..).ok_or(Fault::Internal)?).ok_or(Fault::Internal)?;
-        let offset = index(&arg(args, 0))?;
+        let offset = index(&self.primitive(arg(args, 0), "number")?)?;
+        // A conversion can resize or detach the backing buffer. Do not
+        // borrow its storage or compute bounds until conversion finishes.
+        let input = if write {
+            Some(numeric(e, &self.primitive(arg(args, 1), "number")?)?)
+        } else {
+            None
+        };
         let little = arg(args, if write { 2 } else { 1 }).truth();
         let s = self.storage_mut(view.buffer)?;
         let size = view.span(s).ok_or_else(incompatible)?;
@@ -299,8 +349,8 @@ impl Runtime {
             return Err(range());
         }
         let address = view.start + offset;
-        if write {
-            e.write(&mut s.bytes, address, little, numeric(e, &arg(args, 1))?)
+        if let Some(value) = input {
+            e.write(&mut s.bytes, address, little, value)
                 .ok_or_else(range)?;
             Ok(V::Undefined)
         } else {
@@ -346,6 +396,9 @@ impl Runtime {
             return self.construct_view(id, args);
         };
         let key = this.key()?;
+        if is_getter(method) {
+            return self.buffer_getter(key, class, method);
+        }
         if class == "DataView" {
             return self.data_view(key, method, args);
         }
@@ -463,4 +516,18 @@ impl Runtime {
             _ => Err(Fault::Internal),
         }
     }
+}
+
+pub(super) fn is_getter(name: &str) -> bool {
+    matches!(
+        name,
+        "byteLength"
+            | "maxByteLength"
+            | "resizable"
+            | "growable"
+            | "detached"
+            | "byteOffset"
+            | "buffer"
+            | "length"
+    )
 }

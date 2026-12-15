@@ -295,7 +295,15 @@ impl Runtime {
                             "Invalid assignment target",
                         ));
                     }
-                    Operation::Unary(op) => f.pop()?.unary(op.as_str())?,
+                    Operation::Unary(op) => {
+                        let v = f.pop()?;
+                        let v = if matches!(op.as_str(), "+" | "-" | "~") {
+                            self.primitive(v, "number")?
+                        } else {
+                            v
+                        };
+                        v.unary(op.as_str())?
+                    }
                     Operation::Add | Operation::Binary(_) => {
                         let b = f.pop()?;
                         let a = f.pop()?;

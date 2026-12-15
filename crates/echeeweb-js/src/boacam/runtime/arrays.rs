@@ -240,29 +240,6 @@ impl Runtime {
         }
         Ok(())
     }
-    pub(super) fn text_value(&mut self, mut v: V) -> Js<V> {
-        if let V::Object(k) = v {
-            let hook = self.get(k, &self.symbols.well_known("toPrimitive")?.symbol_name())?;
-            if !hook.nullish() {
-                v = self.invoke(hook, v, &[V::text("string")], false)?;
-            } else {
-                for name in ["toString", "valueOf"] {
-                    let f = self.get(k, name)?;
-                    if self.callable(&f) {
-                        v = self.invoke(f, V::Object(k), &[], false)?;
-                        if !matches!(v, V::Object(_)) {
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        match v {
-            V::String(_) => Ok(v),
-            V::Object(_) | V::Symbol(_) => Err(error()),
-            _ => Ok(V::text(&v.display())),
-        }
-    }
     fn splice(&mut self, k: Key, len: usize, args: &[V], copy: bool) -> Js<V> {
         let start = relative(&arg(args, 0), len)?;
         let removed = match args.len() {

@@ -1280,3 +1280,79 @@ fn javascript_error_objects() {
         ),
     ])
 }
+
+#[test]
+fn typed_index_descriptors() {
+    compare(&[
+        (
+            "let a=new Uint8Array([4,5]);let p=Object.getOwnPropertyDescriptor(a,'1');p.value===5&&p.configurable&&p.enumerable&&p.writable&&!Reflect.deleteProperty(a,'1')",
+            Boolean(true),
+        ),
+        (
+            "let a=new Uint8Array([7]);a['01']=3;a.x=1;a[Symbol()]=4;Object.keys(a).join()+'|'+Reflect.ownKeys(a).length",
+            ScriptValue::String("0,01,x|4".into()),
+        ),
+        (
+            "let a=new Int8Array(1);a[-1]=2;a['-0']=2;a[1.5]=3;a[NaN]=4;!('-0' in a)&&!(1 in a)&&!Object.hasOwn(a,'NaN')&&Object.keys(a).length===1",
+            Boolean(true),
+        ),
+        (
+            "let a=new Uint8Array([4]);!Reflect.defineProperty(a,'0',{writable:false})&&!Reflect.defineProperty(a,'0',{get(){return 2}})&&!Reflect.defineProperty(a,'1',{value:5})&&Reflect.defineProperty(a,'0',{value:257})&&a[0]===1",
+            Boolean(true),
+        ),
+        (
+            "let a=new Uint8Array([1]);Object.defineProperty(a,'length',{value:3});a.length===3&&Object.keys(a).length===1",
+            Boolean(true),
+        ),
+        (
+            "let a=new Uint8Array([1]);let o=Object.create(a);o[0]=8;o[2]=9;o[0]===8&&a[0]===1&&!(2 in o)",
+            Boolean(true),
+        ),
+        (
+            "let b=new ArrayBuffer(4,{maxByteLength:8});let a=new Uint16Array(b);b.resize(2);Reflect.ownKeys(a).length===1&&!Object.hasOwn(a,'1')",
+            Boolean(true),
+        ),
+        (
+            "let a=new Uint8Array(1);let p=Object.getPrototypeOf(Uint8Array.prototype);Object.getOwnPropertyDescriptor(p,'length').get.call(a)",
+            Number(1.),
+        ),
+    ])
+}
+
+#[test]
+fn primitive_conversion_order() {
+    compare(&[
+        (
+            "let log='';let k={[Symbol.toPrimitive](hint){log+=hint;return 'x'}};let a={[k]:(log+='!',3)};a[k]+log",
+            ScriptValue::String("3string!string".into()),
+        ),
+        ("let v={valueOf(){return 4}};let b=v++;b+v", Number(9.)),
+        (
+            "let a={valueOf(){return 9}};a==9&&a+2===11&&+a===9&&a<10",
+            Boolean(true),
+        ),
+        ("let x=Symbol();!(x==1)&&!(x=='x')&&!(x==1n)", Boolean(true)),
+        (
+            "let e=Error('message');e+''",
+            ScriptValue::String("Error: message".into()),
+        ),
+        (
+            "let a={valueOf(){return 1},toString(){return 's'}};a+''+`${a}`",
+            ScriptValue::String("1s".into()),
+        ),
+        (
+            "let a={ [Symbol.toPrimitive](){return {}} };try{a+1}catch(e){e instanceof TypeError}",
+            Boolean(true),
+        ),
+    ])
+}
+
+#[test]
+fn descriptor_without_value_preserves_float_payload() {
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        let script = "let b=new ArrayBuffer(4),bits=new Uint32Array(b),f=new Float32Array(b);
+            bits[0]=0x7f800001;Reflect.defineProperty(f,'0',{writable:true})&&bits[0]===0x7f800001";
+        assert_eq!(realm.evaluate_script(script).unwrap(), Boolean(true));
+    }
+}

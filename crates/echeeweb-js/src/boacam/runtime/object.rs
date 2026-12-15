@@ -217,7 +217,10 @@ impl Runtime {
         while let Some(owner) = cursor {
             self.tick()?;
             let o = self.object(owner)?;
-            if matches!(o.kind, Kind::Proxy { .. }) || o.fields.contains_key(name) {
+            if matches!(o.kind, Kind::Proxy { .. })
+                || o.fields.contains_key(name)
+                || self.typed_index(owner, name)?.is_some()
+            {
                 return Ok(Some(owner));
             }
             cursor = o.proto;
@@ -229,9 +232,12 @@ impl Runtime {
             if self.is_proxy(owner) {
                 return self.proxy_has(owner, name);
             }
+            if let Some((view, i)) = self.typed_index(owner, name)? {
+                return Ok(i < self.element_count(view)?);
+            }
             return Ok(true);
         }
-        Ok(self.view_read(k, name)?.is_some())
+        Ok(false)
     }
     pub(super) fn get(&mut self, k: Key, name: &str) -> Js<V> {
         self.get_with_receiver(k, name, V::Object(k))
@@ -245,14 +251,14 @@ impl Runtime {
                 .map(|s| s.value.clone())
                 .unwrap_or(V::Undefined));
         }
-        if let Some(value) = self.view_read(k, name)? {
-            return Ok(value);
-        }
         let Some(owner) = self.property_owner(k, name)? else {
             return Ok(V::Undefined);
         };
         if self.is_proxy(owner) {
             return self.proxy_get(owner, name, receiver);
+        }
+        if let Some((view, i)) = self.typed_index(owner, name)? {
+            return Ok(self.element_value(view, i)?.unwrap_or(V::Undefined));
         }
         let p = self
             .object(owner)?
@@ -276,27 +282,20 @@ impl Runtime {
         value: V,
         receiver: V,
     ) -> Js<bool> {
-        if let Kind::View(v) = self.object(k)?.kind
-            && v.element.is_some()
-            && let Some(i) = index(&name)
-        {
-            if receiver == V::Object(k) {
-                self.view_write(v, i as usize, &value)?;
-                return Ok(true);
-            }
-        } else if self.view_read(k, &name)?.is_some() {
-            return Ok(false);
-        }
         if let Some(owner) = self.property_owner(k, &name)? {
             if self.is_proxy(owner) {
                 return self.proxy_set(owner, name, value, receiver);
             }
-            let p = self
-                .object(owner)?
-                .fields
-                .get(&name)
-                .cloned()
-                .ok_or(Fault::Internal)?;
+            if let Some((view, i)) = self.typed_index(owner, &name)? {
+                if receiver == V::Object(owner) {
+                    self.view_write(view, i, &value)?;
+                    return Ok(true);
+                }
+                if i >= self.element_count(view)? {
+                    return Ok(true);
+                }
+            }
+            let p = self.own(owner, &name)?.ok_or(Fault::Internal)?;
             if let Some((_, set)) = p.access {
                 if set == V::Undefined {
                     return Ok(false);
@@ -313,13 +312,6 @@ impl Runtime {
         let V::Object(dest) = receiver else {
             return Ok(false);
         };
-        if let Kind::View(v) = self.object(dest)?.kind
-            && v.element.is_some()
-            && let Some(i) = index(&name)
-        {
-            self.view_write(v, i as usize, &value)?;
-            return Ok(true);
-        }
         if let Some(own) = self.own(dest, &name)? {
             if own.access.is_some() || !own.writable {
                 return Ok(false);
@@ -344,6 +336,17 @@ impl Runtime {
     pub(super) fn define_own(&mut self, k: Key, name: Rc<str>, mut desc: Property) -> Js<bool> {
         if self.is_proxy(k) {
             return self.proxy_define(k, name, desc.into());
+        }
+        if let Some((view, i)) = self.typed_index(k, &name)? {
+            if desc.access.is_some()
+                || !desc.writable
+                || !desc.configurable
+                || !desc.enumerable
+                || i >= self.element_count(view)?
+            {
+                return Ok(false);
+            }
+            return self.view_write(view, i, &desc.value);
         }
         let o = self.object(k)?;
         let previous = o.fields.get(&name);

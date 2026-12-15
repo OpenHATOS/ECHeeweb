@@ -598,9 +598,9 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-This check runs 58 scripts in the same four modes as the interpreter check.
+This check runs 72 scripts in the same four modes as the interpreter check.
 It loads the original `compareArray.js` and `proxyTrapsHelper.js` files when a script specifies them.
-The 232 runs check selected operations on arrays, collections, symbols, objects, proxies, errors, BigInt and buffers.
+The 288 runs check selected operations on arrays, collections, symbols, objects, proxies, errors, BigInt and buffers.
 Some scripts use `assert.throws` to check the constructor of the exception.
 The path in each row identifies the Test262 case under `test/built-ins`.
 
@@ -683,6 +683,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry` | `weak_keys_and_finalizers_across_jobs` | Key lifetime, cycles, callback timing and cancellation |
 | `BigInt` | `bigint_semantics` | Arithmetic, conversions, signed and unsigned truncation, errors |
 | `ArrayBuffer`, `DataView`, typed arrays | `typed_arrays_and_data_views` | Byte order, alignment, shared storage, copies, overlap and bounds |
+| Typed array indices | `typed_index_descriptors` | Property flags, key order, invalid indices, inherited writes and changes to buffer size |
+| Object conversion | `primitive_conversion_order` | Conversion order for operators, keys and template strings |
 | Resizable and shared buffers | `buffer_growth_detachment_and_limits` | Growth, transfer, view lengths and the byte limit |
 
 A subarray shares the storage of its source. A slice has a separate copy.
