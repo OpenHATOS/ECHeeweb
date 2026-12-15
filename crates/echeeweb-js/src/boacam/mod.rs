@@ -181,6 +181,11 @@ pub fn parse(source: &Source, goal: Goal) -> Result<Program, Error> {
 // offsets of subsequent tokens. The caller retains the original token span.
 fn check_pattern(units: &[u16]) -> Result<(), String> {
     use std::fmt::Write;
+    let unicode = units
+        .iter()
+        .rev()
+        .take_while(|&&c| c != u16::from(b'/'))
+        .any(|&c| c == u16::from(b'u') || c == u16::from(b'v'));
     let mut pattern = String::new();
     let mut escaped = false;
     for ch in char::decode_utf16(units.iter().copied()) {
@@ -191,17 +196,20 @@ fn check_pattern(units: &[u16]) -> Result<(), String> {
             }
             Err(e) => {
                 if escaped {
-                    if units
-                        .iter()
-                        .rev()
-                        .take_while(|&&c| c != u16::from(b'/'))
-                        .any(|&c| c == u16::from(b'u') || c == u16::from(b'v'))
-                    {
+                    if unicode {
                         return Err("Invalid Unicode identity escape".into());
                     }
                     pattern.pop();
                 }
-                write!(pattern, "\\u{:04X}", e.unpaired_surrogate()).expect("write to string");
+                // Braces prevent a neighbouring four-digit escape from
+                // pairing with a lone surrogate in Unicode mode.
+                let unit = e.unpaired_surrogate();
+                if unicode {
+                    write!(pattern, "\\u{{{unit:04X}}}")
+                } else {
+                    write!(pattern, "\\u{unit:04X}")
+                }
+                .expect("write to string");
                 escaped = false;
             }
         }
@@ -555,6 +563,27 @@ mod tests {
             assert_eq!(p.legacy_call_targets[0], 5..8);
             assert_eq!(p.tokens[5].span, 8..10);
             assert_eq!(p.tokens.last().unwrap().span.end as usize, text.len());
+        }
+    }
+    #[test]
+    fn mixed_surrogate_atoms_remain_separate() {
+        for flags in ["u", "v", ""] {
+            for (prefix, raw, suffix) in [
+                (r"/[", 0xd800, r"\uDC00-\uE000]/"),
+                (r"/[\uD800", 0xdc00, r"-\uE000]/"),
+            ] {
+                let units: Vec<_> = prefix
+                    .encode_utf16()
+                    .chain([raw])
+                    .chain(suffix.encode_utf16())
+                    .chain(flags.encode_utf16())
+                    .collect();
+                let src = Source::from_utf16(&units).unwrap();
+                assert_eq!(
+                    parse(&src, Goal::Script).unwrap().tokens[0].raw(&src),
+                    units
+                );
+            }
         }
     }
 }
