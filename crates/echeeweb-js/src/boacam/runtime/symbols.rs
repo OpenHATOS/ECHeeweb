@@ -28,6 +28,22 @@ impl Symbols {
 
 impl Runtime {
     pub(super) fn install_symbols(&mut self) -> Js<()> {
+        // ECMA-402's per-realm fallback symbol is shared by chained
+        // constructors. Unlike Symbol.iterator it has no public static key.
+        let fallback = "IntlLegacyConstructedSymbol";
+        let obj = JsObject::new(
+            None,
+            Kind::Symbol {
+                description: V::text(fallback),
+                registered: false,
+            },
+        );
+        let key = self
+            .heap
+            .intrinsic(Cell::Object(obj))
+            .ok_or(Fault::Internal)?;
+        self.symbols.names.insert(key.symbol_name().into(), key);
+        self.symbols.well_known.insert(fallback, key);
         let constructor = self.intrinsic("Symbol")?;
         for name in [
             "iterator",

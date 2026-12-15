@@ -1489,6 +1489,8 @@ fn boacam_intl() -> Result<(), String> {
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_number_format() -> Result<(), String> {
+    // Restore formatRangeToParts/en-US.js when #90 can run its zip generator.
+    // number_range_conversion_parts_and_legacy_receivers checks the parts directly.
     let cases = &[
         "NumberFormat/builtin.js",
         "NumberFormat/casing-numbering-system-options.js",
@@ -1526,6 +1528,9 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/fraction-digit-options-read-once.js",
         "NumberFormat/ignore-invalid-unicode-ext-values.js",
         "NumberFormat/instance-proto-and-extensible.js",
+        "NumberFormat/intl-legacy-constructed-symbol-on-unwrap.js",
+        "NumberFormat/intl-legacy-constructed-symbol-property.js",
+        "NumberFormat/intl-legacy-constructed-symbol.js",
         "NumberFormat/legacy-regexp-statics-not-modified.js",
         "NumberFormat/length.js",
         "NumberFormat/name.js",
@@ -1630,6 +1635,26 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/prototype/format/value-arg-coerced-to-number.js",
         "NumberFormat/prototype/format/value-decimal-string.js",
         "NumberFormat/prototype/format/value-tonumber.js",
+        "NumberFormat/prototype/formatRange/argument-to-Intlmathematicalvalue-throws.js",
+        "NumberFormat/prototype/formatRange/builtin.js",
+        "NumberFormat/prototype/formatRange/en-US.js",
+        "NumberFormat/prototype/formatRange/invoked-as-func.js",
+        "NumberFormat/prototype/formatRange/length.js",
+        "NumberFormat/prototype/formatRange/name.js",
+        "NumberFormat/prototype/formatRange/nan-arguments-throws.js",
+        "NumberFormat/prototype/formatRange/prop-desc.js",
+        "NumberFormat/prototype/formatRange/pt-PT.js",
+        "NumberFormat/prototype/formatRange/undefined-arguments-throws.js",
+        "NumberFormat/prototype/formatRange/x-greater-than-y-not-throws.js",
+        "NumberFormat/prototype/formatRangeToParts/argument-to-Intlmathematicalvalue-throws.js",
+        "NumberFormat/prototype/formatRangeToParts/builtin.js",
+        "NumberFormat/prototype/formatRangeToParts/invoked-as-func.js",
+        "NumberFormat/prototype/formatRangeToParts/length.js",
+        "NumberFormat/prototype/formatRangeToParts/name.js",
+        "NumberFormat/prototype/formatRangeToParts/nan-arguments-throws.js",
+        "NumberFormat/prototype/formatRangeToParts/prop-desc.js",
+        "NumberFormat/prototype/formatRangeToParts/undefined-arguments-throws.js",
+        "NumberFormat/prototype/formatRangeToParts/x-greater-than-y-not-throws.js",
         "NumberFormat/prototype/formatToParts/default-parameter.js",
         "NumberFormat/prototype/formatToParts/engineering-scientific-de-DE.js",
         "NumberFormat/prototype/formatToParts/engineering-scientific-en-US.js",
@@ -1716,7 +1741,7 @@ fn boacam_number_format() -> Result<(), String> {
         "Locale/prototype/getNumberingSystems/lookup-locale-by-prefix.js",
         "Locale/prototype/getNumberingSystems/unsupported-defaults-to-latn.js",
     ];
-    run_suite("intl402", cases, "BOACAM_NUMBER_REPORT", 900)
+    run_suite("intl402", cases, "BOACAM_NUMBER_REPORT", 992)
 }
 
 fn run_suite(

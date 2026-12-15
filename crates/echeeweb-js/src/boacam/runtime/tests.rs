@@ -2510,3 +2510,43 @@ fn compact_notation_scales_and_carries() {
         }
     }
 }
+
+#[test]
+fn number_range_conversion_parts_and_legacy_receivers() {
+    for stress in [false, true] {
+        for source in [
+            r#"let n=Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});
+            let a=n.formatRangeToParts(3,5);
+            function valid(p) {
+                return Object.getPrototypeOf(p)===Object.prototype&&['value','type','source'].every(k=>{
+                    let d=Object.getOwnPropertyDescriptor(p,k);
+                    return d.writable&&d.enumerable&&d.configurable;
+                });
+            }
+            let describe=p=>[p.type,p.value,p.source].join(':');
+            a.every(valid)&&a.map(describe).join('|')==='currency:$:startRange|integer:3:startRange|literal: – :shared|currency:$:endRange|integer:5:endRange'
+            &&[[1,1],[2.999,3.001]].every(pair=>{
+                let b=n.formatRangeToParts(...pair);
+                return b.every(valid)&&b.map(describe).join('|')==='approximatelySign:~:shared|currency:$:shared|integer:'+Math.round(pair[0])+':shared';
+            })"#,
+            "let n=Intl.NumberFormat('en');n.formatRange('9007199254740992','9007199254740993')==='9,007,199,254,740,992–9,007,199,254,740,993'",
+            "let n=Intl.NumberFormat('en',{maximumFractionDigits:0});let a=n.formatRangeToParts(1.1,1.2);a.length===2&&a[0].type==='approximatelySign'&&a.every(p=>p.source==='shared')",
+            "let n=Intl.NumberFormat('pt-PT',{style:'currency',currency:'EUR',maximumFractionDigits:0});let a=n.formatRangeToParts(3,5);a.map(p=>p.source).join()==='startRange,shared,endRange,shared,shared'&&a.map(p=>p.value).join('')===n.formatRange(3,5)",
+            "let calls='';let n=Intl.NumberFormat();try{n.formatRange({valueOf(){calls+='a';return NaN}},{valueOf(){calls+='b';throw 1}})}catch(e){e===1&&calls==='ab'}",
+            "let called=false;try{Intl.NumberFormat().formatRange({valueOf(){called=true}},undefined)}catch(e){e instanceof TypeError&&!called}",
+            "let n=Intl.NumberFormat('en');let o=Object.create(Intl.NumberFormat.prototype);Intl.NumberFormat.call(o,'de');o.format(1.5)==='1,5'&&o.resolvedOptions().locale==='de'&&Object.getOwnPropertySymbols(o).length===1&&Symbol.IntlLegacyConstructedSymbol===undefined",
+            "let o=Object.create(Intl.NumberFormat.prototype);Intl.NumberFormat.call(o,'en');try{o.formatRange(1,2)}catch(e){e instanceof TypeError}",
+            "let o=Object.create(Intl.NumberFormat.prototype);Intl.NumberFormat.call(o,'en');try{Intl.NumberFormat.call(o,'de')}catch(e){e instanceof TypeError&&o.format(1.5)==='1.5'}",
+            "let reads=[];new Intl.NumberFormat('en',new Proxy({},{get(t,k){reads.push(k)}}));reads.join()==='localeMatcher,numberingSystem,style,currency,currencyDisplay,currencySign,unit,unitDisplay,notation,minimumIntegerDigits,minimumFractionDigits,maximumFractionDigits,minimumSignificantDigits,maximumSignificantDigits,roundingIncrement,roundingMode,roundingPriority,trailingZeroDisplay,compactDisplay,useGrouping,signDisplay'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

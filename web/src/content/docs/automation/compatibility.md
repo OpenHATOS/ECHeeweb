@@ -655,9 +655,13 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMBER_REPORT="$PWD/number.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_number_format -- --ignored --nocapture
 ```
 
-The baseline workflow saves `number.tsv`. It runs 223 selected `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
-Each script runs in both strictness modes with normal and stress collection. The report contains 900 checks.
+The baseline workflow saves `number.tsv`. It runs 246 of 251 pinned `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
+Each script runs in both strictness modes with normal and stress collection. The report contains 992 checks.
 The tests cover options, locale selection, decimal, currency, unit and percent output, rounding, signs, exponents and parts.
+The selection includes 20 of 21 range tests and three tests for the optional legacy constructor behavior.
+The remaining range script uses a generator for comparisons. Rust tests check the part values, sources, prototypes and property attributes directly.
+The four other scripts require a second realm, subclass syntax, the Temporal helper or `Intl.DateTimeFormat`.
+A Rust test uses a proxy to check the option read order without the Temporal helper.
 The exhaustive unit tests and the significant digit carry test use up to four million instructions each.
 The mixed rounding priority test uses up to 16 million instructions and 16 nested callbacks.
 These larger limits apply only to the test harness.
@@ -799,7 +803,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
-| `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values`, `compact_notation_scales_and_carries` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
+| `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values`, `compact_notation_scales_and_carries`, `number_range_conversion_parts_and_legacy_receivers` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
 | `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
@@ -879,7 +883,18 @@ The generic compound form can differ from locale conventions for grammatical cas
 Use `Intl.NumberFormat('en', {notation:'compact'}).format(9876)` to get `9.9K`.
 The locale sets the scale. For example, Japanese uses `万` for ten thousand.
 Boacam checks the scale again when rounding adds a digit. The parts list identifies compact labels with `compact`.
-Compact currency output uses decimal abbreviations with the standard currency pattern. Currency names and ranges remain incomplete.
+Compact currency output uses decimal abbreviations with the standard currency pattern. Currency names remain incomplete.
+
+Use `formatRange(start, end)` for a localized interval.
+For example, `Intl.NumberFormat('en', {maximumFractionDigits:0}).formatRange(2.9, 3.1)` returns `~3`.
+The approximation sign indicates that both endpoints have the same display value.
+Use `formatRangeToParts()` to inspect each part. Its `source` is `startRange`, `endRange` or `shared`.
+CLDR supplies separators and approximation patterns. The choice of shared signs and labels can differ between engines.
+An undefined endpoint causes a `TypeError`. A value that converts to `NaN` causes a `RangeError`.
+
+When you call `Intl.NumberFormat` on an object that inherits from its prototype, the legacy constructor can return that object.
+The `format` getter and `resolvedOptions()` can use the formatter that the constructor stores under a private symbol.
+Use a direct formatter instance for the parts and range methods.
 
 Use `getTimeZones()` to list the time zones for an explicit region in alphabetical order.
 For example, `new Intl.Locale('en-GB').getTimeZones()` returns `['Europe/London']`.

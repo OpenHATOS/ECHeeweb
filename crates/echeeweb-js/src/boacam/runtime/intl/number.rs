@@ -8,7 +8,7 @@ mod unit;
 pub(in super::super) struct NumberFormat {
     locale: String,
     system: String,
-    symbols: &'static [&'static str; 13],
+    symbols: &'static [&'static str; 15],
     style: String,
     currency: String,
     currency_symbol: String,
@@ -61,10 +61,24 @@ impl Runtime {
             }
             self.temporary.push(proto);
             let state = self.number_format_options(arg(args, 0), arg(args, 1))?;
-            return Ok(V::Object(self.alloc(Cell::Object(JsObject::new(
+            let instance = self.alloc(Cell::Object(JsObject::new(
                 Some(proto),
                 ObjectKind::NumberFormat(state, None),
-            )))?));
+            )))?;
+            if new.is_none()
+                && let V::Object(receiver) = this
+                && self.inherits(receiver, proto)?
+            {
+                let name = self
+                    .symbols
+                    .well_known("IntlLegacyConstructedSymbol")?
+                    .symbol_name();
+                if !self.define_own(receiver, name.into(), Property::fixed(V::Object(instance)))? {
+                    return Err(incompatible_number());
+                }
+                return Ok(this);
+            }
+            return Ok(V::Object(instance));
         }
         if id.ends_with(".toLocaleString") {
             let v = match this {
@@ -81,7 +95,19 @@ impl Runtime {
             let state = self.number_format_options(arg(args, 0), arg(args, 1))?;
             return self.format_number(state, v, false);
         }
-        let key = this.key()?;
+        let mut key = this.key()?;
+        if matches!(
+            id,
+            "Intl.NumberFormat.prototype.format" | "Intl.NumberFormat.prototype.resolvedOptions"
+        ) && !matches!(self.object(key)?.kind, ObjectKind::NumberFormat(..))
+            && self.inherits(key, self.intrinsic("Intl.NumberFormat.prototype")?)?
+        {
+            let name = self
+                .symbols
+                .well_known("IntlLegacyConstructedSymbol")?
+                .symbol_name();
+            key = self.get(key, &name)?.key()?;
+        }
         let ObjectKind::NumberFormat(state, bound) = &self.object(key)?.kind else {
             return Err(incompatible_number());
         };
@@ -102,6 +128,10 @@ impl Runtime {
             }
             "Intl.NumberFormat.prototype.formatToParts" => {
                 self.format_number(state, arg(args, 0), true)
+            }
+            "Intl.NumberFormat.prototype.formatRange"
+            | "Intl.NumberFormat.prototype.formatRangeToParts" => {
+                self.number_range(&state, arg(args, 0), arg(args, 1), id.ends_with("ToParts"))
             }
             "Intl.NumberFormat.prototype.resolvedOptions" => self.resolved_number_options(&state),
             _ => Err(Fault::Internal),

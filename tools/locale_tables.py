@@ -333,6 +333,12 @@ def generate(directory):
                     row.append(formats["standard"])
                     if style == "currency":
                         row.append(formats.get("accounting", formats["standard"]))
+                misc = data[f"miscPatterns-numberSystem-{system}"]
+                separator = misc["range"].removeprefix("{0}").removesuffix("{1}")
+                approximation = misc["approximately"].removesuffix("{0}")
+                if any(char in separator + approximation for char in "{}"):
+                    raise ValueError(f"Unexpected range pattern for {tag}:{system}")
+                row.extend([separator, approximation])
                 symbols[f"{tag}:{system}"] = row
                 decimal = data[f"decimalFormats-numberSystem-{system}"]
                 for width in ("short", "long"):
@@ -360,7 +366,7 @@ def generate(directory):
         yield from currency_symbols(currencies)
         yield from table("numbers", distinct)
         yield "#[rustfmt::skip]"
-        yield "pub(super) fn symbols(key: &str) -> Option<&'static [&'static str; 13]> {"
+        yield "pub(super) fn symbols(key: &str) -> Option<&'static [&'static str; 15]> {"
         yield "    match key {"
         groups = {}
         for key, values in sorted(symbols.items()):

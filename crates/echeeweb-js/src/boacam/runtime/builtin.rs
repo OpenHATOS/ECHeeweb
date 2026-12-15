@@ -51,6 +51,8 @@ const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
 const METHODS: &[(&str, usize)] = &[
     ("Intl.NumberFormat.prototype.format", 0),
     ("Intl.NumberFormat.prototype.formatToParts", 1),
+    ("Intl.NumberFormat.prototype.formatRange", 2),
+    ("Intl.NumberFormat.prototype.formatRangeToParts", 2),
     ("Intl.NumberFormat.prototype.resolvedOptions", 0),
     ("Intl.NumberFormat.supportedLocalesOf", 1),
     ("Number.prototype.toLocaleString", 0),

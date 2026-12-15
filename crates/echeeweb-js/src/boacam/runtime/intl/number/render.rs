@@ -156,6 +156,7 @@ impl NumberFormat {
             percent_pattern,
             currency,
             accounting,
+            ..,
         ] = *self.symbols;
         let pct = self.style == "percent";
         let pattern = if pct {
@@ -406,6 +407,15 @@ impl Runtime {
     ) -> Js<V> {
         let primitive = self.primitive(value, "number")?;
         let list = state.render(input(primitive)?)?;
+        self.number_output(list, parts, None)
+    }
+
+    fn number_output(
+        &mut self,
+        list: Parts,
+        parts: bool,
+        sources: Option<Vec<&'static str>>,
+    ) -> Js<V> {
         self.charge_text(list.iter().map(|(_, s)| s.encode_utf16().count()).sum())?;
         if !parts {
             return Ok(V::text(
@@ -418,8 +428,97 @@ impl Runtime {
             let obj = self.plain()?;
             self.property(obj, "type".into(), V::text(kind))?;
             self.property(obj, "value".into(), V::text(&value))?;
+            if let Some(sources) = &sources {
+                let source = sources.get(index).ok_or(Fault::Internal)?;
+                self.property(obj, "source".into(), V::text(source))?;
+            }
             self.property(array, index.to_string().into(), V::Object(obj))?;
         }
         Ok(V::Object(array))
+    }
+}
+
+// Collapse whole affixes only. Equal leading digits of two different amounts
+// still belong to the respective endpoints.
+fn affixes(parts: &Parts) -> (usize, usize) {
+    let is_numeric = |(kind, _): &(&str, String)| {
+        matches!(
+            *kind,
+            "integer" | "fraction" | "infinity" | "exponentInteger"
+        )
+    };
+    match (
+        parts.iter().position(is_numeric),
+        parts.iter().rposition(is_numeric),
+    ) {
+        (Some(first), Some(last)) => (first, parts.len() - last - 1),
+        _ => (0, 0),
+    }
+}
+
+impl Runtime {
+    pub(super) fn number_range(
+        &mut self,
+        state: &NumberFormat,
+        start: V,
+        end: V,
+        parts: bool,
+    ) -> Js<V> {
+        if start == V::Undefined || end == V::Undefined {
+            return Err(incompatible_number());
+        }
+        // Both conversions precede the NaN check. Either can run user code.
+        let x = input(self.primitive(start, "number")?)?;
+        let y = input(self.primitive(end, "number")?)?;
+        if matches!(x, Input::Nan) || matches!(y, Input::Nan) {
+            return Err(Fault::Native(NativeError::Range, "Invalid number range"));
+        }
+        let mut left = state.render(x)?;
+        let right = state.render(y)?;
+        let [.., separator, approximate] = *state.symbols;
+        if left == right {
+            let mut list = vec![("approximatelySign", approximate.trim_end().to_owned())];
+            let space = &approximate[approximate.trim_end().len()..];
+            if !space.is_empty() {
+                list.push(("literal", space.into()));
+            }
+            list.extend(left);
+            let sources = parts.then(|| vec!["shared"; list.len()]);
+            return self.number_output(list, parts, sources);
+        }
+        let (lp, ls) = affixes(&left);
+        let (rp, rs) = affixes(&right);
+        let share_suffix = ls > 0
+            && ls == rs
+            && left[left.len() - ls..] == right[right.len() - rs..]
+            && left[left.len() - ls..]
+                .iter()
+                .any(|(k, _)| matches!(*k, "currency" | "unit" | "compact" | "percentSign"));
+        let share_prefix = lp > 0
+            && lp == rp
+            && left[..lp] == right[..rp]
+            && (lp > 1 || left[0].0 == "unit" || (share_suffix && left[0].0 == "plusSign"));
+        let prefix = if share_prefix { lp } else { 0 };
+        let suffix = if share_suffix { ls } else { 0 };
+        let repeat = lp > prefix || rp > prefix || ls > suffix || rs > suffix;
+        let gap = if repeat && separator.trim() == separator {
+            format!(" {separator} ")
+        } else {
+            separator.to_owned()
+        };
+        left.truncate(left.len() - suffix);
+        let mut sources = parts.then(|| {
+            let mut labels = vec!["shared"; prefix];
+            labels.resize(left.len(), "startRange");
+            labels.push("shared");
+            labels
+        });
+        left.push(("literal", gap));
+        left.extend(right.into_iter().skip(prefix));
+        if let Some(labels) = &mut sources {
+            labels.resize(left.len() - suffix, "endRange");
+            labels.resize(left.len(), "shared");
+        }
+        self.number_output(left, parts, sources)
     }
 }
