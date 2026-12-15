@@ -10,6 +10,7 @@ pub(in super::super) struct NumberFormat {
     symbols: &'static [&'static str; 13],
     style: String,
     currency: String,
+    currency_symbol: String,
     currency_display: String,
     currency_sign: String,
     unit: String,

@@ -1,5 +1,6 @@
 """Generate Boacam locale data from local CLDR 49 and IANA tzdata 2026f archives."""
 
+from collections import Counter
 import hashlib
 import io
 import json
@@ -91,6 +92,50 @@ def table(name, rows):
     yield "}"
 
 
+def currency_symbols(rows):
+    # Store the most frequent pair per ISO code once, then group locales
+    # with identical exceptions. Missing codes display the ISO code itself.
+    codes = sorted(set().union(*rows.values()))
+    common = {}
+    for code in codes:
+        counts = Counter(row.get(code, (code, code)) for row in rows.values())
+        common[code] = min(counts, key=lambda key: (-counts[key], key))
+
+    groups = {}
+    for tag, row in sorted(rows.items()):
+        delta = tuple((key, *row.get(key, (key, key))) for key in codes
+                      if row.get(key, (key, key)) != common[key])
+        groups.setdefault(delta, []).append(tag)
+        rebuilt = common | {code: (a, b) for code, a, b in delta}
+        if any(rebuilt[key] != row.get(key, (key, key)) for key in codes):
+            raise ValueError(f"Currency symbol mismatch for {tag}")
+
+    def items(entries):
+        for entry in entries:
+            values = ", ".join(json.dumps(x, ensure_ascii=False) for x in entry)
+            escaped = "".join(f"\\u{{{ord(c):x}}}" if ord(c) > 127 and not c.isprintable() else c for c in values)
+            yield f"            ({escaped}),"
+
+    yield "type CurrencyRow = (&'static str, &'static str, &'static str);"
+    yield "#[rustfmt::skip]"
+    yield "pub(super) fn currency_symbols(locale: &str) -> Option<&'static [CurrencyRow]> {"
+    yield "    match locale {"
+    for delta, tags in groups.items():
+        patterns = "\n        | ".join(
+            " | ".join(map(json.dumps, tags[i:i+8])) for i in range(0, len(tags), 8)
+        )
+        yield f"        {patterns} => Some(&["
+        yield from items(delta)
+        yield "        ]),"
+    yield "        _ => None,"
+    yield "    }"
+    yield "}"
+    yield "#[rustfmt::skip]"
+    yield "pub(super) const COMMON_CURRENCIES: &[CurrencyRow] = &["
+    yield from items((k, *v) for k, v in common.items() if v != (k, k))
+    yield "];"
+
+
 def generate(directory):
     with archive(directory, "cldr-core-49.0.0.tgz") as core:
         def supplemental(name):
@@ -154,7 +199,15 @@ def generate(directory):
     with archive(directory, "cldr-numbers-full-49.0.0.tgz") as numbers:
         entries = {}
         symbols = {}
+        currencies = {}
         for member in numbers:
+            if member.name.endswith("/currencies.json"):
+                tag = member.name.split("/")[-2]
+                data = json.load(numbers.extractfile(member))["main"][tag]["numbers"]
+                currencies[tag] = {
+                    code: (info.get("symbol", code), info.get("symbol-alt-narrow", info.get("symbol", code)))
+                    for code, info in data["currencies"].items()
+                }
             if not member.name.endswith("/numbers.json"):
                 continue
             tag = member.name.split("/")[-2]
@@ -192,6 +245,7 @@ def generate(directory):
                 prefix = prefix.rsplit("-", 1)[0]
             if distinct.get(prefix, ["latn"]) != list(dict.fromkeys(values)):
                 raise ValueError(f"Number system mismatch for {tag}")
+        yield from currency_symbols(currencies)
         yield from table("numbers", distinct)
         yield "#[rustfmt::skip]"
         yield "pub(super) fn symbols(key: &str) -> Option<&'static [&'static str; 13]> {"

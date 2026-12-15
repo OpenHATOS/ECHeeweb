@@ -142,7 +142,7 @@ impl NumberFormat {
         let percent_unit =
             self.style == "unit" && self.unit == "percent" && self.unit_display != "long";
         if (self.style == "unit" && !percent_unit)
-            || self.style == "currency"
+            || (self.style == "currency" && self.currency_display == "name")
             || self.notation == "compact"
         {
             return Err(Fault::Unsupported("number format style or notation"));
@@ -159,13 +159,19 @@ impl NumberFormat {
             minimum,
             standard,
             percent_pattern,
-            _,
-            _,
+            currency,
+            accounting,
         ] = *self.symbols;
         let pct = self.style == "percent";
         let percent_kind = if percent_unit { "unit" } else { "percentSign" };
         let pattern = if pct || percent_unit {
             percent_pattern
+        } else if self.style == "currency" {
+            if self.currency_sign == "accounting" {
+                accounting
+            } else {
+                currency
+            }
         } else {
             standard
         };
@@ -209,21 +215,60 @@ impl NumberFormat {
             "exceptZero" => !zero,
             _ => false,
         };
-        if show {
-            symbol(
-                &mut out,
-                if negative { "minusSign" } else { "plusSign" },
-                if negative { minus } else { plus },
-            );
+        let (positive, negative_pattern) = pattern.split_once(';').unwrap_or((pattern, ""));
+        let custom_sign =
+            show && !negative_pattern.is_empty() && (negative || negative_pattern.contains('-'));
+        let pattern = if custom_sign {
+            negative_pattern
+        } else {
+            positive
+        };
+        let sign = if negative {
+            ("minusSign", minus)
+        } else {
+            ("plusSign", plus)
+        };
+        if show && !custom_sign {
+            symbol(&mut out, sign.0, sign.1);
         }
-        let pattern = pattern.split(';').next().ok_or(Fault::Internal)?;
-        if (pct || percent_unit) && pattern.starts_with('%') {
-            symbol(&mut out, percent_kind, percent);
-            let gap = pattern[1..].split('#').next().unwrap_or("");
-            if !gap.is_empty() {
-                out.push(("literal", gap.into()));
+        let first = pattern.find(['#', '0']).ok_or(Fault::Internal)?;
+        let last = pattern.rfind(['#', '0']).ok_or(Fault::Internal)?;
+        let affix = |out: &mut Parts, text: &str, prefix: bool| {
+            let mut literal = String::new();
+            for ch in text.chars() {
+                if !matches!(ch, '-' | '¤' | '%') {
+                    if ch != '\'' {
+                        literal.push(ch);
+                    }
+                    continue;
+                }
+                if !literal.is_empty() {
+                    out.push(("literal", std::mem::take(&mut literal)));
+                }
+                match ch {
+                    '-' => symbol(out, sign.0, sign.1),
+                    '%' => symbol(out, percent_kind, percent),
+                    _ => {
+                        // Separate alphabetic currency labels from adjacent digits.
+                        let label = &self.currency_symbol;
+                        if !prefix
+                            && text.starts_with('¤')
+                            && label.starts_with(char::is_alphabetic)
+                        {
+                            out.push(("literal", "\u{a0}".into()));
+                        }
+                        out.push(("currency", label.clone()));
+                        if prefix && text.ends_with('¤') && label.ends_with(char::is_alphabetic) {
+                            out.push(("literal", "\u{a0}".into()));
+                        }
+                    }
+                }
             }
-        }
+            if !literal.is_empty() {
+                out.push(("literal", literal));
+            }
+        };
+        affix(&mut out, &pattern[..first], true);
         if let Some(n) = number {
             let high = *n.magnitude_range().end();
             let low = *n.magnitude_range().start();
@@ -280,15 +325,7 @@ impl NumberFormat {
         } else {
             out.push(("infinity", infinity.into()));
         }
-        if (pct || percent_unit)
-            && let Some(prefix) = pattern.strip_suffix('%')
-        {
-            let gap = prefix.rsplit('0').next().unwrap_or("");
-            if !gap.is_empty() {
-                out.push(("literal", gap.into()));
-            }
-            symbol(&mut out, percent_kind, percent);
-        }
+        affix(&mut out, &pattern[last + 1..], false);
         Ok(out)
     }
 }

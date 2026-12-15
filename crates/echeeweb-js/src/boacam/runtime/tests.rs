@@ -2437,6 +2437,9 @@ fn collator_comparison_and_options() {
 fn number_format_precision_locales_and_receivers() {
     for stress in [false, true] {
         for source in [
+            "let n=Intl.NumberFormat('en',{style:'currency',currency:'usd',currencySign:'accounting'});n.format(-0.001)==='($0.00)'&&n.formatToParts(-1).map(p=>p.type).join()==='literal,currency,integer,decimal,fraction,literal'",
+            "Intl.NumberFormat('en',{style:'currency',currency:'jpy',currencyDisplay:'code'}).format(1234.5)==='JPY\\u00a01,235'",
+            "Intl.NumberFormat('zh-TW',{style:'currency',currency:'USD',currencyDisplay:'narrowSymbol'}).format(1)==='$1.00'",
             "let f=Intl.NumberFormat('zh-TW',{notation:'engineering'}).format;f(NaN)==='非數值'&&f(0.000345)==='345E-6'",
             "let f=Intl.NumberFormat('en',{useGrouping:false}).format;f('+.5')==='0.5'&&f('-.5')==='-0.5'&&f('2.e+2')==='200'&&f('0x20000000000001')==='9007199254740993'",
             "let n=new Intl.NumberFormat('en',{useGrouping:false});let f=n.format;f===n.format&&f.call(null,'9007199254740993.25')==='9007199254740993.25'",

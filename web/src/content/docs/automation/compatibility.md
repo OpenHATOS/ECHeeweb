@@ -655,9 +655,9 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMBER_REPORT="$PWD/number.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_number_format -- --ignored --nocapture
 ```
 
-The baseline workflow saves `number.tsv`. It runs 173 selected `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
-Each script runs in both strictness modes with normal and stress collection. The report contains 700 checks.
-The tests cover options, locale selection, decimal and percent output, rounding, signs, exponents and parts.
+The baseline workflow saves `number.tsv`. It runs 194 selected `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
+Each script runs in both strictness modes with normal and stress collection. The report contains 784 checks.
+The tests cover options, locale selection, decimal, currency and percent output, rounding, signs, exponents and parts.
 The unit constructor and significant digit carry tests use up to four million instructions each.
 The mixed rounding priority test uses up to 16 million instructions and 16 nested callbacks.
 These larger limits apply only to the test harness.
@@ -712,6 +712,7 @@ It resumes checks for an object when the runtime requests mutable access to it.
 | Binding and property slots per realm | 131,072 |
 | Time per script | 10 seconds |
 
+Set `Limits::nested_callbacks` to change the depth limit for calls through built-ins. The maximum is 16.
 The interpreter checks cancellation and time between steps and after a host callback.
 A callback must return promptly. A callback can use `cancelled()` to check for a stop request.
 Cancellation remains in effect for that realm. A script cannot catch a limit error.
@@ -868,7 +869,9 @@ The locale methods on numbers and BigInts use the same formatter. The default lo
 CLDR 49 supplies the digits, signs, separators and group sizes. The Rust crate `fixed_decimal` 0.7.3 rounds the decimal digits.
 Boacam supports standard, scientific and engineering notation for decimal and percent output.
 The percent style multiplies the value by 100. The short and narrow percent unit uses the symbol without that step.
-Currency, other unit output, compact notation and ranges remain incomplete.
+For currency amounts, select a three-letter code and a display option of `symbol`, `narrowSymbol` or `code`.
+For example, `Intl.NumberFormat('en-US', {style:'currency', currency:'USD', currencySign:'accounting'}).format(-1)` returns `($1.00)`.
+Currency names, other unit output, compact notation and ranges remain incomplete.
 
 Use `getTimeZones()` to list the time zones for an explicit region in alphabetical order.
 For example, `new Intl.Locale('en-GB').getTimeZones()` returns `['Europe/London']`.

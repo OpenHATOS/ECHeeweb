@@ -163,6 +163,29 @@ impl Runtime {
             &["code", "symbol", "narrowSymbol", "name"],
             "symbol",
         )?;
+        let currency_symbol = if style == "currency" && currency_display != "code" {
+            let local = data::currency_symbols(base)
+                .or_else(|| prefix(&expanded, data::currency_symbols))
+                .unwrap_or_default();
+            [local, data::COMMON_CURRENCIES]
+                .into_iter()
+                .find_map(|rows| {
+                    rows.binary_search_by_key(&currency.as_str(), |row| row.0)
+                        .ok()
+                        .map(|index| rows[index])
+                })
+                .map(|(_, normal, narrow)| {
+                    if currency_display == "narrowSymbol" {
+                        narrow
+                    } else {
+                        normal
+                    }
+                })
+                .unwrap_or(&currency)
+                .to_owned()
+        } else {
+            currency.clone()
+        };
         let currency_sign = text(
             self,
             "currencySign",
@@ -300,6 +323,7 @@ impl Runtime {
             symbols,
             style,
             currency,
+            currency_symbol,
             currency_display,
             currency_sign,
             unit,
