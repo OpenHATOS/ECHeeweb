@@ -187,7 +187,7 @@ impl Runtime {
         Ok(())
     }
 
-    fn regexp_species(&mut self, key: Key) -> Js<Key> {
+    pub(super) fn regexp_species(&mut self, key: Key) -> Js<Key> {
         let default = self.intrinsic("RegExp")?;
         let ctor = self.get(key, "constructor")?;
         if ctor == V::Undefined {

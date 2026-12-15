@@ -160,6 +160,8 @@ const METHODS: &[(&str, usize)] = &[
     ("String.prototype.concat", 1),
     ("String.prototype.endsWith", 1),
     ("String.prototype.match", 1),
+    ("String.prototype.matchAll", 1),
+    ("RegExpStringIterator.prototype.next", 0),
     ("String.prototype.search", 1),
     ("String.prototype.includes", 1),
     ("String.prototype.indexOf", 1),
@@ -269,7 +271,10 @@ const METHODS: &[(&str, usize)] = &[
     ("WeakRef.prototype.deref", 0),
     ("FinalizationRegistry.prototype.register", 2),
     ("FinalizationRegistry.prototype.unregister", 1),
-    ("Iterator.prototype.next", 0),
+    ("ArrayIterator.prototype.next", 0),
+    ("MapIterator.prototype.next", 0),
+    ("SetIterator.prototype.next", 0),
+    ("StringIterator.prototype.next", 0),
     ("Iterator.prototype.identity", 0),
     ("Array.prototype.keys", 0),
     ("Array.prototype.entries", 0),
@@ -483,6 +488,27 @@ impl Runtime {
             JsObject::new(Some(root), ObjectKind::Ordinary),
         )?;
         self.install_symbols()?;
+        let iterator = self.intrinsic("Iterator.prototype")?;
+        for (id, label) in [
+            ("RegExpStringIterator.prototype", "RegExp String Iterator"),
+            ("StringIterator.prototype", "String Iterator"),
+            ("ArrayIterator.prototype", "Array Iterator"),
+            ("MapIterator.prototype", "Map Iterator"),
+            ("SetIterator.prototype", "Set Iterator"),
+        ] {
+            let mut proto = JsObject::new(Some(iterator), ObjectKind::Ordinary);
+            let tag = self.symbols.well_known("toStringTag")?;
+            let field: Rc<str> = tag.symbol_name().into();
+            proto.symbols.insert(field.clone(), tag);
+            proto.insert(
+                field,
+                Property {
+                    configurable: true,
+                    ..Property::fixed(V::text(label))
+                },
+            );
+            self.install_cell(id, proto)?;
+        }
         self.install_math()?;
         let date = self.intrinsic("Date.prototype")?;
         let symbol = self.symbols.well_known("toPrimitive")?;
@@ -536,6 +562,7 @@ impl Runtime {
         );
         for (name, id, arity) in [
             ("match", "RegExp.prototype.match", 1),
+            ("matchAll", "RegExp.prototype.matchAll", 1),
             ("search", "RegExp.prototype.search", 1),
             ("replace", "RegExp.prototype.replace", 2),
             ("split", "RegExp.prototype.split", 2),
@@ -622,6 +649,10 @@ impl Runtime {
                     | "WeakRef"
                     | "FinalizationRegistry"
                     | "Iterator"
+                    | "MapIterator"
+                    | "SetIterator"
+                    | "ArrayIterator"
+                    | "StringIterator"
             )
         ) || matches!(
             id.split_once(".prototype."),

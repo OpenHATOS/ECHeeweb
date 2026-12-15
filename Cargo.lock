@@ -1444,6 +1444,7 @@ dependencies = [
  "icu_casemap",
  "icu_locale_core",
  "icu_normalizer",
+ "icu_properties",
  "oxc_allocator",
  "oxc_ast",
  "oxc_index",

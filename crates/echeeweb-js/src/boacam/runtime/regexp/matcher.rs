@@ -12,6 +12,7 @@ pub(super) struct Hit {
 #[derive(Clone, Copy)]
 struct Mode {
     unicode: bool,
+    sets: bool,
     insensitive: bool,
     multi: bool,
     dot_all: bool,
@@ -61,40 +62,59 @@ impl Mode {
             }
         }
     }
+    fn case_variants(self, c: u32) -> impl Iterator<Item = u32> {
+        let mut closure = properties::Closure(Vec::new());
+        if self.insensitive
+            && let Some(ch) = char::from_u32(c)
+        {
+            icu_casemap::CaseMapper::new().add_case_closure_to(ch, &mut closure);
+        }
+        std::iter::once(c)
+            .chain(closure.0)
+            .filter(move |&v| self.canonical(v) == self.canonical(c))
+    }
+    fn property(self, p: &UnicodePropertyEscape<'_>, c: u32) -> Js<bool> {
+        // In u mode complement the original set before case folding.
+        // In v mode complement the folded set.
+        let before = p.negative && !self.sets;
+        for v in self.case_variants(c) {
+            if properties::contains(p, v)? != before {
+                return Ok(!(p.negative && self.sets));
+            }
+        }
+        Ok(p.negative && self.sets)
+    }
     fn class(self, rt: &mut Runtime, group: &CharacterClass<'_>, c: u32) -> Js<bool> {
         use CharacterClassContents as Item;
-        if !matches!(group.kind, CharacterClassContentsKind::Union) {
-            return Err(Fault::Unsupported("Unicode set operations"));
-        }
-        for item in &group.body {
+        use CharacterClassContentsKind::*;
+        let mut found = false;
+        for (i, item) in group.body.iter().enumerate() {
             rt.tick()?;
             let yes = match item {
                 Item::Character(x) => self.canonical(x.value) == self.canonical(c),
                 Item::CharacterClassEscape(x) => self.escape(&x.kind, c),
-                Item::CharacterClassRange(x) => {
-                    let mut range = x.min.value..=x.max.value;
-                    if range.contains(&c) {
-                        true
-                    } else if self.insensitive {
-                        let key = self.canonical(c);
-                        for n in &mut range {
-                            rt.tick()?;
-                            if self.canonical(n) == key {
-                                return Ok(!group.negative);
-                            }
-                        }
-                        false
+                Item::CharacterClassRange(x) => self
+                    .case_variants(c)
+                    .any(|v| (x.min.value..=x.max.value).contains(&v)),
+                Item::NestedCharacterClass(x) => self.class(rt, x, c)?,
+                Item::UnicodePropertyEscape(p) => self.property(p, c)?,
+                Item::ClassStringDisjunction(_) => {
+                    return Err(Fault::Unsupported("Unicode string set"));
+                }
+            };
+            found = match group.kind {
+                Union => found || yes,
+                Intersection => (i == 0 || found) && yes,
+                Subtraction => {
+                    if i == 0 {
+                        yes
                     } else {
-                        false
+                        found && !yes
                     }
                 }
-                _ => return Err(Fault::Unsupported("Unicode set member")),
             };
-            if yes {
-                return Ok(!group.negative);
-            }
         }
-        Ok(group.negative)
+        Ok(found != group.negative)
     }
 }
 
@@ -106,6 +126,7 @@ enum Task<'a> {
     Close(usize, usize),
     Repeat(&'a Quantifier<'a>, u64),
     Progress(usize),
+    Restore(Mode),
     Assert {
         position: usize,
         reverse: bool,
@@ -118,6 +139,7 @@ enum Task<'a> {
 
 #[derive(Clone)]
 struct State<'a> {
+    mode: Mode,
     pos: usize,
     reverse: bool,
     captures: Vec<Capture>,
@@ -148,13 +170,8 @@ impl<'a> Machine<'a> {
                         self.groups.push((g.span.start, g.name.as_deref()));
                         self.scan(rt, &g.body)?;
                     }
-                    Term::IgnoreGroup(g) if g.modifiers.is_none() => self.scan(rt, &g.body)?,
+                    Term::IgnoreGroup(g) => self.scan(rt, &g.body)?,
                     Term::LookAroundAssertion(g) => self.scan(rt, &g.body)?,
-                    Term::IgnoreGroup(_) | Term::UnicodePropertyEscape(_) => {
-                        return Err(Fault::Unsupported(
-                            "regular expression modifier or property",
-                        ));
-                    }
                     _ => {}
                 }
             }
@@ -180,7 +197,7 @@ impl<'a> Machine<'a> {
             let Some((b, m)) = point(self.input, state.pos, self.mode.unicode) else {
                 return Ok(false);
             };
-            if self.mode.canonical(a) != self.mode.canonical(b) {
+            if state.mode.canonical(a) != state.mode.canonical(b) {
                 return Ok(false);
             }
             cursor += n;
@@ -195,7 +212,7 @@ impl<'a> Machine<'a> {
         Ok(true)
     }
     fn atom(&self, rt: &mut Runtime, s: &mut State<'a>, term: &'a Term<'a>) -> Js<bool> {
-        let mode = self.mode;
+        let mode = s.mode;
         let next = point(self.input, s.pos, mode.unicode);
         match term {
             Term::Quantifier(q) => s.tasks.push(Task::Repeat(q, 0)),
@@ -208,7 +225,18 @@ impl<'a> Machine<'a> {
                 s.tasks.push(Task::Close(i + 1, s.pos));
                 s.tasks.push(Task::Choices(&g.body.body));
             }
-            Term::IgnoreGroup(g) => s.tasks.push(Task::Choices(&g.body.body)),
+            Term::IgnoreGroup(g) => {
+                if let Some(flags) = &g.modifiers {
+                    s.tasks.push(Task::Restore(mode));
+                    let set = |flag, old| {
+                        flags.enabling.contains(flag) || (old && !flags.disabling.contains(flag))
+                    };
+                    s.mode.insensitive = set(Modifier::I, mode.insensitive);
+                    s.mode.dot_all = set(Modifier::S, mode.dot_all);
+                    s.mode.multi = set(Modifier::M, mode.multi);
+                }
+                s.tasks.push(Task::Choices(&g.body.body));
+            }
             Term::IndexedReference(x) => return self.reference(rt, s, x.index as usize),
             Term::NamedReference(x) => {
                 for (i, (_, name)) in self.groups.iter().enumerate() {
@@ -255,6 +283,7 @@ impl<'a> Machine<'a> {
                     Term::Dot(_) => mode.dot_all || !line(c),
                     Term::CharacterClassEscape(x) => mode.escape(&x.kind, c),
                     Term::CharacterClass(x) => mode.class(rt, x, c)?,
+                    Term::UnicodePropertyEscape(p) => mode.property(p, c)?,
                     _ => return Err(Fault::Unsupported("regular expression atom")),
                 };
                 if !ok {
@@ -276,6 +305,7 @@ impl<'a> Machine<'a> {
         start: usize,
     ) -> Js<Option<Hit>> {
         let mut state = State {
+            mode: self.mode,
             pos: start,
             reverse: false,
             captures: vec![None; self.groups.len() + 1],
@@ -360,6 +390,10 @@ impl<'a> Machine<'a> {
                     positive
                 }
                 Task::Fail => false,
+                Task::Restore(mode) => {
+                    state.mode = mode;
+                    true
+                }
                 Task::Atom(t) => self.atom(rt, &mut state, t)?,
                 Task::Close(i, from) => {
                     state.captures[i] = Some((from.min(state.pos), from.max(state.pos)));
@@ -420,6 +454,7 @@ pub(super) fn find(
         .parse()
         .map_err(|_| syntax())?;
     let mode = Mode {
+        sets: re.flags.contains('v'),
         unicode: re.flags.contains(['u', 'v']),
         insensitive: re.flags.contains('i'),
         multi: re.flags.contains('m'),

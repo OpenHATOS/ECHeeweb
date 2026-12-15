@@ -85,6 +85,7 @@ impl Table {
 
 #[derive(Debug)]
 pub(super) struct Cursor {
+    class: &'static str,
     source: Option<Key>,
     index: usize,
     method: &'static str,
@@ -112,6 +113,7 @@ impl Trace for Kind {
                 visit(*target);
                 visit(*handler)
             }
+            Kind::Matches(Some(iter)) => visit(iter.matcher),
             Kind::Revoker(Some(proxy)) => visit(*proxy),
             Kind::Collection(t) if !t.weak => {
                 for (key, value) in t.rows.iter().flatten() {
@@ -289,7 +291,17 @@ impl Runtime {
             }
             return self.collection_new(id, first);
         };
-        let k = this.key()?;
+        if class == "Iterator" {
+            return Ok(this);
+        }
+        let k = if class == "Array" {
+            self.box_value(this.clone())?
+        } else {
+            this.key()?
+        };
+        if class == "TypedArray" && self.iterator_view_length(k)?.is_none() {
+            return Err(invalid());
+        }
         match class {
             "WeakRef" => {
                 let Kind::WeakRef(target) = self.object(k)?.kind else {
@@ -302,14 +314,10 @@ impl Runtime {
                 return Ok(V::Undefined);
             }
             "FinalizationRegistry" => return self.registry_method(k, method, args),
-            "Iterator" => {
-                return match method {
-                    "next" => self.cursor_next(k),
-                    "identity" => Ok(this),
-                    _ => Err(Fault::Internal),
-                };
+            "ArrayIterator" | "MapIterator" | "SetIterator" | "StringIterator" => {
+                return self.cursor_next(k, class);
             }
-            "Array" | "TypedArray" => return self.cursor(k, method),
+            "Array" | "TypedArray" => return self.cursor(k, method, "ArrayIterator"),
             _ => {}
         }
         let t = self.table(k)?;
@@ -335,7 +343,15 @@ impl Runtime {
                 }
                 Ok(V::Undefined)
             }
-            "keys" | "values" | "entries" => self.cursor(k, method),
+            "keys" | "values" | "entries" => self.cursor(
+                k,
+                method,
+                if class == "Map" {
+                    "MapIterator"
+                } else {
+                    "SetIterator"
+                },
+            ),
             "forEach" => {
                 if !self.callable(&first) {
                     return Err(invalid());
@@ -425,16 +441,23 @@ impl Runtime {
         result
     }
 
-    pub(super) fn cursor(&mut self, source: Key, method: &'static str) -> Js<V> {
+    pub(super) fn cursor(
+        &mut self,
+        source: Key,
+        method: &'static str,
+        class: &'static str,
+    ) -> Js<V> {
         let cursor = Cursor {
+            class,
             source: Some(source),
             index: 0,
             method,
         };
-        Ok(V::Object(self.instance("Iterator", Kind::Cursor(cursor))?))
+        Ok(V::Object(self.instance(class, Kind::Cursor(cursor))?))
     }
-    fn cursor_next(&mut self, k: Key) -> Js<V> {
+    fn cursor_next(&mut self, k: Key, expected: &str) -> Js<V> {
         let Kind::Cursor(Cursor {
+            class,
             source,
             index,
             method,
@@ -442,8 +465,13 @@ impl Runtime {
         else {
             return Err(invalid());
         };
+        if class != expected {
+            return Err(invalid());
+        }
         let item = if let Some(key) = source {
-            if let Kind::Collection(t) = &self.object(key)?.kind {
+            if matches!(class, "MapIterator" | "SetIterator")
+                && let Kind::Collection(t) = &self.object(key)?.kind
+            {
                 t.next(index)
             } else if method == "string"
                 && let Kind::Boxed(V::String(units)) = &self.object(key)?.kind
@@ -460,15 +488,30 @@ impl Runtime {
                         V::String(units[index..end].into()),
                     )
                 })
-            } else if index < (self.get(key, "length")?.number()? as usize) {
-                let value = if method == "keys" {
-                    V::Undefined
-                } else {
-                    self.get(key, &index.to_string())?
-                };
-                Some((index + 1, V::Number(index as f64), value))
             } else {
-                None
+                self.temporary.push(key);
+                let length = if let Some(n) = self.iterator_view_length(key)? {
+                    n
+                } else {
+                    let v = self.get(key, "length")?;
+                    self.primitive(v, "number")?.number()? as usize
+                };
+                if index >= length {
+                    None
+                } else {
+                    // A getter for this index can advance the iterator again
+                    // or throw. Both paths observe the increment.
+                    let Kind::Cursor(cursor) = &mut self.object_mut(k)?.kind else {
+                        return Err(invalid());
+                    };
+                    cursor.index = index + 1;
+                    let value = if method == "keys" {
+                        V::Undefined
+                    } else {
+                        self.get(key, &index.to_string())?
+                    };
+                    Some((index + 1, V::Number(index as f64), value))
+                }
             }
         } else {
             None
@@ -478,7 +521,9 @@ impl Runtime {
         };
         let done = item.is_none();
         let value = if let Some((next, key, value)) = item {
-            cursor.index = next;
+            if class != "ArrayIterator" {
+                cursor.index = next;
+            }
             match method {
                 "keys" => key,
                 "entries" => self.array_of([key, value])?,

@@ -1816,3 +1816,137 @@ fn regexp_dynamic_pattern_limits() {
         );
     }
 }
+
+#[test]
+fn regexp_match_all() {
+    compare(&[
+        (
+            "let r=/a/g;r.lastIndex=1;let i='aa'.matchAll(r);r.lastIndex=0;i.next().value.index===1&&i.next().done&&r.lastIndex===0",
+            Boolean(true),
+        ),
+        (
+            "let i=/x/[Symbol.matchAll]('xx');!i.next().done&&i.next().done&&i.next().done",
+            Boolean(true),
+        ),
+        (
+            "try{'a'.matchAll(/a/)}catch(e){e instanceof TypeError}",
+            Boolean(true),
+        ),
+        (
+            "Object.prototype.toString.call(''.matchAll())",
+            ScriptValue::String("[object RegExp String Iterator]".into()),
+        ),
+        (
+            "let i=''.matchAll();i[Symbol.iterator]()===i",
+            Boolean(true),
+        ),
+    ]);
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        for source in [
+            "let c=0,r=/a/g;r.constructor={[Symbol.species]:function(){return {exec(){c++;return null}}}};let it='a'.matchAll(r);c===0&&it.next().done&&it.next().done&&c===1",
+            "let iter='a😀b'.matchAll(/(?:)/gu);Array.from(iter,m=>m.index).join(',')==='0,1,3,4'",
+            "let x='abc'.matchAll(/(?<name>.)/dg);x.next().value.groups.name==='a'&&x.next().value.indices.groups.name[0]===1",
+            "let next=Object.getPrototypeOf(x).next;try{next.call({})}catch(e){e instanceof TypeError}",
+            "let original=/a/g;let matcher;original.constructor={[Symbol.species]:function(){matcher=this;this.exec=()=>null}};original.lastIndex=-1;original[Symbol.matchAll]('a');Object.is(matcher.lastIndex,0)",
+        ] {
+            assert_eq!(
+                realm.evaluate_script(source).unwrap(),
+                Boolean(true),
+                "{source}"
+            )
+        }
+    }
+}
+
+#[test]
+fn regexp_unicode_and_modifiers() {
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        for source in [
+            r"/^\p{Script=Han}+$/u.test('𠮷人')",
+            r"/^\p{scx=Hira}$/u.test('ー')&&!/\p{sc=Hira}/u.test('ー')",
+            r"/^\p{L}\p{gc=Decimal_Number}$/u.test('é३')",
+            r"/\p{Extended_Pictographic}/u.test('😀')&&/\p{Emoji}/u.test('😀')",
+            r"/\p{Cs}/u.test('\uD800')&&/\P{ASCII}/u.test('ß')",
+            r"/\P{Lowercase_Letter}/iu.test('a')&&!/\P{Lowercase_Letter}/iv.test('a')",
+            r"/^[\p{ASCII}&&\p{Letter}]+$/v.test('aB')&&!/[\p{ASCII}&&\p{Letter}]/v.test('0')",
+            r"/^[[a-z]--[aeiou]]+$/v.test('xyz')&&!/[[a-z]--[aeiou]]/v.test('a')",
+            r"/^[a-z]+$/iu.test('Kſ')&&!/[a-z]/i.test('K')",
+            r"/(?i:a)b/.test('Ab')&&!/(?i:a)b/.test('AB')",
+            r"/(?-i:a)b/i.test('aB')&&!/(?-i:a)b/i.test('AB')",
+            r"/(?sm:^a.b$)/.test('z\na\nb\nz')",
+            r"/^(a)(?i:\1)$/.test('aA')",
+        ] {
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            )
+        }
+    }
+}
+
+#[test]
+fn iterator_prototype_identity() {
+    compare(&[
+        (
+            "let a=[].values(),m=new Map().values(),s=new Set().keys();Object.getPrototypeOf(a)!==Object.getPrototypeOf(m)&&m.next!==s.next&&s.next!==a.next",
+            Boolean(true),
+        ),
+        (
+            "let m=new Map().values();m.next();try{m.next.call(new Set().values())}catch(e){e instanceof TypeError}",
+            Boolean(true),
+        ),
+        (
+            "let a=Array.prototype.values.call(new Map([[1,2]]));a.next().done",
+            Boolean(true),
+        ),
+        (
+            "let a=new Uint8Array(1);Object.getPrototypeOf(a.values())===Object.getPrototypeOf([].values())",
+            Boolean(true),
+        ),
+        (
+            "let a=Object.getPrototypeOf(''.matchAll());Object.getPrototypeOf(a)===Object.getPrototypeOf(Object.getPrototypeOf([].values()))",
+            Boolean(true),
+        ),
+        (
+            "let it='ab'[Symbol.iterator]();Object.prototype.toString.call(it)",
+            ScriptValue::String("[object String Iterator]".into()),
+        ),
+    ])
+}
+
+#[test]
+fn array_iterator_reentrant_getters() {
+    compare(&[
+        (
+            "let it=Array.prototype.values.call({get 0(){throw 1},1:42,length:2});try{it.next()}catch(e){}it.next().value",
+            Number(42.),
+        ),
+        (
+            "Array.prototype.values.call('a').next().value",
+            ScriptValue::String("a".into()),
+        ),
+    ]);
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        // V8 returns 2 then 3. The vendored Boa adapter panics on the
+        // nested access, so run this regression directly on Boacam.
+        for source in [
+            "let it;let arr=[1,2,3];Object.defineProperty(arr,0,{get(){return it.next().value}});it=arr.values();it.next().value===2&&it.next().value===3",
+            "let b=new ArrayBuffer(4);let a=new Uint8Array(b);let i=a.values();b.transfer();try{i.next()}catch(e){e instanceof TypeError}",
+            "let buf=new ArrayBuffer(4,{maxByteLength:8});let v=new Uint8Array(buf,0,4);let iter=v.keys();buf.resize(2);let err=false;try{iter.next()}catch(e){err=e instanceof TypeError}buf.resize(4);err&&iter.next().value===0",
+            "let view=new Uint8Array([42]);Object.defineProperty(view,'length',{value:0});view.values().next().value===42",
+            "try{Uint8Array.prototype.values.call({})}catch(e){e instanceof TypeError}",
+        ] {
+            assert_eq!(
+                realm.evaluate_script(source).unwrap(),
+                Boolean(true),
+                "{source}"
+            )
+        }
+    }
+}

@@ -7,6 +7,7 @@ pub(super) enum Kind {
     Error,
     Date(f64),
     RegExp(regexp::Pattern),
+    Matches(Option<regexp::Matches>),
     Proxy {
         pair: Option<(Key, Key)>,
         callable: bool,

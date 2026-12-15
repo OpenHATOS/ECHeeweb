@@ -1,6 +1,7 @@
 //! RegExp objects preserve their original UTF-16 pattern independently of
 //! the escaped source text exposed by the prototype getter.
 mod matcher;
+mod properties;
 mod substitution;
 use super::*;
 use builtin::arg;
@@ -211,6 +212,12 @@ impl Runtime {
             return self.regexp_constructor(args, new);
         }
         let key = this.key()?;
+        if id == "RegExpStringIterator.prototype.next" {
+            return self.regexp_next(key);
+        }
+        if id == "RegExp.prototype.matchAll" {
+            return self.regexp_all(key, arg(args, 0));
+        }
         let name = id
             .strip_prefix("RegExp.prototype.")
             .ok_or(Fault::Internal)?;
@@ -371,6 +378,15 @@ impl Runtime {
     pub(super) fn string_regexp(&mut self, name: &str, this: V, pattern: V) -> Js<V> {
         let field = self.symbols.well_known(name)?.symbol_name();
         if let V::Object(object) = pattern {
+            if name == "matchAll" && self.is_regexp(object)? {
+                let flags = self.get(object, "flags")?;
+                if flags.nullish() || !self.units(flags)?.contains(&103) {
+                    return Err(Fault::Native(
+                        NativeError::Type,
+                        "Expected a global regular expression",
+                    ));
+                }
+            }
             let hook = self.get(object, &field)?;
             if !hook.nullish() {
                 return self.invoke(hook, pattern, &[this], false);
@@ -382,7 +398,8 @@ impl Runtime {
         } else {
             self.units(pattern)?
         };
-        let re = self.new_regexp(raw, String::new(), self.intrinsic("RegExp.prototype")?)?;
+        let flags = if name == "matchAll" { "g" } else { "" };
+        let re = self.new_regexp(raw, flags.into(), self.intrinsic("RegExp.prototype")?)?;
         let hook = self.get(re.key()?, &field)?;
         self.invoke(hook, re, &[input], false)
     }
@@ -435,5 +452,78 @@ impl Runtime {
             count += 1;
             self.temporary.truncate(mark);
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Matches {
+    pub matcher: Key,
+    input: Rc<[u16]>,
+    global: bool,
+    unicode: bool,
+}
+
+impl Runtime {
+    fn regexp_all(&mut self, key: Key, value: V) -> Js<V> {
+        let input = self.units(value)?;
+        let ctor = self.regexp_species(key)?;
+        let flags = self.get(key, "flags")?;
+        let flags = self.units(flags)?;
+        let matcher = self
+            .invoke(
+                V::Object(ctor),
+                V::Undefined,
+                &[V::Object(key), V::String(flags.clone())],
+                true,
+            )?
+            .key()?;
+        let last = self.get(key, "lastIndex")?;
+        let n = self.primitive(last, "number")?.number()?;
+        let index = if n.is_nan() || n <= 0. {
+            0.
+        } else {
+            n.trunc().min(9007199254740991.)
+        };
+        if !self.set(matcher, "lastIndex".into(), V::Number(index))? {
+            return Err(incompatible());
+        }
+        let iter = Matches {
+            matcher,
+            input,
+            global: flags.contains(&103),
+            unicode: flags.contains(&117) || flags.contains(&118),
+        };
+        let obj = JsObject::new(
+            Some(self.intrinsic("RegExpStringIterator.prototype")?),
+            ObjectKind::Matches(Some(iter)),
+        );
+        Ok(V::Object(self.alloc(Cell::Object(obj))?))
+    }
+    fn regexp_next(&mut self, key: Key) -> Js<V> {
+        let ObjectKind::Matches(slot) = &self.object(key)?.kind else {
+            return Err(incompatible());
+        };
+        let mut value = V::Undefined;
+        if let Some(iter) = slot.clone() {
+            // A user-defined exec can call next again and exhaust this iterator.
+            self.temporary.push(iter.matcher);
+            let result = self.regexp_exec(iter.matcher, iter.input.clone())?;
+            if result == V::Null || !iter.global {
+                self.object_mut(key)?.kind = ObjectKind::Matches(None);
+            } else {
+                let first = self.get(result.key()?, "0")?;
+                if self.units(first)?.is_empty() {
+                    self.advance_empty(iter.matcher, &iter.input, iter.unicode)?;
+                }
+            }
+            if result != V::Null {
+                value = result
+            }
+        }
+        let done = value == V::Undefined;
+        let result = self.plain()?;
+        self.property(result, "value".into(), value)?;
+        self.property(result, "done".into(), V::Bool(done))?;
+        Ok(V::Object(result))
     }
 }

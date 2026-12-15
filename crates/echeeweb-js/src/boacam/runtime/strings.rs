@@ -160,7 +160,7 @@ impl Runtime {
         if this.nullish() {
             return Err(incompatible());
         }
-        if matches!(method, "match" | "search") {
+        if matches!(method, "match" | "search" | "matchAll") {
             return self.string_regexp(method, this, arg(args, 0));
         }
         if matches!(method, "split" | "replace" | "replaceAll")
@@ -234,7 +234,7 @@ impl Runtime {
         match method {
             "iterator" => {
                 let k = self.box_value(V::String(s))?;
-                self.cursor(k, "string")
+                self.cursor(k, "string", "StringIterator")
             }
             "at" | "charAt" | "charCodeAt" | "codePointAt" => {
                 let mut n = self.integer(a)?;

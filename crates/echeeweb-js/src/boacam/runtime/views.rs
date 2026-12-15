@@ -202,6 +202,17 @@ impl Runtime {
         };
         Ok(Some((v, i)))
     }
+    pub(super) fn iterator_view_length(&self, key: Key) -> Js<Option<usize>> {
+        let Kind::View(v) = self.object(key)?.kind else {
+            return Ok(None);
+        };
+        if v.element.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(
+            v.span(self.storage(v.buffer)?).ok_or_else(incompatible)? / v.width(),
+        ))
+    }
     pub(super) fn element_count(&self, v: View) -> Js<usize> {
         Ok(v.span(self.storage(v.buffer)?).unwrap_or(0) / v.width())
     }
