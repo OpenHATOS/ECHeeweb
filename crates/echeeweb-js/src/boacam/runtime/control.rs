@@ -4,13 +4,7 @@ use oxc_ast::ast::VariableDeclarationKind as Kind;
 use vm::{action, child};
 
 impl Runtime {
-    pub(super) fn deferred(
-        &mut self,
-        f: &mut Frame,
-        frames: &[Frame],
-        a: &Action,
-        n: usize,
-    ) -> Js<Move> {
+    pub(super) fn deferred(&mut self, f: &mut Frame, a: &Action, n: usize) -> Js<Move> {
         use Action::*;
         match a {
             Block | FunctionBody => {
@@ -41,7 +35,8 @@ impl Runtime {
                 let closure = self.closure(f, f.id, matches!(a, Arrow { .. }))?;
                 f.result(closure)
             }
-            Call { optional } => self.call(f, frames, n, *optional),
+            Call { optional } => self.call(f, false, n, *optional),
+            Construct => self.call(f, true, n, false),
             Assign(op) => {
                 self.assignment(f, op.as_str(), op.to_binary_operator().map(|x| x.as_str()))
             }
@@ -50,14 +45,19 @@ impl Runtime {
                     return f.eval(0, 1);
                 }
                 let target = f.take()?;
-                let old = self.read(target.clone())?.number()?;
-                let new = if operator.as_str() == "++" {
-                    old + 1.0
+                let v = self.read(target.clone())?;
+                let (old, one) = if matches!(v, V::Big(_)) {
+                    (v, V::big(ibig::IBig::from(1)))
                 } else {
-                    old - 1.0
+                    (V::Number(v.number()?), V::Number(1.))
                 };
-                self.write(&target, V::Number(new))?;
-                f.result(V::Number(if *prefix { new } else { old }))
+                let new = self.binary(
+                    if operator.as_str() == "++" { "+" } else { "-" },
+                    &old,
+                    &one,
+                )?;
+                self.write(&target, new.clone())?;
+                f.result(if *prefix { new } else { old })
             }
             UnaryReference(op) => {
                 if f.phase == 0 {
@@ -70,17 +70,11 @@ impl Runtime {
                     } else {
                         match self.read(target)? {
                             V::Undefined => "undefined",
+                            V::Big(_) => "bigint",
                             V::Number(_) => "number",
                             V::String(_) => "string",
                             V::Bool(_) => "boolean",
-                            V::Object(k)
-                                if matches!(
-                                    self.heap.get(k),
-                                    Some(Cell::Function { .. } | Cell::Native(_))
-                                ) =>
-                            {
-                                "function"
-                            }
+                            v if self.callable(&v) => "function",
                             _ => "object",
                         }
                     };
@@ -96,11 +90,9 @@ impl Runtime {
                                 Cell::Object(props)
                                 | Cell::Function {
                                     properties: props, ..
-                                },
-                            ) => {
-                                props.remove(&name);
-                                true
-                            }
+                                }
+                                | Cell::Native(_, props),
+                            ) => props.delete(&name),
                             Some(Cell::Environment(env)) if k == self.global => {
                                 if env.slots.get(&name).is_some_and(|s| !s.configurable) {
                                     false
@@ -198,7 +190,22 @@ impl Runtime {
                             strict: f.strict(),
                         }),
                         V::String(s) if name == "length" => f.result(V::StringLength(s.len())),
-                        _ => Err(Fault::Unsupported("primitive property access")),
+                        v => {
+                            let id = match v {
+                                V::Big(_) => "BigInt.prototype",
+                                _ => return Err(Fault::Unsupported("primitive property access")),
+                            };
+                            let key = self.alloc(Cell::Object(JsObject::new(
+                                Some(self.intrinsic(id)?),
+                                ObjectKind::Boxed(v),
+                            )))?;
+                            f.result(V::Ref {
+                                owner: Some(key),
+                                member: true,
+                                name: name.into(),
+                                strict: f.strict(),
+                            })
+                        }
                     }
                 }
             },
@@ -450,7 +457,7 @@ impl Runtime {
 
     fn object_literal(&mut self, f: &mut Frame, n: usize, array: bool) -> Js<Move> {
         if f.phase == 0 {
-            f.last = V::Object(self.alloc(Cell::Object(HashMap::new()))?);
+            f.last = V::Object(if array { self.array()? } else { self.plain()? });
         }
         let V::Object(key) = f.last else {
             return Err(Fault::Internal);
@@ -467,7 +474,36 @@ impl Runtime {
             } else {
                 f.pop()?.property_key()?
             };
-            self.property(key, name.into(), value)?;
+            match action(&f.unit, f.arg(f.index)?) {
+                Some((Action::ObjectMethod { kind, .. }, _))
+                    if !matches!(kind, oxc_ast::ast::ObjectMethodKind::Method) =>
+                {
+                    let (mut get, mut set) = self
+                        .object(key)?
+                        .fields
+                        .get(&*name)
+                        .and_then(|d| d.access.clone())
+                        .unwrap_or((V::Undefined, V::Undefined));
+                    if matches!(kind, oxc_ast::ast::ObjectMethodKind::Get) {
+                        get = value
+                    } else {
+                        set = value
+                    }
+                    self.define_own(key, name.into(), super::Property::accessor(get, set))?;
+                }
+                Some((
+                    Action::Property {
+                        computed: false,
+                        shorthand: false,
+                    },
+                    _,
+                )) if name == "__proto__" => match value {
+                    V::Null => self.object_mut(key)?.proto = None,
+                    V::Object(k) => self.object_mut(key)?.proto = Some(k),
+                    _ => (),
+                },
+                _ => self.property(key, name.into(), value)?,
+            }
             f.index += 1;
         }
         while f.index < n {
@@ -481,21 +517,14 @@ impl Runtime {
             }
             if !matches!(
                 action(&f.unit, item),
-                Some((
-                    Action::Property { .. }
-                        | Action::ObjectMethod {
-                            kind: oxc_ast::ast::ObjectMethodKind::Method,
-                            ..
-                        },
-                    2
-                ))
+                Some((Action::Property { .. } | Action::ObjectMethod { .. }, 2))
             ) {
                 return Err(Fault::Unsupported("object literal member"));
             }
             return f.enter(child(&f.unit, item, 0)?, 1);
         }
         if array {
-            self.property(key, "length".into(), V::Number(n as f64))?;
+            self.set(key, "length".into(), V::Number(n as f64))?;
         }
         f.result(f.last.clone())
     }

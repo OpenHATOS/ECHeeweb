@@ -366,12 +366,15 @@ fn configurable_globals_and_accessors() {
     let mut r = runtime(true).into_realm();
     r.evaluate_script("globalThis.x=1").unwrap();
     assert_eq!(r.evaluate_script("let x=2; x+this.x").unwrap(), Number(3.));
-    for s in ["({get x(){return 1}}).x", "({set x(v){}})"] {
-        assert_eq!(
-            r.evaluate_script(s).unwrap_err().kind(),
-            ExceptionKind::Unsupported
-        );
-    }
+    assert_eq!(
+        r.evaluate_script("({get x(){return 1}}).x").unwrap(),
+        Number(1.)
+    );
+    assert_eq!(
+        r.evaluate_script("let v;let o={set x(n){v=n}}; o.x=5;v")
+            .unwrap(),
+        Number(5.)
+    );
 }
 
 #[test]
@@ -538,7 +541,7 @@ fn quotas_only_charge_committed_declarations() {
     let mut rt = runtime(false);
     rt.limits.text_units = rt.stats.text_units + 1;
     rt.limits.entries = rt.stats.entries + 1;
-    let key = rt.alloc(Cell::Object(HashMap::new())).unwrap();
+    let key = rt.plain().unwrap();
     assert!(rt.property(key, "xx".into(), V::Null).is_err());
     assert!(
         rt.define(rt.global, "xx".into(), V::Null, true, false)
@@ -587,5 +590,251 @@ fn global_this_is_configurable_and_writable() {
                 "{source}"
             );
         }
+    }
+}
+
+fn compare(scripts: &[(&str, ScriptValue)]) {
+    let mut errors = Vec::new();
+    for (s, expected) in scripts {
+        for (name, mut realm) in [
+            (
+                "Boa",
+                Realm::boa(Rc::new(crate::tests::EmptyDocument)).unwrap(),
+            ),
+            ("normal", runtime(false).into_realm()),
+            ("stress", runtime(true).into_realm()),
+        ] {
+            let outcome = realm.evaluate_script(s);
+            if outcome.as_ref().ok() != Some(expected) {
+                errors.push(format!("{name} {s}: {outcome:?} expected {expected:?}"));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{}", errors.join("\n"));
+}
+
+#[test]
+fn descriptors_prototypes_and_reflection() {
+    compare(&[
+        (
+            "let o={};Object.defineProperty(o,'x',{value:1});o.x=2;o.x",
+            Number(1.),
+        ),
+        (
+            "let o={};Object.defineProperty(o,'x',{value:NaN});Reflect.defineProperty(o,'x',{value:NaN})",
+            Boolean(true),
+        ),
+        (
+            "let o={};Object.defineProperty(o,'x',{value:-0});Reflect.defineProperty(o,'x',{value:0})",
+            Boolean(false),
+        ),
+        (
+            "let o={get x(){return this.y},y:3};let b=Object.create(o);b.y=4;b.x",
+            Number(4.),
+        ),
+        (
+            "let a={set val(x){this.x=x}};let b=Object.create(a);b.val=3;b.x",
+            Number(3.),
+        ),
+        (
+            "let o={};Object.defineProperty(o,'x',{get:()=>({n:7})});o.x.n",
+            Number(7.),
+        ),
+        (
+            "let o={};Object.defineProperties(o,{x:{value:1},y:{value:2}});o.x+o.y",
+            Number(3.),
+        ),
+        (
+            "let o={x:4};Object.freeze(o);Object.isFrozen(o)&&!Reflect.set(o,'x',5)",
+            Boolean(true),
+        ),
+        (
+            "let o={x:4};Object.seal(o);Object.isSealed(o)&&Reflect.set(o,'x',5)&&!Reflect.deleteProperty(o,'x')",
+            Boolean(true),
+        ),
+        (
+            "let a={};let b=Object.create(a);Reflect.setPrototypeOf(a,b)",
+            Boolean(false),
+        ),
+        (
+            "let o=Object.create(null);Object.getPrototypeOf(o)===null",
+            Boolean(true),
+        ),
+        (
+            "let a={x:1};let b={__proto__:a};'x' in b && !b.hasOwnProperty('x')",
+            Boolean(true),
+        ),
+        (
+            "let a={x:1};Object.getOwnPropertyDescriptor(a,'x').enumerable",
+            Boolean(true),
+        ),
+        (
+            "let o={a:1,3:3,1:2};delete o.a;o.a=4;Object.keys(o)[0]",
+            ScriptValue::String("1".into()),
+        ),
+        (
+            "let a=[3,,4];a.length=1;!(2 in a)&&a.length===1",
+            Boolean(true),
+        ),
+        ("let a=[];a[9]=1;a.length", Number(10.)),
+        (
+            "function F(n){this.n=n} F.prototype.x=3; let o=new F(4);o instanceof F && o.n+o.x===7",
+            Boolean(true),
+        ),
+        ("function F(){return new.target} new F()===F", Boolean(true)),
+        (
+            "let f=function(x){return this.n+x};f.call({n:2},5)",
+            Number(7.),
+        ),
+        ("Reflect.apply((x,y)=>x+y,null,[3,4])", Number(7.)),
+        (
+            "Object.is(-0,0)===false && Object.is(NaN,NaN)",
+            Boolean(true),
+        ),
+        (
+            "let x={}; Object.preventExtensions(x);!Reflect.set(x,'y',1)",
+            Boolean(true),
+        ),
+        ("Object.assign({a:1},{a:2}).a", Number(2.)),
+        (
+            "let p={};let o=Object.create(p);p.isPrototypeOf(o)",
+            Boolean(true),
+        ),
+    ]);
+}
+
+#[test]
+fn bigint_semantics() {
+    compare(&[
+        ("typeof 2n", ScriptValue::String("bigint".into())),
+        (
+            "(2n**128n-1n).toString(16)",
+            ScriptValue::String("ffffffffffffffffffffffffffffffff".into()),
+        ),
+        (
+            "BigInt.asUintN(64,-1n)===18446744073709551615n",
+            Boolean(true),
+        ),
+        ("BigInt.asIntN(8,255n)===-1n", Boolean(true)),
+        ("0xf_fn+1n===256n && BigInt('0b100')===4n", Boolean(true)),
+        ("(1n<<100n)>>95n===32n", Boolean(true)),
+        ("-7n/2n===-3n && -7n%2n===-1n", Boolean(true)),
+        ("let x=2n; x++===2n && x===3n", Boolean(true)),
+        (
+            "9007199254740993n>9007199254740992 && 1n<1.5 && 2n=='2'",
+            Boolean(true),
+        ),
+        ("try{1n+1}catch(e){42}", Number(42.)),
+        ("try{1n/0n}catch(e){42}", Number(42.)),
+    ]);
+}
+
+#[test]
+fn typed_arrays_and_data_views() {
+    compare(&[
+        (
+            "let b=new ArrayBuffer(8);let v=new DataView(b);v.setUint16(1,0x1234);new Uint8Array(b)[2]",
+            Number(0x34 as f64),
+        ),
+        (
+            "let b=new ArrayBuffer(8);let v=new DataView(b,1,4);v.setUint32(0,42,true);v.getUint32(0,true)",
+            Number(42.),
+        ),
+        ("let v=new Int8Array([255,128]);v[0]+v[1]", Number(-129.)),
+        (
+            "let a=new Uint8ClampedArray([1.5,2.5,256]);a[0]+a[1]+a[2]",
+            Number(259.),
+        ),
+        (
+            "let v=new Float32Array(3);v[1]=-0;Object.is(v[1],-0)",
+            Boolean(true),
+        ),
+        ("let v=new Float64Array(2);v[1]=0.25;v[1]", Number(0.25)),
+        (
+            "let a=new Uint16Array([1,2,3]);let b=a.subarray(1);b[0]=7;a[1]",
+            Number(7.),
+        ),
+        (
+            "let a=new Uint16Array([1,2,3]);let b=a.slice(1);b[0]=7;a[1]",
+            Number(2.),
+        ),
+        (
+            "let a=new Uint8Array([1,2,3]);a.set(a.subarray(0,2),1);a[2]",
+            Number(2.),
+        ),
+        (
+            "let b=new ArrayBuffer(4);let a=new Int16Array(b);a.byteLength===4 && a.length===2 && a.buffer===b",
+            Boolean(true),
+        ),
+        (
+            "ArrayBuffer.isView(new DataView(new ArrayBuffer(0)))",
+            Boolean(true),
+        ),
+        (
+            "let a=new BigInt64Array(1);a[0]=0xffffffffffffffffn;a[0]===-1n",
+            Boolean(true),
+        ),
+        (
+            "let a=new BigUint64Array(1);a[0]=-1n;a[0]===18446744073709551615n",
+            Boolean(true),
+        ),
+        (
+            "try{new Int32Array(new ArrayBuffer(5))}catch(e){42}",
+            Number(42.),
+        ),
+        (
+            "try{new DataView(new ArrayBuffer(4),1,2).getUint32(0)}catch(e){42}",
+            Number(42.),
+        ),
+        ("try{new Uint32Array(1)[0]=1n}catch(e){42}", Number(42.)),
+        ("Uint32Array.BYTES_PER_ELEMENT", Number(4.)),
+    ]);
+}
+
+#[test]
+fn buffer_growth_detachment_and_limits() {
+    for stress in [false, true] {
+        for (s, expected) in [
+            (
+                "let b=new ArrayBuffer(4,{maxByteLength:12});let a=new Int16Array(b);b.resize(9);a.length",
+                Number(4.),
+            ),
+            (
+                "let b=new ArrayBuffer(6,{maxByteLength:10});let a=new Int16Array(b,2,2);b.resize(3);a.length",
+                Number(0.),
+            ),
+            (
+                "let b=new ArrayBuffer(4);let a=new Uint8Array(b);a[1]=8;let t=b.transfer();b.detached && a.length===0 && new Uint8Array(t)[1]===8",
+                Boolean(true),
+            ),
+            (
+                "let b=new SharedArrayBuffer(4,{maxByteLength:8});let a=new Uint8Array(b);b.grow(8);a.length",
+                Number(8.),
+            ),
+            ("let a=new Float16Array([1.5]);a[0]", Number(1.5)),
+        ] {
+            assert_eq!(
+                runtime(stress).into_realm().evaluate_script(s).unwrap(),
+                expected,
+                "{s}"
+            );
+        }
+        let rt = Runtime::new(Limits {
+            stress_gc: stress,
+            buffer_bytes: 8,
+            ..Limits::default()
+        })
+        .unwrap();
+        let monitor = rt.monitor();
+        let mut realm = rt.into_realm();
+        realm.evaluate_script("new Float64Array(1)").unwrap();
+        assert_eq!(
+            realm
+                .evaluate_script("new Uint8Array(1)")
+                .unwrap_err()
+                .kind(),
+            ExceptionKind::Limit
+        );
+        assert_eq!(monitor.stats().buffer_bytes, 8);
     }
 }

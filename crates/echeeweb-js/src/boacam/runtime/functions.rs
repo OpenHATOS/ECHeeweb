@@ -166,13 +166,27 @@ impl Runtime {
             unit: f.unit.clone(),
             id,
             env,
-            properties: HashMap::new(),
+            properties: JsObject::new(
+                Some(self.intrinsic("Function.prototype")?),
+                ObjectKind::Ordinary,
+            ),
             receiver: arrow.then(|| f.receiver.clone()),
         })?;
         if !arrow {
-            let prototype = self.alloc(Cell::Object(HashMap::new()))?;
-            self.property(key, "prototype".into(), V::Object(prototype))?;
-            self.property(prototype, "constructor".into(), V::Object(key))?;
+            let prototype = self.plain()?;
+            self.define_own(
+                key,
+                "prototype".into(),
+                Property {
+                    writable: true,
+                    ..Property::fixed(V::Object(prototype))
+                },
+            )?;
+            self.define_own(
+                prototype,
+                "constructor".into(),
+                Property::hidden(V::Object(key)),
+            )?;
         }
         if named {
             let name = binding(&f.unit, child(&f.unit, id, 0)?)?;
@@ -181,10 +195,8 @@ impl Runtime {
         Ok(V::Object(key))
     }
 
-    fn host(&mut self, f: &mut Frame, frames: &[Frame], index: usize) -> Js<Move> {
-        let mut roots = self.root_set(frames);
-        f.trace(&mut |k| roots.push(k));
-        let args = &f.stack[2..];
+    fn host(&mut self, args: &[V], index: usize) -> Js<V> {
+        let roots = self.root_set(&[]);
         let mut callback = Callback {
             heap: &mut self.heap,
             args,
@@ -212,13 +224,13 @@ impl Runtime {
                 }
             },
         };
-        f.result(value)
+        Ok(value)
     }
 
     pub(super) fn call(
         &mut self,
         f: &mut Frame,
-        frames: &[Frame],
+        construct: bool,
         n: usize,
         optional: bool,
     ) -> Js<Move> {
@@ -241,12 +253,8 @@ impl Runtime {
             }
             3 => {
                 self.calls -= 1;
-                let result = match f.take() {
-                    Err(Fault::Return(value)) => value,
-                    Err(e) => return Err(e),
-                    Ok(v) if f.index == 1 => self.read(v)?,
-                    Ok(_) => V::Undefined,
-                };
+                let completed = f.take();
+                let result = self.finish_call(completed, f.index == 1, construct, &f.last)?;
                 return f.result(result);
             }
             _ => return Err(Fault::Internal),
@@ -254,11 +262,98 @@ impl Runtime {
         if f.index < n {
             return f.eval(f.index, 2);
         }
-        let V::Object(key) = f.stack[1] else {
-            return Err(Fault::error("TypeError: Value is not callable"));
+        let receiver = match f.stack[0] {
+            V::Ref {
+                owner: Some(k),
+                member: true,
+                ..
+            } => V::Object(k),
+            _ => V::Undefined,
         };
+        let callee = f.stack[1].clone();
+        let args = &f.stack[2..];
+        if let V::Object(key) = callee
+            && matches!(self.heap.get(key), Some(Cell::Function { .. }))
+        {
+            let (frame, expr) = self.function_frame(key, receiver, args, construct)?;
+            f.last = frame.receiver.clone();
+            f.index = usize::from(expr);
+            f.phase = 3;
+            self.calls += 1;
+            return Ok(Move::Enter(frame));
+        }
+        let value = self.invoke(callee, receiver, args, construct)?;
+        f.result(value)
+    }
+
+    fn finish_call(
+        &mut self,
+        completed: Js<V>,
+        expression: bool,
+        construct: bool,
+        receiver: &V,
+    ) -> Js<V> {
+        let value = match completed {
+            Err(Fault::Return(v)) => v,
+            Err(e) => return Err(e),
+            Ok(v) if expression => self.read(v)?,
+            Ok(_) => V::Undefined,
+        };
+        if construct && !matches!(value, V::Object(_)) {
+            Ok(receiver.clone())
+        } else {
+            Ok(value)
+        }
+    }
+
+    // Accessors and built-ins can call script code. Keep their input and
+    // output values live across collections, even in a suspended VM step.
+    pub(super) fn invoke(&mut self, callee: V, receiver: V, args: &[V], construct: bool) -> Js<V> {
+        self.tick()?;
+        if self.nested >= 12 || self.calls >= self.limits.calls {
+            return Err(Fault::Limit("nested callbacks"));
+        }
+        let start = self.temporary.len();
+        for v in [&callee, &receiver].into_iter().chain(args) {
+            v.trace(&mut |k| self.temporary.push(k))
+        }
+        self.nested += 1;
+        let result = self.invoke_inner(callee, receiver, args, construct);
+        self.nested -= 1;
+        self.temporary.truncate(start);
+        if let Ok(v) | Err(Fault::Throw(v)) = &result {
+            v.trace(&mut |k| self.temporary.push(k))
+        }
+        result
+    }
+    fn invoke_inner(&mut self, callee: V, receiver: V, args: &[V], construct: bool) -> Js<V> {
+        let key = callee.key()?;
+        match self.heap.get(key) {
+            Some(Cell::Native(index, _)) if !construct => self.host(args, *index),
+            Some(Cell::Object(JsObject {
+                kind: ObjectKind::Builtin(id),
+                ..
+            })) => self.builtin(id, receiver, args, construct),
+            Some(Cell::Function { .. }) => {
+                let (frame, expr) = self.function_frame(key, receiver, args, construct)?;
+                let this = frame.receiver.clone();
+                let prior = self.calls;
+                self.calls += 1;
+                let completed = self.run_frame(frame);
+                self.calls = prior;
+                self.finish_call(completed, expr, construct, &this)
+            }
+            _ => Err(Fault::error("TypeError: Value is not callable")),
+        }
+    }
+    fn function_frame(
+        &mut self,
+        key: Key,
+        this_arg: V,
+        args: &[V],
+        construct: bool,
+    ) -> Js<(Frame, bool)> {
         let (unit, id, parent, receiver) = match self.heap.get(key) {
-            Some(Cell::Native(index)) => return self.host(f, frames, *index),
             Some(Cell::Function {
                 unit,
                 id,
@@ -266,7 +361,7 @@ impl Runtime {
                 receiver,
                 ..
             }) => (unit.clone(), *id, *env, receiver.clone()),
-            _ => return Err(Fault::error("TypeError: Value is not callable")),
+            _ => return Err(Fault::Internal),
         };
         if self.calls >= self.limits.calls {
             return Err(Fault::Limit("call depth"));
@@ -293,15 +388,22 @@ impl Runtime {
         let body = child(&unit, id, arity - 1)?;
         let env = self.extend(parent)?;
         let strict = unit.metadata().scopes[unit.blocks()[body as usize].scope].strict;
-        let this = receiver.unwrap_or_else(|| match f.stack[0] {
-            V::Ref {
-                owner: Some(k),
-                member: true,
-                ..
-            } => V::Object(k),
-            _ if strict => V::Undefined,
-            _ => V::Object(self.global),
-        });
+        let this = if construct {
+            if receiver.is_some() {
+                return Err(Fault::error("TypeError: Arrow is not a constructor"));
+            }
+            let proto = match self.get(key, "prototype")? {
+                V::Object(k) => k,
+                _ => self.intrinsic("Object.prototype")?,
+            };
+            V::Object(self.ordinary(Some(proto))?)
+        } else if let Some(v) = receiver {
+            v
+        } else if !strict && this_arg.nullish() {
+            V::Object(self.global)
+        } else {
+            this_arg
+        };
         let Some((Action::Parameters, count)) = action(&unit, params) else {
             return Err(Fault::Internal);
         };
@@ -312,12 +414,13 @@ impl Runtime {
                 return Err(Fault::Unsupported("default or rest parameters"));
             }
             let name = binding(&unit, child(&unit, param, 0)?)?;
-            let value = f.stack.get(i + 2).cloned().unwrap_or(V::Undefined);
+            let value = args.get(i).cloned().unwrap_or(V::Undefined);
             self.define(env, name, value, true, false)?;
         }
-        self.calls += 1;
-        f.index = usize::from(expression);
-        f.phase = 3;
-        Ok(Move::Enter(Frame::new(unit, body, env, env, this)))
+        let mut frame = Frame::new(unit, body, env, env, this);
+        if construct {
+            frame.new_target = V::Object(key)
+        }
+        Ok((frame, expression))
     }
 }

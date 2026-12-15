@@ -19,3 +19,4 @@ oxc_span = "=0.163.0"
 oxc_ast = "=0.163.0"
 oxc_index = "=5.0.1"
 ryu-js = "1.0.4"
+ibig = { version = "=0.3.6", default-features = false, features = ["std"] }

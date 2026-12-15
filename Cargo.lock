@@ -1440,6 +1440,7 @@ name = "echeeweb-js"
 version = "0.1.0"
 dependencies = [
  "echeeweb_engine",
+ "ibig",
  "oxc_allocator",
  "oxc_ast",
  "oxc_index",
@@ -2344,6 +2345,16 @@ dependencies = [
  "hyper",
  "pin-project-lite",
  "tokio",
+]
+
+[[package]]
+name = "ibig"
+version = "0.3.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1fcc7f316b2c079dde77564a1360639c1a956a23fa96122732e416cb10717bb"
+dependencies = [
+ "cfg-if",
+ "static_assertions",
 ]
 
 [[package]]

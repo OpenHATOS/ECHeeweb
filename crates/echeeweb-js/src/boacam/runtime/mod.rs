@@ -1,9 +1,16 @@
 //! Opt-in classic-script interpreter. The browser host still selects Boa.
 //! The only execution entry point accepts an immutable, verified unit.
+mod bigint;
+mod buffer;
+mod builtin;
 mod control;
+mod object;
+mod reflect;
+use object::{Kind as ObjectKind, Object as JsObject, Property};
 mod functions;
 mod heap;
 mod value;
+mod views;
 mod vm;
 use super::{Bytecode, Error, Goal, Source, bytecode::*, compile};
 use crate::{
@@ -39,6 +46,7 @@ pub struct Limits {
     pub text_units: usize,
     /// Cumulative budget for binding and property slots.
     pub entries: usize,
+    pub buffer_bytes: usize,
     pub timeout: Duration,
     pub stress_gc: bool,
 }
@@ -54,6 +62,7 @@ impl Default for Limits {
             operands: 65536,
             text_units: 4 * 1024 * 1024,
             entries: 131072,
+            buffer_bytes: 16 * 1024 * 1024,
             timeout: Duration::from_secs(10),
             stress_gc: false,
         }
@@ -80,6 +89,7 @@ pub struct Stats {
     pub live_cells: usize,
     pub text_units: usize,
     pub entries: usize,
+    pub buffer_bytes: usize,
     pub peak_frames: usize,
 }
 #[derive(Clone, Default)]
@@ -137,10 +147,10 @@ enum Cell {
         id: u32,
         env: Key,
         receiver: Option<V>,
-        properties: HashMap<Rc<str>, V>,
+        properties: JsObject,
     },
-    Object(HashMap<Rc<str>, V>),
-    Native(usize),
+    Object(JsObject),
+    Native(usize, JsObject),
 }
 impl Trace for Cell {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
@@ -159,20 +169,13 @@ impl Trace for Cell {
                 properties,
                 ..
             } => {
-                for value in properties.values() {
-                    value.trace(visit)
-                }
+                properties.trace(visit);
                 visit(*env);
                 if let Some(v) = receiver {
                     v.trace(visit);
                 }
             }
-            Cell::Object(properties) => {
-                for v in properties.values() {
-                    v.trace(visit)
-                }
-            }
-            Cell::Native(_) => {}
+            Cell::Object(properties) | Cell::Native(_, properties) => properties.trace(visit),
         }
     }
 }
@@ -191,6 +194,11 @@ pub struct Runtime {
     started: Instant,
     next_collection: usize,
     calls: usize,
+    intrinsics: HashMap<&'static str, Key>,
+    frames: Vec<Frame>,
+    temporary: Vec<Key>,
+    nested: usize,
+    active_operands: usize,
 }
 impl Runtime {
     pub fn new(limits: Limits) -> Result<Self, Exception> {
@@ -226,6 +234,11 @@ impl Runtime {
             started: Instant::now(),
             next_collection: 64,
             calls: 0,
+            intrinsics: HashMap::new(),
+            frames: Vec::new(),
+            temporary: Vec::new(),
+            nested: 0,
+            active_operands: 0,
         };
         engine
             .global_property("globalThis".into(), V::Object(global))
@@ -239,6 +252,7 @@ impl Runtime {
                 .define(global, name.into(), value, false, false)
                 .map_err(Fault::exception)?;
         }
+        engine.install().map_err(Fault::exception)?;
         engine.publish();
         Ok(engine)
     }
@@ -270,7 +284,13 @@ impl Runtime {
             return Err(Fault::Limit("text units").exception());
         }
         let key = self
-            .alloc(Cell::Native(self.natives.len()))
+            .alloc(Cell::Native(
+                self.natives.len(),
+                JsObject::new(
+                    Some(self.intrinsics["Function.prototype"]),
+                    ObjectKind::Ordinary,
+                ),
+            ))
             .map_err(Fault::exception)?;
         self.define(self.global, name.into(), V::Object(key), false, false)
             .map_err(Fault::exception)?;
@@ -286,7 +306,11 @@ impl Runtime {
         self.monitor.0.set(self.stats);
     }
     fn alloc(&mut self, cell: Cell) -> Js<Key> {
-        self.heap.alloc(cell).ok_or(Fault::Limit("live cells"))
+        let key = self.heap.alloc(cell).ok_or(Fault::Limit("live cells"))?;
+        if self.nested > 0 {
+            self.temporary.push(key)
+        }
+        Ok(key)
     }
     fn charge_text(&mut self, n: usize) -> Js<()> {
         if n > self.limits.text_units.saturating_sub(self.stats.text_units) {
@@ -322,6 +346,11 @@ impl Runtime {
     }
     fn root_set(&self, frames: &[Frame]) -> Vec<Key> {
         let mut keys = vec![self.lexical];
+        keys.extend(self.intrinsics.values().copied());
+        keys.extend(self.temporary.iter().copied());
+        for frame in &self.frames {
+            frame.trace(&mut |key| keys.push(key))
+        }
         for value in self.roots.values() {
             value.trace(&mut |k| keys.push(k));
         }
@@ -335,14 +364,14 @@ impl Runtime {
         self.stats.reclaimed += self.heap.collect(roots);
         self.stats.collections += 1;
         // A full live heap needs another trace only when roots change.
-        self.next_collection = if self.heap.len() == self.limits.live_cells {
+        self.next_collection = if self.heap.len() == self.heap.capacity() {
             usize::MAX
         } else {
             self.heap
                 .len()
                 .saturating_mul(2)
                 .max(64)
-                .min(self.limits.live_cells)
+                .min(self.heap.capacity())
         };
     }
     fn execute(&mut self, source: &str, retain: bool) -> Result<Completion, Exception> {
@@ -386,6 +415,9 @@ impl Engine for Runtime {
         }
         start();
         let result = self.execute(source, retain);
+        self.frames.clear();
+        self.temporary.clear();
+        self.active_operands = 0;
         self.collect(&[]);
         self.publish();
         Run::Ran(result)

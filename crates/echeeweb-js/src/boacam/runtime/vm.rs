@@ -42,6 +42,7 @@ pub(super) struct Frame {
     pub env: Key,
     pub var_env: Key,
     pub receiver: V,
+    pub new_target: V,
     pub pc: usize,
     pub stack: Vec<V>,
     pub incoming: Option<Js<V>>,
@@ -57,6 +58,7 @@ impl Trace for Frame {
         visit(self.env);
         visit(self.var_env);
         self.receiver.trace(visit);
+        self.new_target.trace(visit);
         self.last.trace(visit);
         for v in &self.stack {
             v.trace(visit);
@@ -80,6 +82,7 @@ impl Frame {
             env,
             var_env,
             receiver,
+            new_target: V::Undefined,
             pc: 0,
             stack: Vec::new(),
             incoming: None,
@@ -114,7 +117,7 @@ impl Frame {
             | Array
             | Block
             | FunctionBody => self.phase == 0,
-            Call { .. } => self.phase == 1 || self.phase == 2,
+            Call { .. } | Construct => self.phase == 1 || self.phase == 2,
             Try { catch: true, .. } => self.phase == 1,
             For { init: true, .. } => matches!(self.phase, 0 | 1 | 3),
             _ => false,
@@ -127,13 +130,15 @@ impl Frame {
         child(&self.unit, self.id, i)
     }
     pub fn frame(&self, id: u32) -> Self {
-        Self::new(
+        let mut child = Self::new(
             self.unit.clone(),
             id,
             self.env,
             self.var_env,
             self.receiver.clone(),
-        )
+        );
+        child.new_target = self.new_target.clone();
+        child
     }
     pub fn enter(&mut self, id: u32, phase: usize) -> Js<Move> {
         self.phase = phase;
@@ -162,38 +167,58 @@ impl Runtime {
             return Err(Fault::Limit("frames"));
         }
         let entry = Frame::new(unit, 0, self.lexical, self.global, V::Object(self.global));
-        if self.heap.len() == self.limits.live_cells {
+        if self.heap.len() == self.heap.capacity() {
             self.collect(std::slice::from_ref(&entry));
         }
         self.prepare(&entry, true)?;
-        let mut frames = vec![entry];
-        let mut operands = 0usize;
+        self.run_frame(entry)
+    }
+
+    pub(super) fn run_frame(&mut self, entry: Frame) -> Js<V> {
+        let base = self.frames.len();
+        let prior = self.active_operands;
+        if base >= self.limits.frames {
+            return Err(Fault::Limit("frames"));
+        }
+        self.frames.push(entry);
+        let result = self.dispatch(base);
+        self.frames.truncate(base);
+        self.active_operands = prior;
+        result
+    }
+
+    fn dispatch(&mut self, base: usize) -> Js<V> {
+        let mut operands = self.active_operands;
         loop {
             self.tick()?;
-            self.stats.peak_frames = self.stats.peak_frames.max(frames.len());
+            self.stats.peak_frames = self.stats.peak_frames.max(self.frames.len());
             if self.limits.stress_gc
                 || self.heap.len() >= self.next_collection
-                || (self.heap.len() == self.limits.live_cells
-                    && frames.last().is_some_and(Frame::allocation_point))
+                || (self.heap.len() == self.heap.capacity()
+                    && self.frames.last().is_some_and(Frame::allocation_point))
             {
-                self.collect(&frames);
+                self.collect(&[]);
             }
-            let mut f = frames.pop().ok_or(Fault::Internal)?;
+            let mut f = self.frames.pop().ok_or(Fault::Internal)?;
             operands -= f.stack.len();
-            let result = self.step(&mut f, &frames);
+            let start = self.temporary.len();
+            f.trace(&mut |key| self.temporary.push(key));
+            self.active_operands = operands + f.stack.len();
+            let result = self.step(&mut f);
+            self.temporary.truncate(start);
             operands += f.stack.len();
             if operands > self.limits.operands {
                 return Err(Fault::Limit("operands"));
             }
             match result {
-                Ok(Move::Next) => frames.push(f),
+                Ok(Move::Next) => self.frames.push(f),
                 Ok(Move::Enter(next)) => {
-                    if frames.len() + 2 > self.limits.frames {
+                    if self.frames.len() + 2 > self.limits.frames {
                         return Err(Fault::Limit("frames"));
                     }
                     operands += next.stack.len();
-                    frames.push(f);
-                    frames.push(next);
+                    self.frames.push(f);
+                    self.frames.push(next);
                 }
                 end => {
                     operands -= f.stack.len();
@@ -203,7 +228,8 @@ impl Runtime {
                         Err(e) => Err(e),
                         _ => return Err(Fault::Internal),
                     };
-                    if let Some(parent) = frames.last_mut() {
+                    if self.frames.len() > base {
+                        let parent = self.frames.last_mut().ok_or(Fault::Internal)?;
                         parent.incoming = Some(completion);
                     } else {
                         return completion;
@@ -212,7 +238,7 @@ impl Runtime {
             }
         }
     }
-    fn step(&mut self, f: &mut Frame, frames: &[Frame]) -> Js<Move> {
+    fn step(&mut self, f: &mut Frame) -> Js<Move> {
         let unit = f.unit.clone();
         let instruction = unit.blocks()[f.id as usize]
             .code
@@ -260,7 +286,7 @@ impl Runtime {
             Op::Closure(_) => {}
             Op::Apply { operation, argc } => {
                 let value = match operation {
-                    Operation::Deferred(a) => return self.deferred(f, frames, a, *argc as usize),
+                    Operation::Deferred(a) => return self.deferred(f, a, *argc as usize),
                     Operation::This => f.receiver.clone(),
                     Operation::FunctionReturn => return Err(Fault::Return(self.read(f.pop()?)?)),
                     Operation::ReferenceError => {
@@ -282,7 +308,7 @@ impl Runtime {
                         let prev = f.pop()?;
                         if next == V::Empty { prev } else { next }
                     }
-                    Operation::NewTarget => V::Undefined,
+                    Operation::NewTarget => f.new_target.clone(),
                     _ => return Err(Fault::Unsupported("super or import.meta")),
                 };
                 f.stack.push(value);
@@ -369,7 +395,7 @@ impl Runtime {
             strict,
         })
     }
-    pub(super) fn read(&self, value: V) -> Js<V> {
+    pub(super) fn read(&mut self, value: V) -> Js<V> {
         if let V::StringLength(n) = value {
             return Ok(V::Number(n as f64));
         }
@@ -392,13 +418,7 @@ impl Runtime {
                 }
                 Ok(v.clone())
             }
-            Some(
-                Cell::Object(map)
-                | Cell::Function {
-                    properties: map, ..
-                },
-            ) => Ok(map.get(&name).cloned().unwrap_or(V::Undefined)),
-            Some(Cell::Native(_)) => Err(Fault::Unsupported("function properties")),
+            Some(_) => self.get(key, &name),
             _ => Err(Fault::Internal),
         }
     }
@@ -439,8 +459,11 @@ impl Runtime {
                 slot.value = value;
                 Ok(())
             }
-            Some(Cell::Object(_) | Cell::Function { .. }) => {
-                self.property(key, name.clone(), value)
+            Some(_) => {
+                if !self.set(key, name.clone(), value)? && *strict {
+                    return Err(Fault::error("TypeError: Cannot set property"));
+                }
+                Ok(())
             }
             _ => Err(Fault::Internal),
         }
@@ -452,23 +475,6 @@ impl Runtime {
             .get_mut(&name)
             .ok_or(Fault::Internal)?
             .configurable = true;
-        Ok(())
-    }
-    pub(super) fn property(&mut self, key: Key, name: Rc<str>, value: V) -> Js<()> {
-        if matches!(self.heap.get(key),Some(Cell::Object(map) | Cell::Function { properties:map,.. }) if !map.contains_key(&name))
-        {
-            self.charge_slot(&name)?;
-        }
-        let Some(
-            Cell::Object(map)
-            | Cell::Function {
-                properties: map, ..
-            },
-        ) = self.heap.get_mut(key)
-        else {
-            return Err(Fault::Internal);
-        };
-        map.insert(name, value);
         Ok(())
     }
 }

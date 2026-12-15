@@ -10,6 +10,7 @@ pub(super) enum Value {
     Null,
     Bool(bool),
     Number(f64),
+    Big(Rc<ibig::IBig>),
     String(Rc<[u16]>),
     Object(Key),
     Ref {
@@ -67,6 +68,13 @@ impl Trace for V {
     }
 }
 impl V {
+    pub(super) fn key(&self) -> Js<Key> {
+        if let Self::Object(key) = self {
+            Ok(*key)
+        } else {
+            Err(Fault::error("TypeError: Expected object"))
+        }
+    }
     pub(super) fn text(s: &str) -> Self {
         Self::String(s.encode_utf16().collect())
     }
@@ -75,7 +83,7 @@ impl V {
             Self::Bool(b) => ScriptValue::Boolean(*b),
             Self::Number(n) => ScriptValue::Number(*n),
             Self::String(_) => ScriptValue::String(self.display()),
-            Self::Object(_) => ScriptValue::Object,
+            Self::Big(_) | Self::Object(_) => ScriptValue::Object,
             Self::Null => ScriptValue::Null,
             _ => ScriptValue::Undefined,
         }
@@ -104,6 +112,7 @@ impl V {
     }
     pub(super) fn display(&self) -> String {
         match self {
+            Self::Big(n) => n.to_string(),
             Self::Number(n) => ryu_js::Buffer::new().format(*n).to_string(),
             Self::String(units) => {
                 use std::fmt::Write;
@@ -127,6 +136,7 @@ impl V {
     pub(super) fn truth(&self) -> bool {
         match self {
             Self::Bool(b) => *b,
+            Self::Big(n) => **n != ibig::IBig::from(0),
             Self::Number(n) => *n != 0.0 && !n.is_nan(),
             Self::String(s) => !s.is_empty(),
             Self::Object(_) => true,
@@ -167,11 +177,19 @@ impl V {
                     _ => text.parse().unwrap_or(f64::NAN),
                 }
             }
+            Self::Big(_) => return Err(Fault::error("TypeError: BigInt to Number")),
             Self::Object(_) => return Err(Fault::Unsupported("object coercion")),
             _ => return Err(Fault::Internal),
         })
     }
     pub(super) fn unary(&self, op: &str) -> Js<V> {
+        if let Self::Big(n) = self {
+            match op {
+                "-" => return Ok(V::big(-&**n)),
+                "~" => return Ok(V::big(!&**n)),
+                _ => {}
+            }
+        }
         Ok(match op {
             "!" => V::Bool(!self.truth()),
             "+" => V::Number(self.number()?),
@@ -240,8 +258,29 @@ impl Runtime {
         Ok(V::String(result.into()))
     }
     pub(super) fn binary(&mut self, op: &str, a: &V, b: &V) -> Js<V> {
+        if op == "in" {
+            return Ok(V::Bool(
+                self.lookup(b.key()?, &a.property_key()?)?.is_some(),
+            ));
+        }
+        if op == "instanceof" {
+            if !self.callable(b) {
+                return Err(Fault::error("TypeError: Not callable"));
+            }
+            let V::Object(k) = a else {
+                return Ok(V::Bool(false));
+            };
+            let proto = self.get(b.key()?, "prototype")?.key()?;
+            return Ok(V::Bool(self.inherits(*k, proto)?));
+        }
         if matches!(op, "===" | "!==") {
             return Ok(V::Bool((a == b) == (op == "===")));
+        }
+        if matches!(a, V::Big(_)) || matches!(b, V::Big(_)) {
+            if op == "+" && (matches!(a, V::String(_)) || matches!(b, V::String(_))) {
+                return self.concat(a, b);
+            }
+            return bigint::binary(op, a, b);
         }
         if matches!(op, "==" | "!=") {
             let equal = if a.nullish() || b.nullish() {
@@ -295,6 +334,11 @@ impl Runtime {
             Constant::Null => V::Null,
             Constant::Boolean(b) => V::Bool(*b),
             Constant::Number(n) => V::Number(*n),
+            Constant::BigInt(raw) => {
+                self.charge_text(raw.len())?;
+                let s = String::from_utf16(raw).map_err(|_| Fault::Internal)?;
+                V::big(bigint::parse(&s.trim_end_matches('n').replace('_', ""))?)
+            }
             Constant::Property(s) | Constant::Label(s) => {
                 self.charge_text(s.len())?;
                 V::text(s)

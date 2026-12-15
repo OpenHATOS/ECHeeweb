@@ -58,6 +58,17 @@ pub(super) struct Arena<T: Trace> {
 }
 
 impl<T: Trace> Arena<T> {
+    pub(super) fn capacity(&self) -> usize {
+        self.limit
+    }
+
+    // The fixed realm intrinsics are permanent roots. Reserve their exact
+    // cost separately from the script's allocation budget.
+    pub(super) fn intrinsic(&mut self, value: T) -> Option<Key> {
+        self.limit = self.limit.saturating_add(1);
+        self.alloc(value)
+    }
+
     /// Create an empty arena that holds at most `limit` live objects.
     pub(super) fn new(limit: usize) -> Self {
         let id = NEXT_ARENA.fetch_add(1, Ordering::Relaxed);

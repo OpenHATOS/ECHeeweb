@@ -1,0 +1,466 @@
+//! ArrayBuffer storage belongs to a traced object. Views keep a heap key,
+//! never a borrowed slice that can outlive a resize or a collection.
+use super::*;
+use buffer::{Element, Numeric};
+use builtin::arg;
+use object::Kind;
+
+#[derive(Debug)]
+pub(super) struct Storage {
+    bytes: Vec<u8>,
+    maximum: Option<usize>,
+    shared: bool,
+    detached: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub(super) struct View {
+    pub buffer: Key,
+    start: usize,
+    bytes: Option<usize>,
+    pub element: Option<Element>,
+}
+impl View {
+    fn width(self) -> usize {
+        self.element.map_or(1, Element::width)
+    }
+    fn span(self, store: &Storage) -> Option<usize> {
+        if store.detached {
+            return None;
+        }
+        let available = store.bytes.len().checked_sub(self.start)?;
+        match self.bytes {
+            Some(n) => (n <= available).then_some(n),
+            None => Some(available - available % self.width()),
+        }
+    }
+}
+
+fn range() -> Fault {
+    Fault::error("RangeError: Invalid buffer offset or length")
+}
+fn incompatible() -> Fault {
+    Fault::error("TypeError: Incompatible or detached buffer")
+}
+fn index(v: &V) -> Js<usize> {
+    let n = v.number()?.trunc();
+    if n < 0. || n > 9007199254740991. {
+        return Err(range());
+    }
+    Ok(n as usize)
+}
+fn relative(v: &V, len: usize) -> Js<usize> {
+    let n = v.number()?.trunc();
+    Ok(if n < 0. {
+        len.saturating_sub((-n) as usize)
+    } else {
+        (n as usize).min(len)
+    })
+}
+
+pub(super) fn element(s: &str) -> Option<Element> {
+    use Element::*;
+    Some(match s.strip_suffix("Array").unwrap_or(s) {
+        "Int8" => Int8,
+        "Uint8" => Uint8,
+        "Uint8Clamped" => Uint8Clamped,
+        "Int16" => Int16,
+        "Uint16" => Uint16,
+        "Int32" => Int32,
+        "Uint32" => Uint32,
+        "Float16" => Float16,
+        "Float32" => Float32,
+        "Float64" => Float64,
+        "BigInt64" => BigInt64,
+        "BigUint64" => BigUint64,
+        _ => return None,
+    })
+}
+fn numeric(element: Element, v: &V) -> Js<Numeric> {
+    if matches!(element, Element::BigInt64 | Element::BigUint64) {
+        let bits = bigint::truncate(v.to_big(false)?, 64, false)?;
+        return Ok(Numeric::BigUint(
+            u64::try_from(bits).map_err(|_| Fault::Internal)?,
+        ));
+    }
+    Ok(Numeric::Number(v.number()?))
+}
+impl From<Numeric> for V {
+    fn from(n: Numeric) -> Self {
+        match n {
+            Numeric::Number(x) => V::Number(x),
+            Numeric::BigInt(x) => V::big(x.into()),
+            Numeric::BigUint(x) => V::big(x.into()),
+        }
+    }
+}
+impl Runtime {
+    fn storage(&self, key: Key) -> Js<&Storage> {
+        let Kind::Storage(s) = &self.object(key)?.kind else {
+            return Err(incompatible());
+        };
+        Ok(s)
+    }
+    fn storage_mut(&mut self, key: Key) -> Js<&mut Storage> {
+        let Kind::Storage(s) = &mut self.object_mut(key)?.kind else {
+            return Err(incompatible());
+        };
+        Ok(s)
+    }
+    fn view(&self, key: Key) -> Js<View> {
+        let Kind::View(v) = self.object(key)?.kind else {
+            return Err(incompatible());
+        };
+        Ok(v)
+    }
+    fn reserve_bytes(&mut self, n: usize) -> Js<()> {
+        if n > self
+            .limits
+            .buffer_bytes
+            .saturating_sub(self.stats.buffer_bytes)
+        {
+            return Err(Fault::Limit("buffer bytes"));
+        }
+        self.stats.buffer_bytes += n;
+        Ok(())
+    }
+    fn allocate_buffer(&mut self, len: usize, maximum: Option<usize>, shared: bool) -> Js<Key> {
+        if maximum.is_some_and(|max| max < len) {
+            return Err(range());
+        }
+        self.reserve_bytes(len)?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(len)
+            .map_err(|_| Fault::Limit("buffer allocation"))?;
+        bytes.resize(len, 0);
+        let proto = self.intrinsic(if shared {
+            "SharedArrayBuffer.prototype"
+        } else {
+            "ArrayBuffer.prototype"
+        })?;
+        self.alloc(Cell::Object(JsObject::new(
+            Some(proto),
+            Kind::Storage(Storage {
+                bytes,
+                maximum,
+                shared,
+                detached: false,
+            }),
+        )))
+    }
+    fn attach(&mut self, id: &str, buffer: Key, start: usize, count: Option<usize>) -> Js<Key> {
+        let element = element(id);
+        let width = element.map_or(1, Element::width);
+        let s = self.storage(buffer)?;
+        if s.detached {
+            return Err(incompatible());
+        }
+        let remaining = s.bytes.len().checked_sub(start).ok_or_else(range)?;
+        if !start.is_multiple_of(width) {
+            return Err(range());
+        }
+        let bytes = match count {
+            Some(n) => Some(
+                n.checked_mul(width)
+                    .filter(|&n| n <= remaining)
+                    .ok_or_else(range)?,
+            ),
+            None if s.maximum.is_some() => None,
+            None if remaining.is_multiple_of(width) => Some(remaining),
+            _ => return Err(range()),
+        };
+        let proto = self.intrinsic(&format!("{id}.prototype"))?;
+        self.alloc(Cell::Object(JsObject::new(
+            Some(proto),
+            Kind::View(View {
+                buffer,
+                start,
+                bytes,
+                element,
+            }),
+        )))
+    }
+    pub(super) fn view_read(&self, k: Key, name: &str) -> Js<Option<V>> {
+        match &self.object(k)?.kind {
+            Kind::Storage(s) => Ok(match name {
+                "byteLength" => Some(V::Number(s.bytes.len() as f64)),
+                "maxByteLength" => Some(V::Number(if s.detached {
+                    0.0
+                } else {
+                    s.maximum.unwrap_or(s.bytes.len()) as f64
+                })),
+                "resizable" if !s.shared => Some(V::Bool(s.maximum.is_some())),
+                "growable" if s.shared => Some(V::Bool(s.maximum.is_some())),
+                "detached" if !s.shared => Some(V::Bool(s.detached)),
+                _ => None,
+            }),
+            Kind::View(v) => {
+                let store = self.storage(v.buffer)?;
+                let size = v.span(store);
+                if name == "buffer" {
+                    return Ok(Some(V::Object(v.buffer)));
+                }
+                if v.element.is_none()
+                    && size.is_none()
+                    && matches!(name, "byteLength" | "byteOffset")
+                {
+                    return Err(incompatible());
+                }
+                let bytes = size.unwrap_or(0);
+                Ok(match name {
+                    "length" if v.element.is_some() => Some(V::Number((bytes / v.width()) as f64)),
+                    "byteLength" => Some(V::Number(bytes as f64)),
+                    "byteOffset" => {
+                        Some(V::Number(if size.is_some() { v.start as f64 } else { 0. }))
+                    }
+                    _ => {
+                        if let (Some(e), Some(i)) = (v.element, object::index(name)) {
+                            let i = i as usize;
+                            Some(if i >= bytes / e.width() {
+                                V::Undefined
+                            } else {
+                                e.read(&store.bytes, v.start + i * e.width(), true)
+                                    .ok_or(Fault::Internal)?
+                                    .into()
+                            })
+                        } else {
+                            None
+                        }
+                    }
+                })
+            }
+            _ => Ok(None),
+        }
+    }
+    pub(super) fn view_write(&mut self, v: View, i: usize, value: &V) -> Js<bool> {
+        let e = v.element.ok_or_else(incompatible)?;
+        let n = numeric(e, value)?;
+        let s = self.storage_mut(v.buffer)?;
+        if i >= v.span(s).unwrap_or(0) / e.width() {
+            return Ok(false);
+        }
+        e.write(&mut s.bytes, v.start + i * e.width(), true, n)
+            .ok_or(Fault::Internal)?;
+        Ok(true)
+    }
+    fn construct_view(&mut self, id: &str, args: &[V]) -> Js<V> {
+        let first = arg(args, 0);
+        if let V::Object(k) = first
+            && matches!(
+                self.heap.get(k),
+                Some(Cell::Object(JsObject {
+                    kind: Kind::Storage(_),
+                    ..
+                }))
+            )
+        {
+            let start = index(&arg(args, 1))?;
+            let count = args
+                .get(2)
+                .filter(|v| **v != V::Undefined)
+                .map(index)
+                .transpose()?;
+            return self.attach(id, k, start, count).map(V::Object);
+        }
+        let e = element(id).ok_or_else(incompatible)?;
+        let values = if let V::Object(key) = first {
+            Some(self.list(key)?)
+        } else {
+            None
+        };
+        let len = match &values {
+            Some(items) => items.len(),
+            None => index(&first)?,
+        };
+        let bytes = len.checked_mul(e.width()).ok_or_else(range)?;
+        let buffer = self.allocate_buffer(bytes, None, false)?;
+        let key = self.attach(id, buffer, 0, Some(len))?;
+        if let Some(items) = values {
+            let v = self.view(key)?;
+            for (i, item) in items.iter().enumerate() {
+                self.tick()?;
+                self.view_write(v, i, item)?;
+            }
+        }
+        Ok(V::Object(key))
+    }
+    fn data_view(&mut self, key: Key, method: &str, args: &[V]) -> Js<V> {
+        let view = self.view(key)?;
+        if view.element.is_some() {
+            return Err(incompatible());
+        }
+        let write = method.starts_with("set");
+        let e = element(method.get(3..).ok_or(Fault::Internal)?).ok_or(Fault::Internal)?;
+        let offset = index(&arg(args, 0))?;
+        let little = arg(args, if write { 2 } else { 1 }).truth();
+        let s = self.storage_mut(view.buffer)?;
+        let size = view.span(s).ok_or_else(incompatible)?;
+        if offset.checked_add(e.width()).is_none_or(|n| n > size) {
+            return Err(range());
+        }
+        let address = view.start + offset;
+        if write {
+            e.write(&mut s.bytes, address, little, numeric(e, &arg(args, 1))?)
+                .ok_or_else(range)?;
+            Ok(V::Undefined)
+        } else {
+            Ok(e.read(&s.bytes, address, little).ok_or_else(range)?.into())
+        }
+    }
+    pub(super) fn buffer_builtin(
+        &mut self,
+        id: &str,
+        this: V,
+        args: &[V],
+        construct: bool,
+    ) -> Js<V> {
+        let first = arg(args, 0);
+        let second = arg(args, 1);
+        if id == "ArrayBuffer.isView" {
+            return Ok(V::Bool(
+                matches!(first,V::Object(k) if self.object(k).is_ok_and(|o|matches!(o.kind,Kind::View(_)))),
+            ));
+        }
+        let Some((class, method)) = id.split_once(".prototype.") else {
+            if !construct {
+                return Err(Fault::error("TypeError: Constructor requires new"));
+            }
+            if matches!(id, "ArrayBuffer" | "SharedArrayBuffer") {
+                let initial = index(&first)?;
+                let maximum = if let V::Object(options) = second {
+                    let max = self.get(options, "maxByteLength")?;
+                    if max == V::Undefined {
+                        None
+                    } else {
+                        Some(index(&max)?)
+                    }
+                } else {
+                    None
+                };
+                return Ok(V::Object(self.allocate_buffer(
+                    initial,
+                    maximum,
+                    id == "SharedArrayBuffer",
+                )?));
+            }
+            return self.construct_view(id, args);
+        };
+        let key = this.key()?;
+        if class == "DataView" {
+            return self.data_view(key, method, args);
+        }
+        if class == "TypedArray" {
+            let view = self.view(key)?;
+            let e = view.element.ok_or_else(incompatible)?;
+            let count = view
+                .span(self.storage(view.buffer)?)
+                .ok_or_else(incompatible)?
+                / e.width();
+            return match method {
+                "set" => {
+                    let start = index(&second)?;
+                    let values = self.list(first.key()?)?;
+                    if start > count || values.len() > count - start {
+                        return Err(range());
+                    }
+                    for (i, v) in values.iter().enumerate() {
+                        self.tick()?;
+                        self.view_write(view, start + i, v)?;
+                    }
+                    Ok(V::Undefined)
+                }
+                "subarray" | "slice" => {
+                    let start = relative(&first, count)?;
+                    let end = if second == V::Undefined {
+                        count
+                    } else {
+                        relative(&second, count)?
+                    };
+                    let len = end.saturating_sub(start);
+                    let name = format!("{e:?}Array");
+                    let offset = view.start + start * e.width();
+                    let dest = if method == "subarray" {
+                        let n = if second == V::Undefined && view.bytes.is_none() {
+                            None
+                        } else {
+                            Some(len)
+                        };
+                        self.attach(&name, view.buffer, offset, n)?
+                    } else {
+                        let bytes = len * e.width();
+                        let store = self.allocate_buffer(bytes, None, false)?;
+                        let copy =
+                            self.storage(view.buffer)?.bytes[offset..offset + bytes].to_vec();
+                        self.storage_mut(store)?.bytes.copy_from_slice(&copy);
+                        self.attach(&name, store, 0, Some(len))?
+                    };
+                    Ok(V::Object(dest))
+                }
+                "at" => {
+                    let n = first.number()?.trunc() as i64;
+                    let i = if n < 0 { count as i64 + n } else { n };
+                    if i < 0 || i as usize >= count {
+                        Ok(V::Undefined)
+                    } else {
+                        self.get(key, &i.to_string())
+                    }
+                }
+                _ => Err(Fault::Unsupported("typed array method")),
+            };
+        }
+        let store = self.storage(key)?;
+        if store.detached || store.shared != (class == "SharedArrayBuffer") {
+            return Err(incompatible());
+        }
+        let old = store.bytes.len();
+        let shared = store.shared;
+        match method {
+            "grow" | "resize" => {
+                let n = index(&first)?;
+                if n > store.maximum.ok_or_else(incompatible)? || (shared && n < old) {
+                    return Err(range());
+                }
+                self.reserve_bytes(n.saturating_sub(old))?;
+                let bytes = &mut self.storage_mut(key)?.bytes;
+                bytes
+                    .try_reserve(n.saturating_sub(old))
+                    .map_err(|_| Fault::Limit("buffer growth"))?;
+                bytes.resize(n, 0);
+                Ok(V::Undefined)
+            }
+            "slice" => {
+                let start = relative(&first, old)?;
+                let end = if second == V::Undefined {
+                    old
+                } else {
+                    relative(&second, old)?
+                };
+                let len = end.saturating_sub(start);
+                let out = self.allocate_buffer(len, None, shared)?;
+                let copy = self.storage(key)?.bytes[start..start + len].to_vec();
+                self.storage_mut(out)?.bytes.copy_from_slice(&copy);
+                Ok(V::Object(out))
+            }
+            "transfer" | "transferToFixedLength" => {
+                let n = if first == V::Undefined {
+                    old
+                } else {
+                    index(&first)?
+                };
+                let max = if method == "transfer" {
+                    store.maximum
+                } else {
+                    None
+                };
+                let out = self.allocate_buffer(n, max, false)?;
+                let source = self.storage_mut(key)?;
+                source.detached = true;
+                let bytes = std::mem::take(&mut source.bytes);
+                let len = old.min(n);
+                self.storage_mut(out)?.bytes[..len].copy_from_slice(&bytes[..len]);
+                Ok(V::Object(out))
+            }
+            _ => Err(Fault::Internal),
+        }
+    }
+}

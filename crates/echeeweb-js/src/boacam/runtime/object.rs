@@ -1,0 +1,317 @@
+//! Ordinary objects, property descriptors and prototype traversal.
+use super::*;
+
+#[derive(Debug)]
+pub(super) enum Kind {
+    Ordinary,
+    Array,
+    Storage(views::Storage),
+    View(views::View),
+    Builtin(&'static str),
+    Boxed(V),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Property {
+    pub value: V,
+    pub access: Option<(V, V)>,
+    pub writable: bool,
+    pub enumerable: bool,
+    pub configurable: bool,
+}
+
+impl Property {
+    pub fn data(value: V) -> Self {
+        Self {
+            value,
+            access: None,
+            writable: true,
+            enumerable: true,
+            configurable: true,
+        }
+    }
+    pub fn hidden(value: V) -> Self {
+        Self {
+            enumerable: false,
+            ..Self::data(value)
+        }
+    }
+    pub fn fixed(value: V) -> Self {
+        Self {
+            writable: false,
+            configurable: false,
+            ..Self::hidden(value)
+        }
+    }
+    pub fn accessor(get: V, set: V) -> Self {
+        Self {
+            access: Some((get, set)),
+            writable: false,
+            ..Self::data(V::Undefined)
+        }
+    }
+    pub fn compatible(&self, new: &Self) -> bool {
+        if self.configurable {
+            return true;
+        }
+        if new.configurable || new.enumerable != self.enumerable {
+            return false;
+        }
+        match (&self.access, &new.access) {
+            (Some((a, b)), Some((x, y))) => a == x && b == y,
+            (None, None) => self.writable || (!new.writable && same(&self.value, &new.value)),
+            _ => false,
+        }
+    }
+}
+
+pub(super) fn same(a: &V, b: &V) -> bool {
+    match (a, b) {
+        (V::Number(x), V::Number(y)) => x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan()),
+        _ => a == b,
+    }
+}
+
+pub(super) fn index(name: &str) -> Option<u32> {
+    if name.starts_with('+') || name.len() > 1 && name.starts_with('0') {
+        return None;
+    }
+    name.parse::<u32>().ok().filter(|n| *n != u32::MAX)
+}
+
+pub(super) struct Object {
+    pub kind: Kind,
+    pub proto: Option<Key>,
+    pub extensible: bool,
+    pub fields: HashMap<Rc<str>, Property>,
+    order: Vec<Rc<str>>,
+}
+
+impl Object {
+    pub fn new(proto: Option<Key>, kind: Kind) -> Self {
+        let mut obj = Self {
+            kind,
+            proto,
+            extensible: true,
+            fields: HashMap::new(),
+            order: Vec::new(),
+        };
+        if matches!(obj.kind, Kind::Array) {
+            obj.insert(
+                "length".into(),
+                Property {
+                    writable: true,
+                    ..Property::fixed(V::Number(0.))
+                },
+            );
+        }
+        obj
+    }
+    pub fn insert(&mut self, name: Rc<str>, desc: Property) {
+        if !self.fields.contains_key(&name) {
+            self.order.push(name.clone());
+        }
+        self.fields.insert(name, desc);
+    }
+    pub fn delete(&mut self, name: &str) -> bool {
+        if self.fields.get(name).is_some_and(|p| !p.configurable) {
+            return false;
+        }
+        if self.fields.remove(name).is_some() {
+            self.order.retain(|n| &**n != name);
+        }
+        true
+    }
+    pub fn keys(&self) -> Vec<Rc<str>> {
+        let mut keys = self.order.clone();
+        // Stable sort preserves insertion order for the non-index keys.
+        keys.sort_by_key(|k| index(k).unwrap_or(u32::MAX));
+        keys
+    }
+}
+
+impl Trace for Object {
+    fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        if let Some(proto) = self.proto {
+            visit(proto)
+        }
+        if let Kind::View(v) = self.kind {
+            visit(v.buffer)
+        }
+        if let Kind::Boxed(v) = &self.kind {
+            v.trace(visit)
+        }
+        for p in self.fields.values() {
+            p.value.trace(visit);
+            if let Some((get, set)) = &p.access {
+                get.trace(visit);
+                set.trace(visit)
+            }
+        }
+    }
+}
+
+impl Runtime {
+    pub(super) fn object(&self, k: Key) -> Js<&Object> {
+        match self.heap.get(k) {
+            Some(Cell::Object(o) | Cell::Function { properties: o, .. } | Cell::Native(_, o)) => {
+                Ok(o)
+            }
+            _ => Err(Fault::error("TypeError: Expected an object")),
+        }
+    }
+    pub(super) fn object_mut(&mut self, k: Key) -> Js<&mut Object> {
+        match self.heap.get_mut(k) {
+            Some(Cell::Object(o) | Cell::Function { properties: o, .. } | Cell::Native(_, o)) => {
+                Ok(o)
+            }
+            _ => Err(Fault::error("TypeError: Expected an object")),
+        }
+    }
+    pub(super) fn ordinary(&mut self, proto: Option<Key>) -> Js<Key> {
+        self.alloc(Cell::Object(Object::new(proto, Kind::Ordinary)))
+    }
+    pub(super) fn plain(&mut self) -> Js<Key> {
+        self.ordinary(Some(self.intrinsic("Object.prototype")?))
+    }
+    pub(super) fn array(&mut self) -> Js<Key> {
+        self.alloc(Cell::Object(Object::new(
+            Some(self.intrinsic("Array.prototype")?),
+            Kind::Array,
+        )))
+    }
+    pub(super) fn array_of(&mut self, items: impl IntoIterator<Item = V>) -> Js<V> {
+        let k = self.array()?;
+        for (i, v) in items.into_iter().enumerate() {
+            self.property(k, i.to_string().into(), v)?;
+        }
+        Ok(V::Object(k))
+    }
+    pub(super) fn callable(&self, value: &V) -> bool {
+        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_),..}))))
+    }
+    pub(super) fn lookup(&mut self, k: Key, name: &str) -> Js<Option<Property>> {
+        let mut cursor = Some(k);
+        while let Some(owner) = cursor {
+            self.tick()?;
+            let o = self.object(owner)?;
+            if let Some(p) = o.fields.get(name) {
+                return Ok(Some(p.clone()));
+            }
+            cursor = o.proto;
+        }
+        Ok(None)
+    }
+    pub(super) fn get(&mut self, k: Key, name: &str) -> Js<V> {
+        if k == self.global {
+            return Ok(self
+                .environment(k)?
+                .slots
+                .get(name)
+                .map(|s| s.value.clone())
+                .unwrap_or(V::Undefined));
+        }
+        if let Some(value) = self.view_read(k, name)? {
+            return Ok(value);
+        }
+        let Some(p) = self.lookup(k, name)? else {
+            return Ok(V::Undefined);
+        };
+        match p.access {
+            None => Ok(p.value),
+            Some((V::Undefined, _)) => Ok(V::Undefined),
+            Some((getter, _)) => self.invoke(getter, V::Object(k), &[], false),
+        }
+    }
+    pub(super) fn set(&mut self, k: Key, name: Rc<str>, value: V) -> Js<bool> {
+        if let Kind::View(v) = self.object(k)?.kind
+            && v.element.is_some()
+            && let Some(i) = index(&name)
+        {
+            self.view_write(v, i as usize, &value)?;
+            return Ok(true);
+        }
+        if self.view_read(k, &name)?.is_some() {
+            return Ok(false);
+        }
+        if let Some(mut p) = self.lookup(k, &name)? {
+            if let Some((_, set)) = p.access {
+                if set == V::Undefined {
+                    return Ok(false);
+                }
+                self.invoke(set, V::Object(k), &[value], false)?;
+                return Ok(true);
+            }
+            if !p.writable {
+                return Ok(false);
+            }
+            if self.object(k)?.fields.contains_key(&name) {
+                p.value = value;
+                return self.define_own(k, name, p);
+            }
+        }
+        self.define_own(k, name, Property::data(value))
+    }
+    pub(super) fn property(&mut self, k: Key, name: Rc<str>, value: V) -> Js<()> {
+        if !self.define_own(k, name, Property::data(value))? {
+            return Err(Fault::error("TypeError: Cannot create property"));
+        }
+        Ok(())
+    }
+    pub(super) fn define_own(&mut self, k: Key, name: Rc<str>, mut desc: Property) -> Js<bool> {
+        let o = self.object(k)?;
+        let previous = o.fields.get(&name);
+        if previous.map_or(!o.extensible, |p| !p.compatible(&desc)) {
+            return Ok(false);
+        }
+        let fresh = previous.is_none();
+        let mut grow = None;
+        if matches!(o.kind, Kind::Array) {
+            let length = o.fields.get("length").ok_or(Fault::Internal)?;
+            let old = length.value.number()? as u32;
+            if &*name == "length" {
+                let size = desc.value.number()?;
+                let n = size as u32;
+                if n as f64 != size {
+                    return Err(Fault::error("RangeError: Invalid array length"));
+                }
+                desc.value = V::Number(n as f64);
+                if n < old {
+                    let blocked = o
+                        .fields
+                        .iter()
+                        .filter(|(_, p)| !p.configurable)
+                        .filter_map(|(key, _)| index(key))
+                        .filter(|i| *i >= n)
+                        .max();
+                    let keep = blocked.map_or(n, |i| i + 1);
+                    let o = self.object_mut(k)?;
+                    o.order.retain(|key| index(key).is_none_or(|i| i < keep));
+                    o.fields
+                        .retain(|key, _| index(key).is_none_or(|i| i < keep));
+                    if blocked.is_some() {
+                        desc.value = V::Number(keep as f64);
+                        o.insert(name, desc);
+                        return Ok(false);
+                    }
+                }
+            } else if let Some(i) = index(&name)
+                && i >= old
+            {
+                if !length.writable {
+                    return Ok(false);
+                }
+                grow = Some(i + 1);
+            }
+        }
+        if fresh {
+            self.charge_slot(&name)?
+        }
+        let obj = self.object_mut(k)?;
+        obj.insert(name, desc);
+        if let Some(n) = grow {
+            obj.fields.get_mut("length").ok_or(Fault::Internal)?.value = V::Number(n as f64);
+        }
+        Ok(true)
+    }
+}

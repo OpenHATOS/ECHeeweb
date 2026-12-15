@@ -624,7 +624,10 @@ Set `Limits::stress_gc` to collect before each interpreter step.
 | Active block frames | 2,048 |
 | Operand values | 65,536 |
 | Iterations per loop | 10,000 |
-| Live heap cells | 16,384 |
+| Live heap cells, except the fixed built-in objects | 16,384 |
+| Nested calls through built-ins and accessors | 12 |
+| Buffer allocations per realm, including growth | 16 MiB |
+| BigInt magnitude | 262,144 bits |
 | Root handles | 4,096 |
 | Text units per realm | 4,194,304 |
 | Binding and property slots per realm | 131,072 |
@@ -637,8 +640,29 @@ These limits do not set a memory limit for the browser process.
 
 The interpreter supports ordinary parameters, closures, data properties, loops and exception handlers.
 The object model and built-ins are incomplete.
-For example, destructuring, classes, BigInt, regular expressions, async calls and modules are unavailable.
+For example, destructuring, classes, regular expressions, async calls and modules are unavailable.
 The interpreter does not send unsupported scripts to Boa.
+
+#### Check object and built-in behavior
+
+Use the test names below with `cargo test --locked -p echeeweb-js`.
+Each script runs with normal collection and stress collection.
+The table lists the scope of the checks. A pass does not prove support for the complete built-in.
+
+| API | Test name | Checks |
+| --- | --- | --- |
+| `Object`, `Reflect` | `descriptors_prototypes_and_reflection` | Descriptor flags, accessors, inheritance, key order, freeze and seal |
+| `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |
+| `Array` | `descriptors_prototypes_and_reflection` | Length changes, holes and index order |
+| `BigInt` | `bigint_semantics` | Arithmetic, conversions, signed and unsigned truncation, errors |
+| `ArrayBuffer`, `DataView`, typed arrays | `typed_arrays_and_data_views` | Byte order, alignment, shared storage, copies, overlap and bounds |
+| Resizable and shared buffers | `buffer_growth_detachment_and_limits` | Growth, transfer, view lengths and the byte limit |
+
+A subarray shares the storage of its source. A slice has a separate copy.
+The collector keeps the buffer alive while a live view refers to it.
+The byte limit counts new allocations and growth. A shrink does not restore this budget.
+The monitor includes the fixed built-in objects in its live cell count.
+A limit error can occur after a script changes state. Use a new realm before a retry.
 
 ### Check a local d8 build
 
