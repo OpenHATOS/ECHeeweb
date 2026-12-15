@@ -8,6 +8,8 @@ mod collections;
 mod control;
 mod errors;
 use errors::NativeError;
+mod date;
+mod math;
 mod object;
 mod proxy;
 mod reflect;
@@ -213,6 +215,7 @@ pub struct Runtime {
     global: Key,
     lexical: Key,
     natives: Vec<Native>,
+    random: std::hash::RandomState,
     started: Instant,
     next_collection: usize,
     calls: usize,
@@ -257,6 +260,7 @@ impl Runtime {
             monitor: Monitor::default(),
             stats: Stats::default(),
             natives: Vec::new(),
+            random: std::hash::RandomState::new(),
             started: Instant::now(),
             next_collection: 64,
             calls: 0,

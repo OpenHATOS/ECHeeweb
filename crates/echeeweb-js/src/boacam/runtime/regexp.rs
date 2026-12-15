@@ -1,6 +1,7 @@
 //! RegExp objects preserve their original UTF-16 pattern independently of
 //! the escaped source text exposed by the prototype getter.
 mod matcher;
+mod substitution;
 use super::*;
 use builtin::arg;
 use oxc_allocator::Allocator;
@@ -95,7 +96,22 @@ impl Runtime {
         )
     }
 
+    // Constructor input is dynamic and can be much larger than a script.
+    // Bound each syntax tree and account for each parse, including repeated
+    // sticky execution during split.
+    fn charge_pattern(&mut self, len: usize) -> Js<()> {
+        self.interrupt()?;
+        if len > self.limits.operands {
+            return Err(Fault::Limit("regular expression size"));
+        }
+        if len > self.limits.instructions.saturating_sub(self.stats.steps) {
+            return Err(Fault::Limit("instructions"));
+        }
+        self.stats.steps += len;
+        Ok(())
+    }
     fn new_regexp(&mut self, raw: Rc<[u16]>, flags: String, proto: Key) -> Js<V> {
+        self.charge_pattern(raw.len())?;
         self.charge_text(raw.len() + flags.len())?;
         // Limit parser recursion independently of the VM's call depth. Count
         // potential group and class starts conservatively, even in escapes.
@@ -188,6 +204,9 @@ impl Runtime {
         args: &[V],
         new: Option<Key>,
     ) -> Js<V> {
+        if id == "RegExp.species" {
+            return Ok(this);
+        }
         if id == "RegExp" {
             return self.regexp_constructor(args, new);
         }
@@ -195,6 +214,14 @@ impl Runtime {
         let name = id
             .strip_prefix("RegExp.prototype.")
             .ok_or(Fault::Internal)?;
+        if matches!(name, "replace" | "split") {
+            let input = self.units(arg(args, 0))?;
+            return if name == "replace" {
+                self.regexp_replace(key, input, arg(args, 1))
+            } else {
+                self.regexp_split(key, input, arg(args, 1))
+            };
+        }
         if matches!(name, "match" | "search") {
             let input = self.units(arg(args, 0))?;
             return self.regexp_symbol(key, input, name);
@@ -343,8 +370,7 @@ impl Runtime {
 impl Runtime {
     pub(super) fn string_regexp(&mut self, name: &str, this: V, pattern: V) -> Js<V> {
         let field = self.symbols.well_known(name)?.symbol_name();
-        if !pattern.nullish() {
-            let object = self.box_value(pattern.clone())?;
+        if let V::Object(object) = pattern {
             let hook = self.get(object, &field)?;
             if !hook.nullish() {
                 return self.invoke(hook, pattern, &[this], false);
@@ -403,10 +429,7 @@ impl Runtime {
             let first = self.get(result.key()?, "0")?;
             let text = self.units(first)?;
             if text.is_empty() {
-                let last = self.get(key, "lastIndex")?;
-                let offset = self.primitive(last, "number")?.number()? as usize;
-                let step = matcher::point(&input, offset, unicode).map_or(1, |(_, n)| n);
-                self.write_last_index(key, offset.saturating_add(step))?;
+                self.advance_empty(key, &input, unicode)?;
             }
             self.property(array, count.to_string().into(), V::String(text))?;
             count += 1;

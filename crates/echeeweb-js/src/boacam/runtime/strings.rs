@@ -63,11 +63,11 @@ impl Runtime {
         };
         Ok(s)
     }
-    fn copied(&mut self, s: &[u16]) -> Js<V> {
+    pub(super) fn copied(&mut self, s: &[u16]) -> Js<V> {
         self.charge_text(s.len())?;
         Ok(V::String(s.into()))
     }
-    fn append_units(&mut self, out: &mut Vec<u16>, s: &[u16]) -> Js<()> {
+    pub(super) fn append_units(&mut self, out: &mut Vec<u16>, s: &[u16]) -> Js<()> {
         self.charge_text(s.len())?;
         out.extend_from_slice(s);
         Ok(())
@@ -183,9 +183,6 @@ impl Runtime {
             let hook = self.get(*k, &self.symbols.well_known(symbol)?.symbol_name())?;
             if !hook.nullish() {
                 return self.invoke(hook, V::Object(*k), &[this, arg(args, 1)], false);
-            }
-            if matches!(self.object(*k)?.kind, ObjectKind::RegExp(_)) {
-                return Err(Fault::Unsupported("regular expression string operation"));
             }
         }
         let input = self.units(this)?;

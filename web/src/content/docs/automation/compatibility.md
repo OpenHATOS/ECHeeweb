@@ -598,9 +598,12 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-This check runs 191 scripts in the same four modes as the interpreter check.
+This check runs 360 scripts with normal and stress collection.
+It uses strict and non-strict mode unless the script specifies one mode.
+Two replacement scripts each specify one mode.
+The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 It loads the original `compareArray.js` and `proxyTrapsHelper.js` files when a script specifies them.
-The 764 runs check selected operations on strings, regular expressions, arrays, collections, symbols, objects, proxies, errors, BigInt and buffers.
+The 1,436 runs check selected operations on dates, Math functions, strings, regular expressions, arrays, collections, symbols, objects, proxies, errors, BigInt and buffers.
 Some scripts use `assert.throws` to check the constructor of the exception.
 The path in each row identifies the Test262 case under `test/built-ins`.
 The report includes the text budget and the cumulative use of UTF-16 units.
@@ -667,12 +670,26 @@ Ordinary functions expose `arguments`. Arrow functions use the enclosing binding
 In non-strict functions, updates to parameters and `arguments` indices do not yet propagate to each other.
 Boacam can construct regular expressions and read their source and flags.
 The parser accepts at most 32 opening parentheses and brackets in total, including escaped characters.
-Use `exec`, `test`, `String.prototype.match` and `String.prototype.search` with supported patterns.
+Use `exec`, `test`, `match`, `search`, `replace`, `replaceAll` and `split` with supported patterns.
+Replacement templates can refer to numbered and named captures.
 The matcher counts steps against the script budget.
-The operand limit also bounds saved alternatives, captures and pending operations.
-Unicode property escapes, set operations, inline modifiers and regular expression replacement and split remain incomplete.
+The operand limit also bounds the pattern length in UTF-16 units, saved alternatives, captures and pending operations.
+Each parse costs one step per pattern unit.
+Unicode property escapes, set operations, inline modifiers and `matchAll` remain incomplete.
 Destructuring, classes, async calls and modules are unavailable.
 The interpreter does not send unsupported scripts to Boa.
+
+#### Dates and numbers
+
+The experimental interpreter uses UTC for local and UTC date operations.
+`Date.now()` uses the system clock in milliseconds.
+The date parser accepts ISO calendar dates and timestamps with optional offsets.
+It also accepts the UTC and local strings that this interpreter produces for whole seconds.
+The parser does not cover all implementation-specific date formats.
+
+Math functions use Rust floating-point operations.
+`Math.random()` uses a separate keyed hash for each realm. Do not use it for cryptography.
+The fixed Test262 cases do not depend on the current time or a random value.
 
 #### Check object and built-in behavior
 
@@ -689,6 +706,9 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp execution | `regexp_execution`, `regexp_work_limits` | Captures, indices, backreferences, lookaround, sticky and global matches, and work limits |
 | String pattern methods | `regexp_match_and_search` | Custom symbol methods, empty matches, UTF-16 positions and restoration of `lastIndex` |
 | `arguments` | `function_arguments` | Indexed values, length, iteration, arrow functions, parameter shadowing and strict access restrictions |
+| RegExp replacement and split | `regexp_replace_and_split`, `regexp_dynamic_pattern_limits` | Capture templates, callback order, custom constructors, empty matches and quotas |
+| `Date` | `date_calendar_and_time_clip` | UTC calendar, boundary values, offsets, conversions and date changes |
+| `Math` | `math_numbers_and_conversions` | Signed zero, powers, rounding, integer multiplication and conversion order |
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
 | `Error` and native error types | `javascript_error_objects` | Constructor identity, messages, causes, aggregate errors and explicit throw values |
@@ -710,7 +730,7 @@ String indices count UTF-16 code units. The string iterator combines a valid sur
 Normalization and case conversion preserve lone surrogates. The `toWellFormed()` method replaces them with U+FFFD.
 The locked ICU4X 2.4.0 normalization and case data use Unicode 18.0.0 and CLDR 49.0.0.
 Case conversion uses the first requested language tag or the root locale (`und`) by default.
-This test scope excludes full `Intl` support and regular expression matching.
+The Unicode transformation tests do not cover the full `Intl` API or Unicode property escapes in regular expressions.
 
 A subarray shares the storage of its source. A slice has a separate copy.
 The collector keeps the buffer alive while a live view refers to it.

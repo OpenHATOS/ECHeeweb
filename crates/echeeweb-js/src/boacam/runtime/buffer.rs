@@ -180,7 +180,7 @@ fn f32_bits(n: f64) -> u32 {
 /// Converts an `f64` to IEEE 754 binary16 bits with round-to-nearest, ties to
 /// even. The rounding starts from the exact `f64` value. Rounding through
 /// `f32` first would round twice and can give the wrong result.
-fn half_bits(n: f64) -> u16 {
+pub(super) fn half_bits(n: f64) -> u16 {
     if n.is_nan() {
         return HALF_NAN;
     }
@@ -241,7 +241,7 @@ fn round_shift(significand: u64, shift: u32) -> u64 {
 }
 
 /// Converts IEEE 754 binary16 bits to an `f64`. The conversion is exact.
-fn half_to_f64(bits: u16) -> f64 {
+pub(super) fn half_to_f64(bits: u16) -> f64 {
     let negative = bits & 0x8000 != 0;
     let exponent = i32::from((bits >> 10) & 0x1F);
     let fraction = u32::from(bits & 0x3FF);

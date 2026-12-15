@@ -6,6 +6,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
     ("String", "String.prototype", 1),
     ("RegExp", "RegExp.prototype", 2),
+    ("Date", "Date.prototype", 7),
     ("Number", "Number.prototype", 1),
     ("Boolean", "Boolean.prototype", 1),
     ("Error", "Error.prototype", 1),
@@ -43,8 +44,87 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("BigInt64Array", "BigInt64Array.prototype", 3),
     ("BigUint64Array", "BigUint64Array.prototype", 3),
 ];
-const NAMESPACES: &[&str] = &["Reflect"];
+const NAMESPACES: &[&str] = &["Reflect", "Math"];
 const METHODS: &[(&str, usize)] = &[
+    ("Math.abs", 1),
+    ("Math.acos", 1),
+    ("Math.acosh", 1),
+    ("Math.asin", 1),
+    ("Math.asinh", 1),
+    ("Math.atan", 1),
+    ("Math.atanh", 1),
+    ("Math.atan2", 2),
+    ("Math.ceil", 1),
+    ("Math.cbrt", 1),
+    ("Math.clz32", 1),
+    ("Math.cos", 1),
+    ("Math.cosh", 1),
+    ("Math.exp", 1),
+    ("Math.expm1", 1),
+    ("Math.floor", 1),
+    ("Math.fround", 1),
+    ("Math.f16round", 1),
+    ("Math.hypot", 2),
+    ("Math.imul", 2),
+    ("Math.log", 1),
+    ("Math.log1p", 1),
+    ("Math.log2", 1),
+    ("Math.log10", 1),
+    ("Math.max", 2),
+    ("Math.min", 2),
+    ("Math.pow", 2),
+    ("Math.random", 0),
+    ("Math.round", 1),
+    ("Math.sign", 1),
+    ("Math.sin", 1),
+    ("Math.sinh", 1),
+    ("Math.sqrt", 1),
+    ("Math.tan", 1),
+    ("Math.tanh", 1),
+    ("Math.trunc", 1),
+    ("Date.now", 0),
+    ("Date.UTC", 7),
+    ("Date.parse", 1),
+    ("Date.prototype.getTime", 0),
+    ("Date.prototype.valueOf", 0),
+    ("Date.prototype.toISOString", 0),
+    ("Date.prototype.toUTCString", 0),
+    ("Date.prototype.toString", 0),
+    ("Date.prototype.toDateString", 0),
+    ("Date.prototype.toTimeString", 0),
+    ("Date.prototype.getTimezoneOffset", 0),
+    ("Date.prototype.toJSON", 1),
+    ("Date.prototype.setTime", 1),
+    ("Date.prototype.getFullYear", 0),
+    ("Date.prototype.setFullYear", 3),
+    ("Date.prototype.getMonth", 0),
+    ("Date.prototype.setMonth", 2),
+    ("Date.prototype.getDate", 0),
+    ("Date.prototype.setDate", 1),
+    ("Date.prototype.getDay", 0),
+    ("Date.prototype.getHours", 0),
+    ("Date.prototype.setHours", 4),
+    ("Date.prototype.getMinutes", 0),
+    ("Date.prototype.setMinutes", 3),
+    ("Date.prototype.getSeconds", 0),
+    ("Date.prototype.setSeconds", 2),
+    ("Date.prototype.getMilliseconds", 0),
+    ("Date.prototype.setMilliseconds", 1),
+    ("Date.prototype.getUTCFullYear", 0),
+    ("Date.prototype.setUTCFullYear", 3),
+    ("Date.prototype.getUTCMonth", 0),
+    ("Date.prototype.setUTCMonth", 2),
+    ("Date.prototype.getUTCDate", 0),
+    ("Date.prototype.setUTCDate", 1),
+    ("Date.prototype.getUTCDay", 0),
+    ("Date.prototype.getUTCHours", 0),
+    ("Date.prototype.setUTCHours", 4),
+    ("Date.prototype.getUTCMinutes", 0),
+    ("Date.prototype.setUTCMinutes", 3),
+    ("Date.prototype.getUTCSeconds", 0),
+    ("Date.prototype.setUTCSeconds", 2),
+    ("Date.prototype.getUTCMilliseconds", 0),
+    ("Date.prototype.setUTCMilliseconds", 1),
     ("RegExp.prototype.exec", 1),
     ("RegExp.prototype.test", 1),
     ("RegExp.prototype.toString", 0),
@@ -403,6 +483,20 @@ impl Runtime {
             JsObject::new(Some(root), ObjectKind::Ordinary),
         )?;
         self.install_symbols()?;
+        self.install_math()?;
+        let date = self.intrinsic("Date.prototype")?;
+        let symbol = self.symbols.well_known("toPrimitive")?;
+        let func = self.install_function("Date.primitive", "[Symbol.toPrimitive]", 1)?;
+        let target = self.object_mut(date)?;
+        let field: Rc<str> = symbol.symbol_name().into();
+        target.symbols.insert(field.clone(), symbol);
+        target.insert(
+            field,
+            Property {
+                writable: false,
+                ..Property::hidden(V::Object(func))
+            },
+        );
         for &(id, length) in METHODS {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
@@ -427,11 +521,26 @@ impl Runtime {
                 self.object_mut(target)?.insert(name.into(), desc);
             }
         }
-        for (name, id) in [
-            ("match", "RegExp.prototype.match"),
-            ("search", "RegExp.prototype.search"),
+        let constructor = self.intrinsic("RegExp")?;
+        let species = self.symbols.well_known("species")?;
+        let getter = self.install_function("RegExp.species", "get [Symbol.species]", 0)?;
+        let target = self.object_mut(constructor)?;
+        let field: Rc<str> = species.symbol_name().into();
+        target.symbols.insert(field.clone(), species);
+        target.insert(
+            field,
+            Property {
+                enumerable: false,
+                ..Property::accessor(V::Object(getter), V::Undefined)
+            },
+        );
+        for (name, id, arity) in [
+            ("match", "RegExp.prototype.match", 1),
+            ("search", "RegExp.prototype.search", 1),
+            ("replace", "RegExp.prototype.replace", 2),
+            ("split", "RegExp.prototype.split", 2),
         ] {
-            let func = self.install_function(id, &format!("[Symbol.{name}]"), 1)?;
+            let func = self.install_function(id, &format!("[Symbol.{name}]"), arity)?;
             let symbol = self.symbols.well_known(name)?;
             let proto = self.intrinsic("RegExp.prototype")?;
             let target = self.object_mut(proto)?;
@@ -490,6 +599,12 @@ impl Runtime {
         }
         if matches!(id.split('.').next(), Some("String" | "Boolean" | "Number")) {
             return self.primitive_builtin(id, this, args, new_target);
+        }
+        if let Some(method) = id.strip_prefix("Math.") {
+            return self.math_builtin(method, args);
+        }
+        if id.starts_with("Date") {
+            return self.date_builtin(id, this, args, new_target);
         }
         if id.starts_with("RegExp") {
             return self.regexp_builtin(id, this, args, new_target);

@@ -245,6 +245,7 @@ impl Runtime {
                     } else {
                         match self.object(k)?.kind {
                             ObjectKind::RegExp(_) => "RegExp",
+                            ObjectKind::Date(_) => "Date",
                             ObjectKind::Boxed(V::String(_)) => "String",
                             ObjectKind::Boxed(V::Number(_)) => "Number",
                             ObjectKind::Boxed(V::Bool(_)) => "Boolean",

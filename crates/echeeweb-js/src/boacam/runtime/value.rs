@@ -254,7 +254,7 @@ fn radix_number(text: &str, radix: u32) -> f64 {
     (significand as f64) * 2.0_f64.powi((bits - 53) as i32)
 }
 
-fn int32(n: f64) -> i32 {
+pub(super) fn int32(n: f64) -> i32 {
     (n.trunc() % 4294967296.0) as i64 as i32
 }
 
@@ -396,7 +396,7 @@ impl Runtime {
             "/" => x / y,
             "%" => x % y,
             "**" if x.abs() == 1.0 && y.is_infinite() => f64::NAN,
-            "**" => x.powf(y),
+            "**" => math::power(x, y),
             "&" => (i & j) as f64,
             "|" => (i | j) as f64,
             "^" => (i ^ j) as f64,

@@ -413,6 +413,7 @@ pub(super) fn find(
     if start > input.len() {
         return Ok(None);
     }
+    rt.charge_pattern(re.raw.len())?;
     let arena = Allocator::default();
     let text = V::String(re.raw.clone()).display();
     let parsed = LiteralParser::new(&arena, &text, Some(&re.flags), Default::default())

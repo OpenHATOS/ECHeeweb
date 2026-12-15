@@ -1657,3 +1657,162 @@ fn function_arguments() {
         ),
     ])
 }
+
+#[test]
+fn regexp_replace_and_split() {
+    compare(&[
+        (
+            r"'a1b2'.replace(/([a-z])(\d)/g,'$2$1')",
+            ScriptValue::String("1a2b".into()),
+        ),
+        (
+            r"'ab'.replaceAll(/(?:)/g,'-')",
+            ScriptValue::String("-a-b-".into()),
+        ),
+        (
+            r"'abc'.replace(/(b)(z)?/,'$$:$1:$2:$12:$01:$&')",
+            ScriptValue::String("a$:b::b2:b:bc".into()),
+        ),
+        (
+            r"'abc'.replace(/(?<part>b)/,'$<part>!')",
+            ScriptValue::String("ab!c".into()),
+        ),
+        (
+            r"let r=/a/g;'aba'.replace(r,(v,i,s)=>{r.lastIndex=42;return i+s.length})",
+            ScriptValue::String("3b5".into()),
+        ),
+        (
+            r"let r=/(,)/g;r.lastIndex=1;let a='a,b,c'.split(r,4);a.join(':')==='a:,:b:,'&&r.lastIndex===1",
+            Boolean(true),
+        ),
+        (
+            r"'ab'.split(/(?:)/).join(',')",
+            ScriptValue::String("a,b".into()),
+        ),
+        (r"''.split(/(?:)/).length", Number(0.)),
+        (r"'😀x'.split(/(?:)/u).length", Number(2.)),
+        (r"'a,b'.split(/(,)|(x)/)[2]===undefined", Boolean(true)),
+    ]);
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        for s in [
+            r"let log='';let r=/a/g;let e=r.exec;r.exec=function(s){log+='e';return e.call(this,s)};'aa'.replace(r,()=>{log+='r';return ''});log==='eeerr'",
+            r"'aba'.replace(/(?<a>a)/g,(m,a,i,s,g)=>g.a+i)==='a0ba2'",
+            r"Number.prototype[Symbol.replace]=()=>{throw 1};'x3'.replace(3,'y')==='xy'",
+            r"let x=/a/;x[Symbol.replace]=undefined;'/a/'.replace(x,'b')==='b'",
+            r"let y=/b/;y.constructor={[Symbol.species]:function(p,f){return /a/y}};'bac'.split(y).join(',')==='b,c'",
+        ] {
+            assert_eq!(realm.evaluate_script(s).unwrap(), Boolean(true), "{s}")
+        }
+    }
+}
+
+#[test]
+fn date_calendar_and_time_clip() {
+    compare(&[
+        (
+            "new Date(-1).toISOString()",
+            ScriptValue::String("1969-12-31T23:59:59.999Z".into()),
+        ),
+        (
+            "new Date(8640000000000000).toISOString()",
+            ScriptValue::String("+275760-09-13T00:00:00.000Z".into()),
+        ),
+        (
+            "new Date(-8640000000000000).toISOString()",
+            ScriptValue::String("-271821-04-20T00:00:00.000Z".into()),
+        ),
+        ("new Date(8640000000000001).toJSON()===null", Boolean(true)),
+        ("Date.parse('1970-01-01T01:00:00+01:00')", Number(0.)),
+        ("new Date(Date.UTC(2000,1,29)).getUTCDay()", Number(2.)),
+        (
+            "let d=new Date(0);d.setUTCMonth(-1);d.setUTCDate(0);d.toISOString()",
+            ScriptValue::String("1969-11-30T00:00:00.000Z".into()),
+        ),
+        (
+            "let d=new Date(NaN);d.setUTCFullYear(2000);d.getTime()",
+            Number(946684800000.),
+        ),
+        (
+            "new Date(0).toUTCString()",
+            ScriptValue::String("Thu, 01 Jan 1970 00:00:00 GMT".into()),
+        ),
+        (
+            "let d=new Date(123);d.valueOf=()=>0;new Date(d).getTime()",
+            Number(123.),
+        ),
+        (
+            "try{new Date(NaN).toISOString()}catch(e){e instanceof RangeError}",
+            Boolean(true),
+        ),
+    ]);
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        for s in [
+            "new Date(1970,0,1).getTime()===0&&new Date(0).getTimezoneOffset()===0",
+            "let t=Date.UTC(2024,1,29);let x=new Date(t);Date.parse(x.toString())===t&&Date.parse(x.toUTCString())===t",
+            "typeof Date.now()==='number'&&typeof Date()==='string'&&Number.isFinite(new Date().getTime())",
+            "let z=new Date(0);z+''===z.toString()&&+z===0",
+        ] {
+            assert_eq!(realm.evaluate_script(s).unwrap(), Boolean(true), "{s}")
+        }
+    }
+}
+
+#[test]
+fn math_numbers_and_conversions() {
+    compare(&[
+        (
+            "Math.max(-0,+0)===0&&1/Math.min(0,-0)===-Infinity",
+            Boolean(true),
+        ),
+        (
+            "1/Math.round(-0.5)===-Infinity&&Math.round(-1.5)===-1",
+            Boolean(true),
+        ),
+        ("Math.imul(4294967295,3)", Number(-3.)),
+        ("Math.clz32(0)", Number(32.)),
+        ("Math.hypot(3,4)", Number(5.)),
+        ("Math.hypot(NaN,Infinity)===Infinity", Boolean(true)),
+        (
+            "let x=0;Math.min(NaN,{valueOf(){x++;return 1}});x",
+            Number(1.),
+        ),
+        (
+            "Number.isNaN(Math.pow(1,Infinity))&&Number.isNaN((-1)**Infinity)",
+            Boolean(true),
+        ),
+        (
+            "Object.prototype.toString.call(Math)",
+            ScriptValue::String("[object Math]".into()),
+        ),
+    ]);
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        assert_eq!(
+            realm
+                .evaluate_script("let x=Math.random();x>=0&&x<1&&Math.f16round(65520)===Infinity")
+                .unwrap(),
+            Boolean(true)
+        );
+    }
+}
+
+#[test]
+fn regexp_dynamic_pattern_limits() {
+    for source in [
+        "new RegExp('a'.repeat(65))",
+        "let r=/x/g;r.exec=()=>({0:'x'});'a'.replace(r,'')",
+    ] {
+        let mut realm = Runtime::new(Limits {
+            operands: 64,
+            ..Limits::default()
+        })
+        .unwrap()
+        .into_realm();
+        assert_eq!(
+            realm.evaluate_script(source).unwrap_err().kind(),
+            ExceptionKind::Limit
+        );
+    }
+}

@@ -5,6 +5,7 @@ use super::*;
 pub(super) enum Kind {
     Ordinary,
     Error,
+    Date(f64),
     RegExp(regexp::Pattern),
     Proxy {
         pair: Option<(Key, Key)>,
