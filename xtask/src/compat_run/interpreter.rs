@@ -1534,6 +1534,7 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/prototype/builtin.js",
         "NumberFormat/prototype/constructor/prop-desc.js",
         "NumberFormat/prototype/constructor/value.js",
+        "NumberFormat/prototype/format/bound-to-numberformat-instance.js",
         "NumberFormat/prototype/format/builtin.js",
         "NumberFormat/prototype/format/default-value.js",
         "NumberFormat/prototype/format/engineering-scientific-de-DE.js",
@@ -1583,6 +1584,11 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/prototype/format/length.js",
         "NumberFormat/prototype/format/name.js",
         "NumberFormat/prototype/format/no-instanceof.js",
+        "NumberFormat/prototype/format/notation-compact-de-DE.js",
+        "NumberFormat/prototype/format/notation-compact-en-US.js",
+        "NumberFormat/prototype/format/notation-compact-ja-JP.js",
+        "NumberFormat/prototype/format/notation-compact-ko-KR.js",
+        "NumberFormat/prototype/format/notation-compact-zh-TW.js",
         "NumberFormat/prototype/format/numbering-systems.js",
         "NumberFormat/prototype/format/percent-formatter.js",
         "NumberFormat/prototype/format/prop-desc.js",
@@ -1618,6 +1624,9 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/prototype/format/useGrouping-de-DE.js",
         "NumberFormat/prototype/format/useGrouping-en-IN.js",
         "NumberFormat/prototype/format/useGrouping-en-US.js",
+        "NumberFormat/prototype/format/useGrouping-extended-de-DE.js",
+        "NumberFormat/prototype/format/useGrouping-extended-en-IN.js",
+        "NumberFormat/prototype/format/useGrouping-extended-en-US.js",
         "NumberFormat/prototype/format/value-arg-coerced-to-number.js",
         "NumberFormat/prototype/format/value-decimal-string.js",
         "NumberFormat/prototype/format/value-tonumber.js",
@@ -1628,7 +1637,13 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/prototype/formatToParts/engineering-scientific-ko-KR.js",
         "NumberFormat/prototype/formatToParts/engineering-scientific-zh-TW.js",
         "NumberFormat/prototype/formatToParts/length.js",
+        "NumberFormat/prototype/formatToParts/main.js",
         "NumberFormat/prototype/formatToParts/name.js",
+        "NumberFormat/prototype/formatToParts/notation-compact-de-DE.js",
+        "NumberFormat/prototype/formatToParts/notation-compact-en-US.js",
+        "NumberFormat/prototype/formatToParts/notation-compact-ja-JP.js",
+        "NumberFormat/prototype/formatToParts/notation-compact-ko-KR.js",
+        "NumberFormat/prototype/formatToParts/notation-compact-zh-TW.js",
         "NumberFormat/prototype/formatToParts/percent-en-US.js",
         "NumberFormat/prototype/formatToParts/prop-desc.js",
         "NumberFormat/prototype/formatToParts/signDisplay-currency-de-DE.js",
@@ -1651,6 +1666,7 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/prototype/formatToParts/signDisplay-negative-ko-KR.js",
         "NumberFormat/prototype/formatToParts/signDisplay-negative-zh-TW.js",
         "NumberFormat/prototype/formatToParts/signDisplay-zh-TW.js",
+        "NumberFormat/prototype/formatToParts/significant-digits-rounding-magnitude-en-US.js",
         "NumberFormat/prototype/formatToParts/this-value-not-numberformat.js",
         "NumberFormat/prototype/formatToParts/unit-de-DE.js",
         "NumberFormat/prototype/formatToParts/unit-en-US.js",
@@ -1700,7 +1716,7 @@ fn boacam_number_format() -> Result<(), String> {
         "Locale/prototype/getNumberingSystems/lookup-locale-by-prefix.js",
         "Locale/prototype/getNumberingSystems/unsupported-defaults-to-latn.js",
     ];
-    run_suite("intl402", cases, "BOACAM_NUMBER_REPORT", 836)
+    run_suite("intl402", cases, "BOACAM_NUMBER_REPORT", 900)
 }
 
 fn run_suite(
@@ -1749,6 +1765,7 @@ fn run_suite(
                         | "isConstructor.js"
                         | "testIntl.js"
                         | "testIntlNumberFormat.js"
+                        | "deepEqual.js"
                         | "testAtomics.js"
                         | "testTypedArray.js"
                         | "nans.js"

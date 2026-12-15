@@ -14,6 +14,17 @@ fn pattern(row: &'static str, index: usize) -> &'static str {
     row.split('|').nth(index).unwrap_or_default()
 }
 
+pub(super) fn category_index(category: PluralCategory) -> usize {
+    match category {
+        PluralCategory::One => 1,
+        PluralCategory::Two => 2,
+        PluralCategory::Few => 3,
+        PluralCategory::Many => 4,
+        PluralCategory::Zero => 5,
+        _ => 0,
+    }
+}
+
 impl Unit {
     pub(super) fn new(base: &str, rows: &'static [u16], name: &str, width: &str) -> Js<Self> {
         let locale = base
@@ -56,14 +67,7 @@ impl Unit {
         let category = value
             .map(|n| self.rules.category_for(n))
             .unwrap_or(PluralCategory::Other);
-        let index = match category {
-            PluralCategory::One => 1,
-            PluralCategory::Two => 2,
-            PluralCategory::Few => 3,
-            PluralCategory::Many => 4,
-            PluralCategory::Zero => 5,
-            _ => 0,
-        };
+        let index = category_index(category);
         let select = |row, i| match pattern(row, i) {
             "" => pattern(row, 0),
             s => s,
@@ -86,22 +90,31 @@ impl Unit {
             // Some singular and dual forms omit the numeric placeholder.
             return vec![("unit", template)];
         };
-        let mut result = Vec::with_capacity(parts.len() + 4);
-        let prefix = before.trim_end();
-        let suffix = after.trim_start();
-        if !prefix.is_empty() {
-            result.push(("unit", prefix.to_owned()));
-        }
-        if prefix.len() != before.len() {
-            result.push(("literal", before[prefix.len()..].to_owned()));
-        }
-        result.extend(parts);
-        if suffix.len() != after.len() {
-            result.push(("literal", after[..after.len() - suffix.len()].to_owned()));
-        }
-        if !suffix.is_empty() {
-            result.push(("unit", suffix.to_owned()));
-        }
-        result
+        wrap("unit", before, after, parts)
     }
+}
+
+pub(super) fn wrap(
+    kind: &'static str,
+    before: &str,
+    after: &str,
+    parts: render::Parts,
+) -> render::Parts {
+    let mut result = Vec::with_capacity(parts.len() + 4);
+    let prefix = before.trim_end();
+    let suffix = after.trim_start();
+    if !prefix.is_empty() {
+        result.push((kind, prefix.to_owned()));
+    }
+    if prefix.len() != before.len() {
+        result.push(("literal", before[prefix.len()..].to_owned()));
+    }
+    result.extend(parts);
+    if suffix.len() != after.len() {
+        result.push(("literal", after[..after.len() - suffix.len()].to_owned()));
+    }
+    if !suffix.is_empty() {
+        result.push((kind, suffix.to_owned()));
+    }
+    result
 }

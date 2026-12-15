@@ -205,6 +205,43 @@ def unit_tables(directory):
     yield "}"
 
 
+def compact_tables(formats):
+    groups = {}
+    for key, values in sorted(formats.items()):
+        rows = {}
+        for field, text in values.items():
+            number, category = field.split("-count-")
+            power = len(number) - 1
+            if number != "1" + "0" * power or "|" in text:
+                raise ValueError((key, field, text))
+            rows.setdefault(power, {})[category] = text.replace("''", "’").replace("'", "")
+        records = []
+        for power in range(3, max(rows) + 1):
+            row = rows[power]
+            categories = ("other", "one", "two", "few", "many", "zero", "1")
+            pattern = row["other"]
+            shift = 0 if pattern == "0" else power + 1 - pattern.count("0")
+            values = "|".join(row.get(cat, "") for cat in categories).rstrip("|")
+            records.append((shift, values))
+        groups.setdefault(tuple(records), []).append(key)
+    yield "#[rustfmt::skip]"
+    yield "pub(super) fn compact(key: &str) -> Option<&'static [(i16, &'static str)]> {"
+    yield "    match key {"
+    for records, keys in groups.items():
+        labels = "\n        | ".join(
+            " | ".join(map(json.dumps, keys[i:i+4])) for i in range(0, len(keys), 4)
+        )
+        yield f"        {labels} => Some(&["
+        for shift, text in records:
+            row = json.dumps(text, ensure_ascii=False)
+            row = "".join(f"\\u{{{ord(c):x}}}" if ord(c) > 127 and not c.isprintable() else c for c in row)
+            yield f"            ({shift}, {row}),"
+        yield "        ]),"
+    yield "        _ => None,"
+    yield "    }"
+    yield "}"
+
+
 def generate(directory):
     with archive(directory, "cldr-core-49.0.0.tgz") as core:
         def supplemental(name):
@@ -270,6 +307,7 @@ def generate(directory):
         entries = {}
         symbols = {}
         currencies = {}
+        compact = {}
         for member in numbers:
             if member.name.endswith("/currencies.json"):
                 tag = member.name.split("/")[-2]
@@ -296,6 +334,9 @@ def generate(directory):
                     if style == "currency":
                         row.append(formats.get("accounting", formats["standard"]))
                 symbols[f"{tag}:{system}"] = row
+                decimal = data[f"decimalFormats-numberSystem-{system}"]
+                for width in ("short", "long"):
+                    compact[f"{tag}:{system}:{width}"] = decimal[width]["decimalFormat"]
             names = [data["defaultNumberingSystem"], *data.get("otherNumberingSystems", {}).values()]
             entries[tag] = [x for x in names if systems[x]["_type"] == "numeric"]
         # Drop only rows identical to their nearest available prefix.
@@ -315,6 +356,7 @@ def generate(directory):
                 prefix = prefix.rsplit("-", 1)[0]
             if distinct.get(prefix, ["latn"]) != list(dict.fromkeys(values)):
                 raise ValueError(f"Number system mismatch for {tag}")
+        yield from compact_tables(compact)
         yield from currency_symbols(currencies)
         yield from table("numbers", distinct)
         yield "#[rustfmt::skip]"

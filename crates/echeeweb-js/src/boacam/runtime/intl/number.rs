@@ -19,6 +19,7 @@ pub(in super::super) struct NumberFormat {
     unit_display: String,
     notation: String,
     compact: String,
+    compact_format: Option<Compact>,
     minimum_integer: i16,
     fraction: Option<(i16, i16)>,
     significant: Option<(i16, i16)>,
@@ -28,6 +29,12 @@ pub(in super::super) struct NumberFormat {
     trailing: String,
     grouping: String,
     sign: String,
+}
+
+#[derive(Debug)]
+struct Compact {
+    rules: icu_plurals::PluralRules,
+    rows: &'static [(i16, &'static str)],
 }
 
 fn incompatible_number() -> Fault {

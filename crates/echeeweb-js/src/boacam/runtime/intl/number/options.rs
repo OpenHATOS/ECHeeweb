@@ -259,6 +259,24 @@ impl Runtime {
             }
         }
         let compact = text(self, "compactDisplay", &["short", "long"], "short")?;
+        let compact_format = if notation == "compact" {
+            let lookup = |nu: &str| {
+                let get = |s: &str| data::compact(&format!("{s}:{nu}:{compact}"));
+                get(base).or_else(|| prefix(&expanded, get))
+            };
+            let rows = lookup(&system)
+                .or_else(|| lookup("latn"))
+                .or_else(|| data::compact(&format!("en:latn:{compact}")))
+                .ok_or(Fault::Internal)?;
+            let locale = base
+                .parse::<icu_locale::Locale>()
+                .map_err(|_| Fault::Internal)?;
+            let rules = icu_plurals::PluralRules::try_new_cardinal(locale.into())
+                .map_err(|_| Fault::Internal)?;
+            Some(Compact { rules, rows })
+        } else {
+            None
+        };
         let default = if notation == "compact" {
             "min2"
         } else {
@@ -301,6 +319,7 @@ impl Runtime {
             priority,
             trailing,
             compact,
+            compact_format,
             grouping,
             sign,
         }))

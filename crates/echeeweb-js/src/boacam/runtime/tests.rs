@@ -2487,3 +2487,26 @@ fn localized_units_follow_rounded_values() {
         }
     }
 }
+
+#[test]
+fn compact_notation_scales_and_carries() {
+    for stress in [false, true] {
+        for source in [
+            "let n=Intl.NumberFormat('en',{notation:'compact'});n.format(999500)==='1M'&&n.format(999.9)==='1K'&&n.format(0.0159)==='0.016'",
+            "let n=Intl.NumberFormat('de',{notation:'compact',compactDisplay:'long'});n.format(1e6)==='1 Million'&&n.format(2e6)==='2 Millionen'",
+            "let n=Intl.NumberFormat('ja',{notation:'compact'});n.format(10000)==='1万'&&n.format(1e8)==='1億'",
+            "let n=Intl.NumberFormat('en-IN',{notation:'compact'});n.format(123456)==='1.2L'&&n.format(1e7)==='1Cr'",
+            "let n=Intl.NumberFormat('en',{notation:'compact',style:'percent'});n.format(25)==='2.5K%'",
+            "let n=Intl.NumberFormat('fr',{notation:'compact',compactDisplay:'long'});n.format(1000)==='mille'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

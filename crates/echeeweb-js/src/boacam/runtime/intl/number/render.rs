@@ -139,9 +139,7 @@ impl NumberFormat {
     }
 
     fn render(&self, value: Input) -> Js<Parts> {
-        if (self.style == "currency" && self.currency_display == "name")
-            || self.notation == "compact"
-        {
+        if self.style == "currency" && self.currency_display == "name" {
             return Err(Fault::Unsupported("number format style or notation"));
         }
         let [
@@ -177,6 +175,7 @@ impl NumberFormat {
             .collect();
         let mut out = Parts::new();
         let mut exponent = None;
+        let mut compact_pattern = None;
         let (negative, zero, number) = match value {
             Input::Nan => (false, true, None),
             Input::Infinity(negative) => (negative, false, None),
@@ -185,7 +184,49 @@ impl NumberFormat {
                     n.multiply_pow10(2);
                 }
                 let negative = n.sign() == Sign::Negative;
-                if matches!(self.notation.as_str(), "scientific" | "engineering") {
+                if let Some(compact) = &self.compact_format {
+                    let original = n.clone();
+                    let mut magnitude = n.nonzero_magnitude_start();
+                    // A carry can change the scale (999,500 -> 1M). Recompute
+                    // from the original value to avoid rounding twice.
+                    for attempt in 0..2 {
+                        let (shift, patterns) = if magnitude < 3 {
+                            (0, "0")
+                        } else {
+                            let i = (magnitude - 3) as usize;
+                            *compact
+                                .rows
+                                .get(i)
+                                .or_else(|| compact.rows.last())
+                                .ok_or(Fault::Internal)?
+                        };
+                        n = original.clone();
+                        n.multiply_pow10(-shift);
+                        self.round(&mut n)?;
+                        let rounded = n.nonzero_magnitude_start() + shift;
+                        if attempt == 0 && rounded > magnitude {
+                            magnitude = rounded;
+                            continue;
+                        }
+                        let index = if n.nonzero_magnitude_start() == 0
+                            && n.nonzero_magnitude_end() == 0
+                            && n.digit_at(0) == 1
+                            && patterns.split('|').nth(6).is_some()
+                        {
+                            6
+                        } else {
+                            unit::category_index(compact.rules.category_for(&n))
+                        };
+                        compact_pattern = Some(
+                            patterns
+                                .split('|')
+                                .nth(index)
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| patterns.split('|').next().unwrap_or("0")),
+                        );
+                        break;
+                    }
+                } else if matches!(self.notation.as_str(), "scientific" | "engineering") {
                     let step = if self.notation == "engineering" { 3 } else { 1 };
                     let mut power = n.nonzero_magnitude_start().div_euclid(step) * step;
                     let original = n.clone();
@@ -265,6 +306,7 @@ impl NumberFormat {
             }
         };
         affix(&mut out, &pattern[..first], true);
+        let start = out.len();
         if let Some(n) = &number {
             let high = *n.magnitude_range().end();
             let low = *n.magnitude_range().start();
@@ -320,6 +362,19 @@ impl NumberFormat {
             out.push(("nan", nan.into()));
         } else {
             out.push(("infinity", infinity.into()));
+        }
+        if let Some(label) = compact_pattern.filter(|s| *s != "0") {
+            let numeric = out.split_off(start);
+            if let Some((before, rest)) = label.split_once('0') {
+                out.extend(unit::wrap(
+                    "compact",
+                    before,
+                    rest.trim_start_matches('0'),
+                    numeric,
+                ));
+            } else {
+                out.push(("compact", label.into()));
+            }
         }
         affix(&mut out, &pattern[last + 1..], false);
         if let Some(unit) = &self.unit_format {

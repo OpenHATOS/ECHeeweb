@@ -655,8 +655,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMBER_REPORT="$PWD/number.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_number_format -- --ignored --nocapture
 ```
 
-The baseline workflow saves `number.tsv`. It runs 207 selected `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
-Each script runs in both strictness modes with normal and stress collection. The report contains 836 checks.
+The baseline workflow saves `number.tsv`. It runs 223 selected `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
+Each script runs in both strictness modes with normal and stress collection. The report contains 900 checks.
 The tests cover options, locale selection, decimal, currency, unit and percent output, rounding, signs, exponents and parts.
 The exhaustive unit tests and the significant digit carry test use up to four million instructions each.
 The mixed rounding priority test uses up to 16 million instructions and 16 nested callbacks.
@@ -799,7 +799,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
-| `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
+| `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values`, `compact_notation_scales_and_carries` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
 | `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
@@ -876,7 +876,10 @@ Boacam supports long, short and narrow forms for 45 simple units and pairs of th
 CLDR 49 supplies unit patterns for 657 locales. ICU4X 2.4.0 selects a plural category after the formatter rounds the value.
 For a compound unit, Boacam first checks for a dedicated pattern. Otherwise it combines the two unit patterns.
 The generic compound form can differ from locale conventions for grammatical case.
-Currency names, compact notation and ranges remain incomplete.
+Use `Intl.NumberFormat('en', {notation:'compact'}).format(9876)` to get `9.9K`.
+The locale sets the scale. For example, Japanese uses `万` for ten thousand.
+Boacam checks the scale again when rounding adds a digit. The parts list identifies compact labels with `compact`.
+Compact currency output uses decimal abbreviations with the standard currency pattern. Currency names and ranges remain incomplete.
 
 Use `getTimeZones()` to list the time zones for an explicit region in alphabetical order.
 For example, `new Intl.Locale('en-GB').getTimeZones()` returns `['Europe/London']`.
