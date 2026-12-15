@@ -473,23 +473,28 @@ fn valid_children(
             .get(*id as usize)
             .is_some_and(|name| name.binding.is_some());
     }
-    let mut previous = None;
+    // Template operands interleave two ordered lists. All other
+    // operations consume one list in semantic node order.
+    let mut previous = [None; 2];
     for (slot, arg) in args.iter().enumerate() {
         let Op::Closure(child) = arg.op else {
             return false;
         };
-        if matches!(action, Action::Template) {
+        let role = if matches!(action, Action::Template) {
             let literal = matches!(blocks[child as usize].code.as_slice(),
                 [Instruction{op:Op::Constant(k),..},Instruction{op:Op::Return,..}]
                     if matches!(constants.get(*k as usize),Some(Constant::Template(_))));
             if literal != (slot % 2 == 0) {
                 return false;
             }
-        } else if previous.is_some_and(|last| child <= last) {
-            // Only templates reorder the parser's direct children.
+            slot % 2
+        } else {
+            0
+        };
+        if previous[role].is_some_and(|last| child <= last) {
             return false;
         }
-        previous = Some(child);
+        previous[role] = Some(child);
     }
     true
 }
@@ -895,24 +900,28 @@ mod tests {
 
     #[test]
     fn reject_swapped_template_operands() {
-        let mut unit = script("`a${x}b`");
-        let template = unit
-            .blocks
-            .iter_mut()
-            .find(|b| {
-                b.code.iter().any(|i| {
-                    matches!(
-                        i.op,
-                        Op::Apply {
-                            operation: Operation::Deferred(Action::Template),
-                            ..
-                        }
-                    )
-                })
-            })
-            .unwrap();
-        template.code.swap(0, 1);
-        assert!(check(unit).is_err());
+        for first in 0..5 {
+            for second in first + 1..5 {
+                let mut unit = script("`a${x}b${y}c`");
+                let template = unit
+                    .blocks
+                    .iter_mut()
+                    .find(|b| {
+                        b.code.iter().any(|i| {
+                            matches!(
+                                i.op,
+                                Op::Apply {
+                                    operation: Operation::Deferred(Action::Template),
+                                    ..
+                                }
+                            )
+                        })
+                    })
+                    .unwrap();
+                template.code.swap(first, second);
+                assert!(check(unit).is_err(), "accepted swap {first} and {second}");
+            }
+        }
     }
 
     #[test]
