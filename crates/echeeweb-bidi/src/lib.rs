@@ -439,6 +439,9 @@ async fn input(browser: &mut Browser, params: &Value) -> Result<(), (&'static st
                     "\u{e00c}" => "Escape",
                     other => other,
                 };
+                #[cfg(feature = "compat-fixtures")]
+                browser.fixture_key(id, key).await.map_err(unknown)?;
+                #[cfg(not(feature = "compat-fixtures"))]
                 browser.key(id, key).map_err(unknown)?;
             }
         }

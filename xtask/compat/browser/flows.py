@@ -143,6 +143,11 @@ class Page:
     def __init__(self, snapshot):
         self.url = snapshot.url
         self.tabs = snapshot.tabs
+        self.generation = snapshot.generation
+        if snapshot.status == 429:
+            raise Uncertain("rate_limit")
+        if 500 <= snapshot.status <= 599:
+            raise Uncertain("outage")
         self.dom = BeautifulSoup(snapshot.dom, "html.parser")
         reason = barrier(self.dom, self.url)
         if reason:
@@ -150,9 +155,10 @@ class Page:
         first, *rows = snapshot.layout.splitlines()
         self.scroll = float(first)
         self.boxes = {}
+        self.focused = None
         groups = {}
         for row in rows:
-            name, index, x, y, w, h, hit = row.split()
+            name, index, x, y, w, h, hit, *focus = row.split()
             if name not in groups:
                 nodes = self.dom.find_all(name)
                 groups[name] = (
@@ -165,6 +171,8 @@ class Page:
                     else nodes
                 )
             node = groups[name][int(index)]
+            if focus == ["1"]:
+                self.focused = node
             self.boxes[id(node)] = (float(x), float(y), float(w), float(h), hit == "1")
 
     def target(self, node):
@@ -224,12 +232,53 @@ class Flow:
             self.read()
         raise Uncertain("control_unavailable")
 
+    def recheck(self, node, *, focused=False):
+        previous = self.page
+        box = previous.boxes[id(node)]
+        self.read()
+        current = self.page
+        if (previous.url, previous.tabs, previous.generation) != (
+            current.url,
+            current.tabs,
+            current.generation,
+        ):
+            raise Uncertain("changed_control")
+
+        def identity(control):
+            fields = (
+                "id",
+                "href",
+                "target",
+                "name",
+                "type",
+                "aria-label",
+                "role",
+                "data-fixture-index",
+            )
+            return tuple(control.get(key) for key in fields), label(
+                control
+            ) if not focused else ""
+
+        for candidate, rect in current.matches(
+            node.name, lambda n: identity(n) == identity(node)
+        ):
+            if (
+                rect == box
+                and rect[-1]
+                and (not focused or current.focused is candidate)
+            ):
+                return candidate
+        raise Uncertain("changed_control")
+
     def click(self, node):
+        node = self.recheck(node)
         x, y, w, h, _ = self.page.boxes[id(node)]
-        self.browser.click_at(
-            int((max(0, x) + min(1280, x + w)) / 2),
-            int((max(0, y) + min(900, y + h)) / 2),
-        )
+        px = int((max(0, x) + min(1280, x + w)) / 2)
+        py = int((max(0, y) + min(900, y + h)) / 2)
+        if not (x <= px < x + w and y <= py < y + h):
+            raise Uncertain("control_unavailable")
+        self.browser.click_at(px, py)
+        return node
 
     def run(self, site):
         self.browser.start(START[site])
@@ -244,8 +293,10 @@ class Flow:
         self.action = "complete"
 
     def google(self):
-        self.click(self.find("query", "textarea[name=q], input[name=q]"))
+        field = self.click(self.find("query", "textarea[name=q], input[name=q]"))
+        field = self.recheck(field, focused=True)
         self.browser.keys(QUERY)
+        self.recheck(field, focused=True)
         self.browser.keys("\ue007")
 
         def results(p):

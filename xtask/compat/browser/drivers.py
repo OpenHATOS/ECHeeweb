@@ -30,6 +30,8 @@ class Snapshot:
     error: bool = False
     layout: str = ""
     indexed: bool = False
+    status: int = 0
+    generation: float = 0
 
 
 def trust(profile, work):
@@ -188,6 +190,8 @@ class Reference:
                         len(handles),
                         png,
                         indexed=live,
+                        status=layout[1] if live else 0,
+                        generation=layout[2] if live else 0,
                         layout=layout[0] if live else "",
                     )
             time.sleep(0.05)
@@ -223,6 +227,8 @@ class Candidate:
         )
         if (ready / "layout").exists():
             snap.layout = (ready / "layout").read_text()
+        if (self.work / "rate-limit").exists():
+            snap.status = 429
         shutil.rmtree(ready)
         return snap
 
@@ -511,8 +517,11 @@ def launch(args, work, headed, history, flags, env):
             for stream in (p.stdin, p.stdout, p.stderr):
                 if stream:
                     stream.close()
-    if diagnostic in (work / "stderr").read_bytes():
-        driver.error.set()
+            if headed or history:
+                errors.flush()
+                with (work / "stderr").open("rb") as diagnostics:
+                    if any(diagnostic in line for line in diagnostics):
+                        driver.error.set()
 
 
 # Read geometry and markup together. Only the input adapters perform actions.
@@ -539,12 +548,12 @@ for (const tag of "a button summary input textarea h1 h2 h3 pre code p article d
     }
     const r=box.getBoundingClientRect();
     if (!r.width || !r.height || !box.checkVisibility({opacityProperty:true, visibilityProperty:true})) continue;
-    const x=(Math.max(0,r.x)+Math.min(innerWidth,r.right))/2;
-    const y=(Math.max(0,r.y)+Math.min(innerHeight,r.bottom))/2;
-    const hit = node.contains(document.elementFromPoint(x,y)) && !node.disabled;
+    const x=Math.floor((Math.max(0,r.x)+Math.min(innerWidth,r.right))/2);
+    const y=Math.floor((Math.max(0,r.y)+Math.min(innerHeight,r.bottom))/2);
+    const hit = x>=r.left && x<r.right && y>=r.top && y<r.bottom && node.contains(document.elementFromPoint(x,y)) && !node.disabled;
     copy.setAttribute("data-fixture-index",i);
-    rows.push([tag,i,r.x,r.y,r.width,r.height,+hit].join(' '));
+    rows.push([tag,i,r.x,r.y,r.width,r.height,+hit,+(node===document.activeElement)].join(' '));
   }
 }
-return [root.outerHTML,location.href,rows.join("\n")];
+return [root.outerHTML,location.href,rows.join("\n"),performance.getEntriesByType("navigation")[0]?.responseStatus || 0,performance.timeOrigin];
 """

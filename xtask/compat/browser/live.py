@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from drivers import candidate, reference
 from flows import START, Flow, Uncertain
-from redact import safe_dom, safe_paint
+from redact import PaintError, safe_dom, safe_paint
 from selenium.common.exceptions import TimeoutException, WebDriverException
 from websockets.exceptions import ConnectionClosed
 
@@ -71,8 +71,16 @@ def attempt(opts, runner, mode, site):
         if flow.last:
             name = f"{mode}-{runner}-{site}.png"
             record["dom"] = safe_dom(flow.last.dom)
-            (opts.out / name).write_bytes(safe_paint(flow.last.png))
-            record["paint"] = name
+            try:
+                data = safe_paint(flow.last.png)
+                (opts.out / name).write_bytes(data)
+            except (OSError, PaintError):
+                record["outcome"] = "inconclusive"
+                record["paint_error"] = True
+                if record["reason"] == "completed":
+                    record["reason"] = "artifact_error"
+            else:
+                record["paint"] = name
     return record
 
 

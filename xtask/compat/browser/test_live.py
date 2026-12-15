@@ -2,6 +2,7 @@
 
 import os
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -19,7 +20,8 @@ def frame(url, markup, scroll=0, tabs=1, hit=1):
     layout = [str(scroll)]
     for tag in ("input", "a", "button", "h1", "h3", "p", "pre"):
         layout.extend(
-            f"{tag} {i} 10 20 100 30 {hit}" for i, _ in enumerate(dom.find_all(tag))
+            f"{tag} {i} 10 20 100 30 {hit} {int(tag == 'input')}"
+            for i, _ in enumerate(dom.find_all(tag))
         )
     return Snapshot(markup, url, tabs, b"", layout="\n".join(layout))
 
@@ -27,12 +29,54 @@ def frame(url, markup, scroll=0, tabs=1, hit=1):
 class Contract(unittest.TestCase):
     def play(self, site, *frames):
         browser = Mock()
-        flow = Flow(browser, iter(frames).__next__)
+        # Repeat the frame for each pre-input validation.
+        reads = {
+            "google": [4, 2, 1, 1],
+            "wikipedia": [2, 2, 1, 1],
+            "github": [2, 1, 2, 1],
+            "mdn": [2, 1],
+            "slashdot": [2, 1],
+        }
+        stream = iter(s for i, s in enumerate(frames) for _ in range(reads[site][i]))
+        flow = Flow(browser, stream.__next__)
         with patch("flows.time.sleep", return_value=None):
             flow.run(site)
         self.assertEqual(flow.action, "complete")
         browser.start.assert_called_once_with(START[site])
         return browser
+
+    def test_blank_429_stops(self):
+        snap = frame(START["google"], "")
+        snap.status = 429
+        with self.assertRaisesRegex(Uncertain, "rate_limit"):
+            Page(snap)
+
+    def test_stale_and_subpixel_controls_do_not_receive_clicks(self):
+        browser = Mock()
+        url = START["github"]
+        code = frame(url, "<button>Code</button>")
+        replacement = frame(url, "<button>Accept</button>")
+        narrow = frame(url, code.dom)
+        narrow.layout = "0\nbutton 0 11.3 20 0.2 30 1"
+        for initial, next_frame in [(code, replacement), (narrow, narrow)]:
+            flow = Flow(browser, iter([initial, next_frame]).__next__)
+            flow.read()
+            with self.assertRaises(Uncertain):
+                flow.click(flow.find("code", "button"))
+        browser.click_at.assert_not_called()
+
+    def test_bad_paint_preserves_report(self):
+        browser = Mock()
+        browser.capture.return_value = frame(START["google"], "<title>captcha</title>")
+        with (
+            TemporaryDirectory() as tmp,
+            patch("live.session", return_value=nullcontext(browser)),
+        ):
+            opts = SimpleNamespace(out=Path(tmp))
+            record = attempt(opts, "chrome", "headed", "google")
+            self.assertTrue(record["paint_error"])
+            self.assertEqual(record["reason"], "challenge")
+            self.assertEqual(list(opts.out.iterdir()), [])
 
     def test_inert_button_cannot_shift_visible_index(self):
         snap = Snapshot(
@@ -181,6 +225,32 @@ class Contract(unittest.TestCase):
             self.assertEqual(run(opts), 1)
             self.assertEqual(attempts.call_count, len(START))
             self.assertIn("prior_rate_limit", (opts.out / "summary.json").read_text())
+
+    @unittest.skipUnless(os.getenv("ECHEEWEB_TEST_BINARY"), "requires a fixture build")
+    def test_enter_follows_form_before_next_click(self):
+        files = {
+            "/first": Path(__file__)
+            .with_name("pages")
+            .joinpath("form.html")
+            .read_bytes(),
+            "/result.html": b"<h1>done</h1>",
+        }
+        args = SimpleNamespace(
+            mode="headless", binary=os.environ["ECHEEWEB_TEST_BINARY"]
+        )
+        with TemporaryDirectory() as tmp, origins(files, Path(tmp)) as (urls, requests):
+            url = urls["main"] + "/first"
+            with candidate(args, Path(tmp), url, False, live=True) as browser:
+                browser.start(url)
+                flow = Flow(browser, browser.capture)
+                flow.read()
+                node = flow.click(flow.find("test", "input"))
+                flow.recheck(node, focused=True)
+                browser.keys("Rust")
+                browser.keys("\ue007")
+                flow.read()
+                self.assertEqual(flow.last.url, urls["main"] + "/result.html?q=Rust")
+                self.assertEqual(len(requests), 2)
 
     @unittest.skipUnless(os.getenv("ECHEEWEB_TEST_BINARY"), "requires a fixture build")
     def test_real_layout_click_history_and_scroll(self):

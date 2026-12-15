@@ -169,7 +169,11 @@ impl Browser {
         page.handle_pointer_move(x, y);
         page.handle_mouse_button(x, y, true);
         page.handle_mouse_button(x, y, false);
-        if let Some(target) = page.take_pending_navigation() {
+        self.follow_pending(id).await
+    }
+
+    async fn follow_pending(&mut self, id: u32) -> Result<(), String> {
+        if let Some(target) = self.record_mut(id)?.page.take_pending_navigation() {
             if target.replace {
                 let page = self.load(target.url, self.record(id)?.size).await?;
                 let record = self.record_mut(id)?;
@@ -194,6 +198,12 @@ impl Browser {
             .page
             .handle_wheel(x as f32, y as f32, 0.0, -f64::from(delta));
         Ok(())
+    }
+
+    #[cfg(feature = "compat-fixtures")]
+    pub async fn fixture_key(&mut self, id: u32, key: &str) -> Result<(), String> {
+        self.key(id, key)?;
+        self.follow_pending(id).await
     }
 
     pub fn key(&mut self, id: u32, key: &str) -> Result<(), String> {

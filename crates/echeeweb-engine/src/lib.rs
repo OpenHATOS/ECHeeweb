@@ -302,8 +302,18 @@ impl WebPage {
                 }
                 let x = (r.x.max(0.0) + (r.x + r.width).min(f64::from(self.width))) * 0.5;
                 let y = (r.y.max(0.0) + (r.y + r.height).min(f64::from(self.height))) * 0.5;
+                // Use the exact integer point sent to the input adapter.
+                let (x, y) = (x.floor(), y.floor());
                 let mut hit = false;
-                if x >= 0.0 && y >= 0.0 && x < f64::from(self.width) && y < f64::from(self.height) {
+                if x >= r.x
+                    && y >= r.y
+                    && x < r.x + r.width
+                    && y < r.y + r.height
+                    && x >= 0.0
+                    && y >= 0.0
+                    && x < f64::from(self.width)
+                    && y < f64::from(self.height)
+                {
                     let mut cursor = doc
                         .hit((x + scroll.x) as f32, (y + scroll.y) as f32)
                         .map(|h| h.node_id);
@@ -317,12 +327,13 @@ impl WebPage {
                 }
                 let _ = writeln!(
                     output,
-                    "{tag} {index} {} {} {} {} {}",
+                    "{tag} {index} {} {} {} {} {} {}",
                     r.x,
                     r.y,
                     r.width,
                     r.height,
-                    u8::from(hit)
+                    u8::from(hit),
+                    u8::from(doc.get_focussed_node_id() == Some(id))
                 );
             }
         }

@@ -85,6 +85,17 @@ impl Session {
                 .get(url.clone())
                 .await
                 .inspect_err(|err| self.count_blocked(err))?;
+            #[cfg(feature = "compat-fixtures")]
+            if response.status.as_u16() == 429
+                && std::env::var_os("ECHEEWEB_FIXTURE_LAYOUT").is_some()
+                && let Some(dir) = std::env::var_os("ECHEEWEB_FIXTURE_CAPTURE")
+            {
+                let _ = std::fs::write(std::path::Path::new(&dir).join("rate-limit"), b"429");
+                return Ok(Document {
+                    url: response.url,
+                    html: String::from("<title>Too many requests</title>"),
+                });
+            }
             let content_type = response
                 .header(http::header::CONTENT_TYPE)
                 .unwrap_or_default();
