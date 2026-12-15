@@ -1309,6 +1309,18 @@ fn boacam_intl() -> Result<(), String> {
         "Locale/prototype/getCalendars/region-override.js",
         "Locale/prototype/getCalendars/region-priority.js",
         "Locale/prototype/getCalendars/subdivision-region.js",
+        "Locale/prototype/getCollations/branding.js",
+        "Locale/prototype/getCollations/collation-keyword.js",
+        "Locale/prototype/getCollations/language-subtag-with-more-than-three-letters.js",
+        "Locale/prototype/getCollations/name.js",
+        "Locale/prototype/getCollations/output-array-is-sorted.js",
+        "Locale/prototype/getCollations/output-array-sorted.js",
+        "Locale/prototype/getCollations/output-array-values.js",
+        "Locale/prototype/getCollations/output-array.js",
+        "Locale/prototype/getCollations/preferred-from-unicode-extension-true-empty.js",
+        "Locale/prototype/getCollations/preferred-from-unicode-extension.js",
+        "Locale/prototype/getCollations/prop-desc.js",
+        "Locale/prototype/getCollations/und-language.js",
         "Locale/prototype/getHourCycles/branding.js",
         "Locale/prototype/getHourCycles/language-priority.js",
         "Locale/prototype/getHourCycles/likely-subtags-region.js",
@@ -1396,7 +1408,7 @@ fn boacam_intl() -> Result<(), String> {
         "Locale/reject-duplicate-variants-in-tlang.js",
         "Locale/reject-duplicate-variants.js",
     ];
-    run_suite("intl402", cases, "BOACAM_INTL_REPORT", 848)
+    run_suite("intl402", cases, "BOACAM_INTL_REPORT", 896)
 }
 
 fn run_suite(

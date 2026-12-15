@@ -49,6 +49,7 @@ const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
 const METHODS: &[(&str, usize)] = &[
     ("Intl.getCanonicalLocales", 1),
     ("Intl.Locale.prototype.getCalendars", 0),
+    ("Intl.Locale.prototype.getCollations", 0),
     ("Intl.Locale.prototype.getHourCycles", 0),
     ("Intl.Locale.prototype.getNumberingSystems", 0),
     ("Intl.Locale.prototype.getTextInfo", 0),

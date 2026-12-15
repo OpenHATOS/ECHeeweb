@@ -179,6 +179,18 @@ pub(super) fn numbers(key: &str) -> Option<&'static [&'static str]> {
         _ => None,
     }
 }
+pub(super) fn collations(key: &str) -> Option<&'static [&'static str]> {
+    match key {
+        "ar" => Some(&["compat", "emoji", "eor"]),
+        "si" => Some(&["dict", "emoji", "eor"]),
+        "root" => Some(&["emoji", "eor"]),
+        "de" => Some(&["emoji", "eor", "phonebk"]),
+        "zh" => Some(&["emoji", "eor", "pinyin", "stroke", "unihan", "zhuyin"]),
+        "bn" | "es" | "fi" | "kn" | "sv" | "vi" => Some(&["emoji", "eor", "trad"]),
+        "ja" | "ko" => Some(&["emoji", "eor", "unihan"]),
+        _ => None,
+    }
+}
 // IANA tzdata 2026f zone.tab (public domain).
 pub(super) fn zones(key: &str) -> Option<&'static [&'static str]> {
     match key {

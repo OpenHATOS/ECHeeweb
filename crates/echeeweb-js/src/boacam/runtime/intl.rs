@@ -201,6 +201,7 @@ impl Runtime {
         let locale = &record.locale;
         let keyword = match method {
             "getCalendars" => "ca",
+            "getCollations" => "co",
             "getHourCycles" => "hc",
             "getNumberingSystems" => "nu",
             _ => return Err(Fault::Internal),
@@ -218,17 +219,26 @@ impl Runtime {
             self.charge_text(value.len())?;
             return self.array_of([V::text(&value)]);
         }
-        let values = if keyword == "nu" {
-            // Number formatting uses locale prefix lookup, without likely subtags.
+        let values = if matches!(keyword, "co" | "nu") {
+            // Both services use locale prefix lookup without likely subtags.
+            let lookup = if keyword == "co" {
+                data::collations
+            } else {
+                data::numbers
+            };
             let id = record.restore(locale.id.to_string());
             let mut prefix = id.as_str();
             loop {
                 self.tick()?;
-                if let Some(list) = data::numbers(prefix) {
+                if let Some(list) = lookup(prefix) {
                     break list;
                 }
                 let Some((parent, _)) = prefix.rsplit_once('-') else {
-                    break &["latn"][..];
+                    break if keyword == "co" {
+                        data::collations("root").ok_or(Fault::Internal)?
+                    } else {
+                        &["latn"][..]
+                    };
                 };
                 prefix = parent;
             }
@@ -286,7 +296,7 @@ impl Runtime {
             .strip_prefix("Intl.Locale.prototype.")
             .ok_or(Fault::Internal)?;
         let value = match method {
-            "getCalendars" | "getHourCycles" | "getNumberingSystems" => {
+            "getCalendars" | "getCollations" | "getHourCycles" | "getNumberingSystems" => {
                 return self.locale_preferences(&record, method);
             }
             "getTextInfo" => {

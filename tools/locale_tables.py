@@ -1,14 +1,18 @@
 """Generate Boacam locale data from local CLDR 49 and IANA tzdata 2026f archives."""
 
 import hashlib
+import io
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tarfile
+import xml.etree.ElementTree as xml
+import zipfile
 
 OUTPUT = Path(__file__).resolve().parents[1] / "crates/echeeweb-js/src/boacam/runtime/intl"
 ARCHIVES = {
+    "core.zip": "78403d8d6fb1fed6e208bf9001bf5be00bb5abfd9f8110dae062bf49309d6a89",
     "cldr-core-49.0.0.tgz": "085b1c7d83f00692505c79d575c21eea89534466eb3e70b455688851a45c87bc",
     "tzdata2026f.tar.gz": "01b4a91cec5167ed48c11e8ab78f2048cead78ce94b0cafcad0ae8c5a3044d3d",
     "cldr-numbers-full-49.0.0.tgz": "753da9481ac5c0d0566a23ab89c3945d7e4cb1dae6f6d5a87c0329a8640e7593",
@@ -17,9 +21,59 @@ ARCHIVES = {
 
 def archive(directory, name):
     path = directory / name
-    if hashlib.sha256(path.read_bytes()).hexdigest() != ARCHIVES[name]:
+    content = path.read_bytes()
+    if hashlib.sha256(content).hexdigest() != ARCHIVES[name]:
         raise ValueError(f"Unexpected SHA-256 for {path}")
-    return tarfile.open(path, "r:gz")
+    if name.endswith(".zip"):
+        return zipfile.ZipFile(io.BytesIO(content))
+    return tarfile.open(fileobj=io.BytesIO(content), mode="r:gz")
+
+
+def collations(core):
+    # Convert LDML names to Unicode locale extension values.
+    bcp47 = xml.fromstring(core.read("common/bcp47/collation.xml"))
+    names = {}
+    for item in bcp47.findall("./keyword/key[@name='co']/type"):
+        key = item.attrib["name"]
+        if key in ("standard", "search") or item.get("deprecated") == "true":
+            continue
+        names[key] = key
+        for alias in item.get("alias", "").split():
+            names[alias] = key
+
+    entries = {}
+    for path in core.namelist():
+        if not path.startswith("common/collation/") or not path.endswith(".xml"):
+            continue
+        tag = Path(path).stem.replace("_", "-")
+        entries[tag] = set()
+        for item in xml.fromstring(core.read(path)).findall("./collations/collation"):
+            if item.get("alt") or item.get("draft") in ("unconfirmed", "provisional"):
+                continue
+            kind = item.attrib["type"]
+            if kind in names:
+                entries[tag].add(names[kind])
+
+    root = entries.pop("root")
+    if root != {"emoji", "eor"}:
+        raise ValueError("Unexpected root collations")
+    # The compiled ICU4X 2.4.0 CollationMetadataV1 provider has no
+    # entries for these two tailorings. Avoid silent fallback to default
+    # ordering when a caller chooses a value from the advertised list.
+    entries["ln"].remove("phonetic")
+    entries["ko"].remove("searchjl")
+    rows = {"root": sorted(root)}
+    for tag, values in entries.items():
+        if not values:
+            continue
+        inherited = set(root)
+        prefix = tag
+        while "-" in prefix:
+            prefix = prefix.rsplit("-", 1)[0]
+            inherited.update(entries.get(prefix, ()))
+        if values - inherited:
+            rows[tag] = sorted(inherited | values)
+    return rows
 
 
 def table(name, rows):
@@ -85,6 +139,9 @@ def generate(directory):
             if distinct.get(prefix, ["latn"]) != list(dict.fromkeys(values)):
                 raise ValueError(f"Number system mismatch for {tag}")
         yield from table("numbers", distinct)
+
+    with archive(directory, "core.zip") as core:
+        yield from table("collations", collations(core))
 
     with archive(directory, "tzdata2026f.tar.gz") as tz:
         # zone.tab preserves country-specific link names for regions that
