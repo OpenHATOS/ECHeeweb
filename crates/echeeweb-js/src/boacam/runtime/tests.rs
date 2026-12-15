@@ -1514,3 +1514,146 @@ fn regexp_construction() {
         ),
     ])
 }
+
+#[test]
+fn regexp_execution() {
+    compare(&[
+        (
+            r"let m=/(a|ab)c(d)?/.exec('zabc');m.index===1&&m[1]==='ab'&&m[2]===undefined&&m.input==='zabc'",
+            Boolean(true),
+        ),
+        (
+            r"let r=/a+/g;r.test('zaa')&&r.lastIndex===3&&!r.test('zaa')&&r.lastIndex===0",
+            Boolean(true),
+        ),
+        (
+            r"let r=/a/y;r.lastIndex=1;r.exec('ba')[0]==='a'&&r.lastIndex===2",
+            Boolean(true),
+        ),
+        (
+            r"let r=/a/y;r.exec('ba')===null&&r.lastIndex===0",
+            Boolean(true),
+        ),
+        (
+            r"/^\b[a-z]+\s\d{2,3}\b$/im.test('x\nTest 42\nz')",
+            Boolean(true),
+        ),
+        (r"/^(\w+)\1$/.test('abcabc')", Boolean(true)),
+        (
+            r"/(?<x>a+)b\k<x>/.exec('aba').groups.x",
+            ScriptValue::String("a".into()),
+        ),
+        (r"/a+?a/.exec('aaaa')[0].length", Number(2.)),
+        (r"/(?:a?)*b/.test('b')", Boolean(true)),
+        (r"/./u.exec('😀')[0].length", Number(2.)),
+        (r"/./.exec('😀')[0].length", Number(1.)),
+        (r"let r=/x/;r.exec=()=>({});r.test('y')", Boolean(true)),
+        (
+            r"let r=/x/g;Object.freeze(r);try{r.exec('x')}catch(e){e instanceof TypeError}",
+            Boolean(true),
+        ),
+    ]);
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        for source in [
+            r"/(?<=([ab]+)([bc]+))$/.exec('abc').join(',')===',a,bc'",
+            r"/(?<!x)b/.test('ab')&&!/(?<!x)b/.test('xb')",
+            r"/(?<=😀)x/u.exec('😀x').index===2",
+            r"/(?=(a+))a*b\1/.exec('baabac')[0]==='aba'",
+            r"/(?!a)b/.test('ab')&&!/(?!a)a/.test('a')",
+            r"/(?<=\1(a))b/.test('aab')",
+            // V8 folds the Kelvin sign to ASCII only in Unicode mode.
+            r"/\w/iu.test('K')&&!/\w/i.test('K')",
+            r"let m=/(?<part>a)(b)?/d.exec('za');m.indices.groups.part===m.indices[1]&&m.indices[0][0]===1&&m.indices[1][1]===2&&m.indices[2]===undefined",
+            r"/(a|(b))+/.exec('ba')[2]===undefined",
+            r"/^😀+$/u.test('😀😀')",
+            r"/^a.b$/s.test('a\nb')",
+            r"RegExp.prototype.test.call({exec(){return null}},'a')===false",
+            r"try{RegExp.prototype.test.call({exec(){return 0}},'a')}catch(e){e instanceof TypeError}",
+        ] {
+            assert_eq!(
+                realm.evaluate_script(source).unwrap(),
+                Boolean(true),
+                "{source}"
+            )
+        }
+    }
+}
+#[test]
+fn regexp_work_limits() {
+    for limits in [
+        Limits {
+            instructions: 1500,
+            ..Limits::default()
+        },
+        Limits {
+            operands: 64,
+            ..Limits::default()
+        },
+    ] {
+        let mut realm = Runtime::new(limits).unwrap().into_realm();
+        assert_eq!(
+            realm
+                .evaluate_script("try{/^(a+)+$/.test('aaaaaaaaaaaaaaaaaaaa!')}catch(e){0}")
+                .unwrap_err()
+                .kind(),
+            ExceptionKind::Limit
+        );
+    }
+}
+
+#[test]
+fn regexp_match_and_search() {
+    compare(&[
+        (
+            r"let r=/a/g;r.lastIndex=4;'ba'.search(r)===1&&r.lastIndex===4",
+            Boolean(true),
+        ),
+        (r"'😀'.match(/(?:)/gu).length", Number(2.)),
+        (
+            r"'ab'.match(/z/g)===null&&'abc'.search('z')===-1",
+            Boolean(true),
+        ),
+        (r"'aabc'.match('a+')[0]", ScriptValue::String("aa".into())),
+        (
+            r"'abaca'.match(/a./g).join(',')",
+            ScriptValue::String("ab,ac".into()),
+        ),
+        (
+            r"'abc'.search({[Symbol.search](s){return s.length}})",
+            Number(3.),
+        ),
+        (
+            r"'abc'.match({[Symbol.match](s){return s.length}})",
+            Number(3.),
+        ),
+        (
+            r"Object.keys(/x/.exec('x')).join(',')",
+            ScriptValue::String("0,index,input,groups".into()),
+        ),
+    ]);
+}
+
+#[test]
+fn function_arguments() {
+    compare(&[
+        (
+            "function f(){return arguments}let a=f(1,2);a.length===2&&a[1]===2&&a.callee===f&&!Array.isArray(a)",
+            Boolean(true),
+        ),
+        ("function f(){return ()=>arguments[0]}f(42)()", Number(42.)),
+        ("function f(arguments){return arguments}f(7)", Number(7.)),
+        (
+            "function f(...args){return [...arguments][1]}f(2,3)",
+            Number(3.),
+        ),
+        (
+            "function f(x){'use strict';x=9;return arguments[0]}f(2)",
+            Number(2.),
+        ),
+        (
+            "function f(){'use strict';try{arguments.callee}catch(e){return e instanceof TypeError}}f()",
+            Boolean(true),
+        ),
+    ])
+}

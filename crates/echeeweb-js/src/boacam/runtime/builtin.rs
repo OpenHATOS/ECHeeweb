@@ -45,6 +45,8 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
 ];
 const NAMESPACES: &[&str] = &["Reflect"];
 const METHODS: &[(&str, usize)] = &[
+    ("RegExp.prototype.exec", 1),
+    ("RegExp.prototype.test", 1),
     ("RegExp.prototype.toString", 0),
     ("RegExp.prototype.flags", 0),
     ("RegExp.prototype.source", 0),
@@ -77,6 +79,8 @@ const METHODS: &[(&str, usize)] = &[
     ("String.prototype.codePointAt", 1),
     ("String.prototype.concat", 1),
     ("String.prototype.endsWith", 1),
+    ("String.prototype.match", 1),
+    ("String.prototype.search", 1),
     ("String.prototype.includes", 1),
     ("String.prototype.indexOf", 1),
     ("String.prototype.lastIndexOf", 1),
@@ -423,6 +427,19 @@ impl Runtime {
                 self.object_mut(target)?.insert(name.into(), desc);
             }
         }
+        for (name, id) in [
+            ("match", "RegExp.prototype.match"),
+            ("search", "RegExp.prototype.search"),
+        ] {
+            let func = self.install_function(id, &format!("[Symbol.{name}]"), 1)?;
+            let symbol = self.symbols.well_known(name)?;
+            let proto = self.intrinsic("RegExp.prototype")?;
+            let target = self.object_mut(proto)?;
+            let field: Rc<str> = symbol.symbol_name().into();
+            target.symbols.insert(field.clone(), symbol);
+            target.insert(field, Property::hidden(V::Object(func)));
+        }
+        self.install_function("%ThrowTypeError%", "", 0)?;
         self.install_function("String.prototype.iterator", "[Symbol.iterator]", 0)?;
         let iter = self.symbols.well_known("iterator")?;
         for (class, method) in [
@@ -452,6 +469,12 @@ impl Runtime {
         args: &[V],
         new_target: Option<Key>,
     ) -> Js<V> {
+        if id == "%ThrowTypeError%" {
+            return Err(Fault::Native(
+                NativeError::Type,
+                "Restricted arguments property",
+            ));
+        }
         let construct = new_target.is_some();
         if id == "Proxy" && construct || id == "Proxy.revocable" && !construct {
             return self.new_proxy(args, !construct);

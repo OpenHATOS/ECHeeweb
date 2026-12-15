@@ -13,7 +13,7 @@ fn range() -> Fault {
 fn text_limit() -> Fault {
     Fault::Limit("text units")
 }
-fn whitespace(c: u16) -> bool {
+pub(super) fn whitespace(c: u16) -> bool {
     matches!(c,9..=13|32|0xa0|0x1680|0x2000..=0x200a|0x2028|0x2029|0x202f|0x205f|0x3000|0xfeff)
 }
 fn relative(n: f64, len: usize) -> usize {
@@ -159,6 +159,9 @@ impl Runtime {
         }
         if this.nullish() {
             return Err(incompatible());
+        }
+        if matches!(method, "match" | "search") {
+            return self.string_regexp(method, this, arg(args, 0));
         }
         if matches!(method, "split" | "replace" | "replaceAll")
             && let Some(V::Object(k)) = args.first()

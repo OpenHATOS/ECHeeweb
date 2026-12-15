@@ -434,6 +434,7 @@ impl Runtime {
             )) => (false, arity),
             _ => return Err(Fault::Unsupported("async or generator call")),
         };
+        let ordinary = receiver.is_none();
         let params = child(&unit, id, arity - 2)?;
         let body = child(&unit, id, arity - 1)?;
         let strict = unit.metadata().scopes[unit.blocks()[body as usize].scope].strict;
@@ -486,10 +487,56 @@ impl Runtime {
             };
             self.define(env, name, value, true, false)?;
         }
+        if ordinary
+            && unit.arguments_used[unit.blocks()[body as usize].scope]
+            && !self.environment(env)?.slots.contains_key("arguments")
+        {
+            let restricted = strict
+                || (count > 0
+                    && matches!(
+                        action(&unit, child(&unit, params, count - 1)?),
+                        Some((Action::RestParameter, _))
+                    ));
+            let object = self.arguments_object(key, args, restricted)?;
+            self.define(env, "arguments".into(), V::Object(object), !strict, false)?;
+        }
         let mut frame = Frame::new(unit, body, env, env, this);
         if let Some(new) = new_target {
             frame.new_target = V::Object(new)
         }
         Ok((frame, expression))
+    }
+}
+
+impl Runtime {
+    fn arguments_object(&mut self, callee: Key, args: &[V], restricted: bool) -> Js<Key> {
+        let obj = self.plain()?;
+        self.define_own(
+            obj,
+            "length".into(),
+            Property::hidden(V::Number(args.len() as f64)),
+        )?;
+        for (i, v) in args.iter().enumerate() {
+            self.tick()?;
+            self.property(obj, i.to_string().into(), v.clone())?;
+        }
+        let desc = if restricted {
+            let throw = V::Object(self.intrinsic("%ThrowTypeError%")?);
+            Property {
+                configurable: false,
+                enumerable: false,
+                ..Property::accessor(throw.clone(), throw)
+            }
+        } else {
+            Property::hidden(V::Object(callee))
+        };
+        self.define_own(obj, "callee".into(), desc)?;
+        let iter = self.symbols.well_known("iterator")?;
+        self.define_own(
+            obj,
+            iter.symbol_name().into(),
+            Property::hidden(V::Object(self.intrinsic("Array.prototype.values")?)),
+        )?;
+        Ok(obj)
     }
 }

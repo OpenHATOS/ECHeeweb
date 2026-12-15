@@ -598,9 +598,9 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-This check runs 105 scripts in the same four modes as the interpreter check.
+This check runs 191 scripts in the same four modes as the interpreter check.
 It loads the original `compareArray.js` and `proxyTrapsHelper.js` files when a script specifies them.
-The 420 runs check selected operations on strings, regular expressions, arrays, collections, symbols, objects, proxies, errors, BigInt and buffers.
+The 764 runs check selected operations on strings, regular expressions, arrays, collections, symbols, objects, proxies, errors, BigInt and buffers.
 Some scripts use `assert.throws` to check the constructor of the exception.
 The path in each row identifies the Test262 case under `test/built-ins`.
 The report includes the text budget and the cumulative use of UTF-16 units.
@@ -663,9 +663,15 @@ These limits do not set a memory limit for the browser process.
 
 The interpreter supports ordinary and rest parameters, closures, data properties, loops and exception handlers.
 The object model and built-ins are incomplete.
+Ordinary functions expose `arguments`. Arrow functions use the enclosing binding.
+In non-strict functions, updates to parameters and `arguments` indices do not yet propagate to each other.
 Boacam can construct regular expressions and read their source and flags.
 The parser accepts at most 32 opening parentheses and brackets in total, including escaped characters.
-Pattern matching, destructuring, classes, async calls and modules are unavailable.
+Use `exec`, `test`, `String.prototype.match` and `String.prototype.search` with supported patterns.
+The matcher counts steps against the script budget.
+The operand limit also bounds saved alternatives, captures and pending operations.
+Unicode property escapes, set operations, inline modifiers and regular expression replacement and split remain incomplete.
+Destructuring, classes, async calls and modules are unavailable.
 The interpreter does not send unsupported scripts to Boa.
 
 #### Check object and built-in behavior
@@ -680,6 +686,9 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Reflect.get`, `Reflect.set` | `explicit_reflect_receivers` | Accessors, inherited properties, receiver attributes and explicit undefined values |
 | `String`, `Boolean`, `Number` | `string_code_units_and_conversion` | UTF-16 indices, iteration, search, replacement, wrappers and conversion |
 | `RegExp` | `regexp_construction` | Source, flags, `lastIndex`, syntax errors and string method restrictions |
+| RegExp execution | `regexp_execution`, `regexp_work_limits` | Captures, indices, backreferences, lookaround, sticky and global matches, and work limits |
+| String pattern methods | `regexp_match_and_search` | Custom symbol methods, empty matches, UTF-16 positions and restoration of `lastIndex` |
+| `arguments` | `function_arguments` | Indexed values, length, iteration, arrow functions, parameter shadowing and strict access restrictions |
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
 | `Error` and native error types | `javascript_error_objects` | Constructor identity, messages, causes, aggregate errors and explicit throw values |

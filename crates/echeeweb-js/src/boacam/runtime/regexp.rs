@@ -1,5 +1,6 @@
 //! RegExp objects preserve their original UTF-16 pattern independently of
 //! the escaped source text exposed by the prototype getter.
+mod matcher;
 use super::*;
 use builtin::arg;
 use oxc_allocator::Allocator;
@@ -194,6 +195,13 @@ impl Runtime {
         let name = id
             .strip_prefix("RegExp.prototype.")
             .ok_or(Fault::Internal)?;
+        if matches!(name, "match" | "search") {
+            let input = self.units(arg(args, 0))?;
+            return self.regexp_symbol(key, input, name);
+        }
+        if matches!(name, "test" | "exec") {
+            return self.regexp_run(key, arg(args, 0), name == "test");
+        }
         if name == "toString" {
             let source = self.get(key, "source")?;
             let source = self.text_value(source)?;
@@ -232,5 +240,177 @@ impl Runtime {
             .find(|(field, _)| *field == name)
             .ok_or(Fault::Internal)?;
         Ok(V::Bool(pattern.flags.contains(*flag)))
+    }
+}
+
+impl Runtime {
+    fn write_last_index(&mut self, key: Key, n: usize) -> Js<()> {
+        if !self.set(key, "lastIndex".into(), V::Number(n as f64))? {
+            return Err(Fault::Native(NativeError::Type, "Cannot set lastIndex"));
+        }
+        Ok(())
+    }
+    fn regexp_run(&mut self, key: Key, value: V, test: bool) -> Js<V> {
+        if !test && !matches!(self.object(key)?.kind, ObjectKind::RegExp(_)) {
+            return Err(incompatible());
+        }
+        let input = self.units(value)?;
+        if test {
+            return Ok(V::Bool(self.regexp_exec(key, input)? != V::Null));
+        }
+        self.builtin_exec(key, input)
+    }
+    fn regexp_exec(&mut self, key: Key, input: Rc<[u16]>) -> Js<V> {
+        let exec = self.get(key, "exec")?;
+        if self.callable(&exec) {
+            return match self.invoke(exec, V::Object(key), &[V::String(input)], false)? {
+                v @ (V::Null | V::Object(_)) => Ok(v),
+                _ => Err(incompatible()),
+            };
+        }
+        self.builtin_exec(key, input)
+    }
+    fn builtin_exec(&mut self, key: Key, input: Rc<[u16]>) -> Js<V> {
+        let ObjectKind::RegExp(re) = &self.object(key)?.kind else {
+            return Err(incompatible());
+        };
+        let re = re.clone();
+        let indexed = re.flags.contains(['g', 'y']);
+        let last = self.get(key, "lastIndex")?;
+        let offset = self.primitive(last, "number")?.number()? as usize;
+        let Some(hit) = matcher::find(self, &re, &input, if indexed { offset } else { 0 })? else {
+            if indexed {
+                self.write_last_index(key, 0)?
+            }
+            return Ok(V::Null);
+        };
+        let (start, end) = hit.ranges[0].ok_or(Fault::Internal)?;
+        if indexed {
+            self.write_last_index(key, end)?
+        }
+        let result = self.match_array(&hit, &input, Some(start))?;
+        if re.flags.contains('d') {
+            let indices = self.match_array(&hit, &input, None)?;
+            self.property(result, "indices".into(), V::Object(indices))?;
+        }
+        Ok(V::Object(result))
+    }
+    fn match_array(
+        &mut self,
+        hit: &matcher::Hit,
+        input: &Rc<[u16]>,
+        start: Option<usize>,
+    ) -> Js<Key> {
+        let array = self.array()?;
+        let groups = if hit.names.iter().any(Option::is_some) {
+            Some(self.ordinary(None)?)
+        } else {
+            None
+        };
+        for (i, range) in hit.ranges.iter().enumerate() {
+            let v = match *range {
+                None => V::Undefined,
+                Some((a, b)) if start.is_none() => {
+                    self.array_of([V::Number(a as f64), V::Number(b as f64)])?
+                }
+                Some((a, b)) => {
+                    self.charge_text(b - a)?;
+                    V::String(input[a..b].into())
+                }
+            };
+            self.property(array, i.to_string().into(), v.clone())?;
+            if let Some(k) = groups
+                && i > 0
+                && let Some(name) = &hit.names[i - 1]
+                && (range.is_some() || !self.has(k, name)?)
+            {
+                self.property(k, name.as_str().into(), v)?;
+            }
+        }
+        if let Some(start) = start {
+            self.property(array, "index".into(), V::Number(start as f64))?;
+            self.property(array, "input".into(), V::String(input.clone()))?;
+        }
+        self.property(
+            array,
+            "groups".into(),
+            groups.map_or(V::Undefined, V::Object),
+        )?;
+        Ok(array)
+    }
+}
+
+impl Runtime {
+    pub(super) fn string_regexp(&mut self, name: &str, this: V, pattern: V) -> Js<V> {
+        let field = self.symbols.well_known(name)?.symbol_name();
+        if !pattern.nullish() {
+            let object = self.box_value(pattern.clone())?;
+            let hook = self.get(object, &field)?;
+            if !hook.nullish() {
+                return self.invoke(hook, pattern, &[this], false);
+            }
+        }
+        let input = self.text_value(this)?;
+        let raw = if pattern == V::Undefined {
+            Rc::from([])
+        } else {
+            self.units(pattern)?
+        };
+        let re = self.new_regexp(raw, String::new(), self.intrinsic("RegExp.prototype")?)?;
+        let hook = self.get(re.key()?, &field)?;
+        self.invoke(hook, re, &[input], false)
+    }
+    fn regexp_symbol(&mut self, key: Key, input: Rc<[u16]>, name: &str) -> Js<V> {
+        if name == "search" {
+            let old = self.get(key, "lastIndex")?;
+            old.trace(&mut |k| self.temporary.push(k));
+            if !object::same(&old, &V::Number(0.)) {
+                self.write_last_index(key, 0)?
+            }
+            let result = self.regexp_exec(key, input)?;
+            result.trace(&mut |k| self.temporary.push(k));
+            if !object::same(&self.get(key, "lastIndex")?, &old)
+                && !self.set(key, "lastIndex".into(), old)?
+            {
+                return Err(incompatible());
+            }
+            return if result == V::Null {
+                Ok(V::Number(-1.))
+            } else {
+                self.get(result.key()?, "index")
+            };
+        }
+        let flags = self.get(key, "flags")?;
+        let flags = self.units(flags)?;
+        if !flags.contains(&103) {
+            return self.regexp_exec(key, input);
+        }
+        let unicode = flags.contains(&117) || flags.contains(&118);
+        self.write_last_index(key, 0)?;
+        let array = self.array()?;
+        let mut count = 0;
+        loop {
+            self.tick()?;
+            let mark = self.temporary.len();
+            let result = self.regexp_exec(key, input.clone())?;
+            if result == V::Null {
+                return Ok(if count == 0 {
+                    V::Null
+                } else {
+                    V::Object(array)
+                });
+            }
+            let first = self.get(result.key()?, "0")?;
+            let text = self.units(first)?;
+            if text.is_empty() {
+                let last = self.get(key, "lastIndex")?;
+                let offset = self.primitive(last, "number")?.number()? as usize;
+                let step = matcher::point(&input, offset, unicode).map_or(1, |(_, n)| n);
+                self.write_last_index(key, offset.saturating_add(step))?;
+            }
+            self.property(array, count.to_string().into(), V::String(text))?;
+            count += 1;
+            self.temporary.truncate(mark);
+        }
     }
 }

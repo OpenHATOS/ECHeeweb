@@ -310,6 +310,7 @@ pub struct Block {
 #[derive(Debug)]
 pub struct Bytecode {
     goal: Goal,
+    pub(super) arguments_used: Vec<bool>,
     metadata: Program,
     constants: Vec<Constant>,
     names: Vec<Name>,
@@ -453,7 +454,23 @@ impl Bytecode {
         if references.next().is_some() || declarations.next().is_some() {
             return Err(InvalidMetadata);
         }
+        // An arrow can read arguments from an enclosing function. Propagate
+        // that possibility once so calls need no scan of the source.
+        let mut arguments_used = vec![false; metadata.scopes.len()];
+        for reference in &metadata.references {
+            if reference.name == "arguments" {
+                arguments_used[reference.scope] = true
+            }
+        }
+        for (i, scope) in metadata.scopes.iter().enumerate().rev() {
+            if arguments_used[i]
+                && let Some(parent) = scope.parent
+            {
+                arguments_used[parent] = true
+            }
+        }
         Ok(Self {
+            arguments_used,
             goal,
             metadata,
             constants,
