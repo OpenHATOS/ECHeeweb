@@ -655,10 +655,10 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMBER_REPORT="$PWD/number.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_number_format -- --ignored --nocapture
 ```
 
-The baseline workflow saves `number.tsv`. It runs 194 selected `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
-Each script runs in both strictness modes with normal and stress collection. The report contains 784 checks.
-The tests cover options, locale selection, decimal, currency and percent output, rounding, signs, exponents and parts.
-The unit constructor and significant digit carry tests use up to four million instructions each.
+The baseline workflow saves `number.tsv`. It runs 207 selected `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
+Each script runs in both strictness modes with normal and stress collection. The report contains 836 checks.
+The tests cover options, locale selection, decimal, currency, unit and percent output, rounding, signs, exponents and parts.
+The exhaustive unit tests and the significant digit carry test use up to four million instructions each.
 The mixed rounding priority test uses up to 16 million instructions and 16 nested callbacks.
 These larger limits apply only to the test harness.
 
@@ -799,7 +799,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
-| `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
+| `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
 | `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
@@ -868,10 +868,15 @@ The bound `format` function retains the options of the formatter.
 The locale methods on numbers and BigInts use the same formatter. The default locale is `en-US`.
 CLDR 49 supplies the digits, signs, separators and group sizes. The Rust crate `fixed_decimal` 0.7.3 rounds the decimal digits.
 Boacam supports standard, scientific and engineering notation for decimal and percent output.
-The percent style multiplies the value by 100. The short and narrow percent unit uses the symbol without that step.
+The percent style multiplies the value by 100. The percent unit leaves the value unchanged.
 For currency amounts, select a three-letter code and a display option of `symbol`, `narrowSymbol` or `code`.
 For example, `Intl.NumberFormat('en-US', {style:'currency', currency:'USD', currencySign:'accounting'}).format(-1)` returns `($1.00)`.
-Currency names, other unit output, compact notation and ranges remain incomplete.
+Use `Intl.NumberFormat('en', {style:'unit', unit:'kilometer-per-hour', unitDisplay:'long'}).format(2)` to get `2 kilometers per hour`.
+Boacam supports long, short and narrow forms for 45 simple units and pairs of those units.
+CLDR 49 supplies unit patterns for 657 locales. ICU4X 2.4.0 selects a plural category after the formatter rounds the value.
+For a compound unit, Boacam first checks for a dedicated pattern. Otherwise it combines the two unit patterns.
+The generic compound form can differ from locale conventions for grammatical case.
+Currency names, compact notation and ranges remain incomplete.
 
 Use `getTimeZones()` to list the time zones for an explicit region in alphabetical order.
 For example, `new Intl.Locale('en-GB').getTimeZones()` returns `['Europe/London']`.
@@ -882,12 +887,12 @@ The locale tests do not establish full `Intl` conformance.
 
 Boacam uses local CLDR 49.0.0 and IANA 2026f tables for these lists.
 To reproduce the tables, run these commands from the repository root with Python 3, npm, curl and rustfmt.
-The npm and curl commands download the data archives. The generator checks all four SHA-256 hashes.
+The npm and curl commands download the data archives. The generator checks all five SHA-256 hashes.
 It verifies prefix lookup for all 657 number data files before it writes the Rust source.
 
 ```sh
 archive_dir=$(mktemp -d)
-npm pack --ignore-scripts --pack-destination "$archive_dir" cldr-core@49.0.0 cldr-numbers-full@49.0.0
+npm pack --ignore-scripts --pack-destination "$archive_dir" cldr-core@49.0.0 cldr-numbers-full@49.0.0 cldr-units-full@49.0.0
 curl -fSL https://unicode.org/Public/cldr/49/core.zip -o "$archive_dir/core.zip"
 curl -fSL https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz -o "$archive_dir/tzdata2026f.tar.gz"
 python3 tools/locale_tables.py "$archive_dir"

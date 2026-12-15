@@ -1608,6 +1608,13 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/prototype/format/signDisplay-rounding.js",
         "NumberFormat/prototype/format/signDisplay-zh-TW.js",
         "NumberFormat/prototype/format/this-value-not-numberformat.js",
+        "NumberFormat/prototype/format/unit-de-DE.js",
+        "NumberFormat/prototype/format/unit-en-US.js",
+        "NumberFormat/prototype/format/unit-ja-JP.js",
+        "NumberFormat/prototype/format/unit-ko-KR.js",
+        "NumberFormat/prototype/format/unit-zh-TW.js",
+        "NumberFormat/prototype/format/units-invalid.js",
+        "NumberFormat/prototype/format/units.js",
         "NumberFormat/prototype/format/useGrouping-de-DE.js",
         "NumberFormat/prototype/format/useGrouping-en-IN.js",
         "NumberFormat/prototype/format/useGrouping-en-US.js",
@@ -1645,6 +1652,12 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/prototype/formatToParts/signDisplay-negative-zh-TW.js",
         "NumberFormat/prototype/formatToParts/signDisplay-zh-TW.js",
         "NumberFormat/prototype/formatToParts/this-value-not-numberformat.js",
+        "NumberFormat/prototype/formatToParts/unit-de-DE.js",
+        "NumberFormat/prototype/formatToParts/unit-en-US.js",
+        "NumberFormat/prototype/formatToParts/unit-ja-JP.js",
+        "NumberFormat/prototype/formatToParts/unit-ko-KR.js",
+        "NumberFormat/prototype/formatToParts/unit-zh-TW.js",
+        "NumberFormat/prototype/formatToParts/unit.js",
         "NumberFormat/prototype/formatToParts/value-tonumber.js",
         "NumberFormat/prototype/prop-desc.js",
         "NumberFormat/prototype/resolvedOptions/basic.js",
@@ -1687,7 +1700,7 @@ fn boacam_number_format() -> Result<(), String> {
         "Locale/prototype/getNumberingSystems/lookup-locale-by-prefix.js",
         "Locale/prototype/getNumberingSystems/unsupported-defaults-to-latn.js",
     ];
-    run_suite("intl402", cases, "BOACAM_NUMBER_REPORT", 784)
+    run_suite("intl402", cases, "BOACAM_NUMBER_REPORT", 836)
 }
 
 fn run_suite(
@@ -1735,6 +1748,7 @@ fn run_suite(
                         | "propertyHelper.js"
                         | "isConstructor.js"
                         | "testIntl.js"
+                        | "testIntlNumberFormat.js"
                         | "testAtomics.js"
                         | "testTypedArray.js"
                         | "nans.js"
@@ -1797,6 +1811,7 @@ fn run_suite(
                 if matches!(
                     *path,
                     "NumberFormat/constructor-unit.js"
+                        | "NumberFormat/prototype/format/units.js"
                         | "NumberFormat/prototype/format/format-significant-digits-rounding-magnitude.js"
                 ) {
                     limits.instructions = 4_000_000;

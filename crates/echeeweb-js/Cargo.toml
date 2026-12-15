@@ -28,5 +28,6 @@ icu_collator = { version = "=2.4.0", default-features = false, features = ["comp
 icu_locale = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 icu_locale_core = { version = "=2.4.0", default-features = false }
 icu_normalizer = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
+icu_plurals = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 icu_properties = { version = "=2.4.0", default-features = false, features = ["compiled_data"] }
 oxc_regular_expression = "=0.163.0"

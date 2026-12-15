@@ -2,6 +2,7 @@
 use super::*;
 mod options;
 mod render;
+mod unit;
 
 #[derive(Debug)]
 pub(in super::super) struct NumberFormat {
@@ -14,6 +15,7 @@ pub(in super::super) struct NumberFormat {
     currency_display: String,
     currency_sign: String,
     unit: String,
+    unit_format: Option<unit::Unit>,
     unit_display: String,
     notation: String,
     compact: String,

@@ -4,7 +4,7 @@ use fixed_decimal::{
     UnsignedRoundingMode as Unsigned,
 };
 
-type Parts = Vec<(&'static str, String)>;
+pub(super) type Parts = Vec<(&'static str, String)>;
 
 enum Input {
     Finite(Decimal),
@@ -139,10 +139,7 @@ impl NumberFormat {
     }
 
     fn render(&self, value: Input) -> Js<Parts> {
-        let percent_unit =
-            self.style == "unit" && self.unit == "percent" && self.unit_display != "long";
-        if (self.style == "unit" && !percent_unit)
-            || (self.style == "currency" && self.currency_display == "name")
+        if (self.style == "currency" && self.currency_display == "name")
             || self.notation == "compact"
         {
             return Err(Fault::Unsupported("number format style or notation"));
@@ -163,8 +160,7 @@ impl NumberFormat {
             accounting,
         ] = *self.symbols;
         let pct = self.style == "percent";
-        let percent_kind = if percent_unit { "unit" } else { "percentSign" };
-        let pattern = if pct || percent_unit {
+        let pattern = if pct {
             percent_pattern
         } else if self.style == "currency" {
             if self.currency_sign == "accounting" {
@@ -247,7 +243,7 @@ impl NumberFormat {
                 }
                 match ch {
                     '-' => symbol(out, sign.0, sign.1),
-                    '%' => symbol(out, percent_kind, percent),
+                    '%' => symbol(out, "percentSign", percent),
                     _ => {
                         // Separate alphabetic currency labels from adjacent digits.
                         let label = &self.currency_symbol;
@@ -269,7 +265,7 @@ impl NumberFormat {
             }
         };
         affix(&mut out, &pattern[..first], true);
-        if let Some(n) = number {
+        if let Some(n) = &number {
             let high = *n.magnitude_range().end();
             let low = *n.magnitude_range().start();
             let min_group = match self.grouping.as_str() {
@@ -326,6 +322,9 @@ impl NumberFormat {
             out.push(("infinity", infinity.into()));
         }
         affix(&mut out, &pattern[last + 1..], false);
+        if let Some(unit) = &self.unit_format {
+            return Ok(unit.wrap(number.as_ref(), out));
+        }
         Ok(out)
     }
 }

@@ -2463,3 +2463,27 @@ fn number_format_precision_locales_and_receivers() {
         }
     }
 }
+
+#[test]
+fn localized_units_follow_rounded_values() {
+    for stress in [false, true] {
+        for source in [
+            "let n=Intl.NumberFormat('en',{style:'unit',unit:'meter',unitDisplay:'long',maximumFractionDigits:0});n.format(1.2)==='1 meter'&&n.format(-2)==='-2 meters'",
+            "let n=Intl.NumberFormat('en',{style:'unit',unit:'meter',unitDisplay:'long',minimumFractionDigits:1});n.format(1)==='1.0 meters'",
+            "let n=Intl.NumberFormat('en',{style:'unit',unit:'byte-per-second',unitDisplay:'long'});n.format(1)==='1 byte per second'&&n.format(4)==='4 bytes per second'",
+            "let n=Intl.NumberFormat('en',{style:'unit',unit:'acre-per-acre',unitDisplay:'long'});n.format(3)==='3 acres per acre'",
+            "let n=Intl.NumberFormat('zh-TW',{style:'unit',unit:'kilometer-per-hour',unitDisplay:'long'});let a=n.formatToParts(-1);a[0].type==='unit'&&a[0].value==='每小時'&&a.map(p=>p.value).join('')===n.format(-1)",
+            "let n=Intl.NumberFormat('ru',{style:'unit',unit:'day',unitDisplay:'long'});n.format(2)==='2 дня'&&n.format(5)==='5 дней'",
+            "let n=Intl.NumberFormat('en',{style:'unit',unit:'percent'});n.format(2)==='2%'&&n.formatToParts(2)[1].type==='unit'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

@@ -1,57 +1,11 @@
 use super::*;
 
-const UNITS: &[&str] = &[
-    "acre",
-    "bit",
-    "byte",
-    "celsius",
-    "centimeter",
-    "day",
-    "degree",
-    "fahrenheit",
-    "fluid-ounce",
-    "foot",
-    "gallon",
-    "gigabit",
-    "gigabyte",
-    "gram",
-    "hectare",
-    "hour",
-    "inch",
-    "kilobit",
-    "kilobyte",
-    "kilogram",
-    "kilometer",
-    "liter",
-    "megabit",
-    "megabyte",
-    "meter",
-    "microsecond",
-    "mile",
-    "mile-scandinavian",
-    "milliliter",
-    "millimeter",
-    "millisecond",
-    "minute",
-    "month",
-    "nanosecond",
-    "ounce",
-    "percent",
-    "petabyte",
-    "pound",
-    "second",
-    "stone",
-    "terabit",
-    "terabyte",
-    "week",
-    "yard",
-    "year",
-];
-
 fn unit_valid(name: &str) -> bool {
     match name.split_once("-per-") {
-        Some((first, second)) => UNITS.contains(&first) && UNITS.contains(&second),
-        None => UNITS.contains(&name),
+        Some((first, second)) => {
+            data::SIMPLE_UNITS.contains(&first) && data::SIMPLE_UNITS.contains(&second)
+        }
+        None => data::SIMPLE_UNITS.contains(&name),
     }
 }
 
@@ -203,6 +157,15 @@ impl Runtime {
         }
         let unit = unit.unwrap_or_default();
         let unit_display = text(self, "unitDisplay", &["short", "narrow", "long"], "short")?;
+        let unit_format = if style == "unit" {
+            let rows = data::unit_rows(base)
+                .or_else(|| prefix(&expanded, data::unit_rows))
+                .or_else(|| data::unit_rows("en"))
+                .ok_or(Fault::Internal)?;
+            Some(unit::Unit::new(base, rows, &unit, &unit_display)?)
+        } else {
+            None
+        };
         let notation = text(
             self,
             "notation",
@@ -328,6 +291,7 @@ impl Runtime {
             currency_sign,
             unit,
             unit_display,
+            unit_format,
             notation,
             minimum_integer,
             fraction,

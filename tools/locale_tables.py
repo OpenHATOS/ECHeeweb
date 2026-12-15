@@ -13,6 +13,7 @@ import zipfile
 
 OUTPUT = Path(__file__).resolve().parents[1] / "crates/echeeweb-js/src/boacam/runtime/intl"
 ARCHIVES = {
+    "cldr-units-full-49.0.0.tgz": "682630b8d892ed5d7aacc072d56b4f7828a6ed919741f4d0bbac2396c39eef07",
     "core.zip": "78403d8d6fb1fed6e208bf9001bf5be00bb5abfd9f8110dae062bf49309d6a89",
     "cldr-core-49.0.0.tgz": "085b1c7d83f00692505c79d575c21eea89534466eb3e70b455688851a45c87bc",
     "tzdata2026f.tar.gz": "01b4a91cec5167ed48c11e8ab78f2048cead78ce94b0cafcad0ae8c5a3044d3d",
@@ -136,6 +137,74 @@ def currency_symbols(rows):
     yield "];"
 
 
+SIMPLE_UNITS = """
+acre bit byte celsius centimeter day degree fahrenheit fluid-ounce foot gallon
+gigabit gigabyte gram hectare hour inch kilobit kilobyte kilogram kilometer liter
+megabit megabyte meter microsecond mile mile-scandinavian milliliter millimeter
+millisecond minute month nanosecond ounce percent petabyte pound second stone terabit
+terabyte week yard year
+""".split()
+
+
+def unit_tables(directory):
+    # The first 45 columns are sanctioned simple units. Additional columns
+    # provide dedicated CLDR patterns for common ratios and the generic per.
+    ratios = ["kilometer-per-hour", "liter-per-kilometer", "meter-per-second",
+              "mile-per-gallon", "mile-per-hour"]
+    for keys in (SIMPLE_UNITS, ratios):
+        if sorted(set(keys)) != keys:
+            raise ValueError("Unit identifiers must be unique and sorted for binary search")
+    names = SIMPLE_UNITS + ratios
+    yield f"pub(super) const SIMPLE_UNITS: &[&str] = &{json.dumps(SIMPLE_UNITS)};"
+    yield f"pub(super) const RATIOS: &[&str] = &{json.dumps(ratios)};"
+    categories = ["other", "one", "two", "few", "many", "zero"]
+    patterns = {}
+    groups = {}
+    with archive(directory, "cldr-units-full-49.0.0.tgz") as f:
+        for member in sorted(f, key=lambda m: m.name):
+            if not member.name.endswith("/units.json"):
+                continue
+            tag = member.name.split("/")[-2]
+            data = json.load(f.extractfile(member))["main"][tag]["units"]
+            indices = []
+            for width in ("long", "short", "narrow"):
+                units = {key.partition("-")[2]: value for key, value in data[width].items() if "-" in key}
+                for name in names:
+                    item = units[name]
+                    values = [item.get("unitPattern-count-" + cat, "") for cat in categories]
+                    values.append(item.get("perUnitPattern", ""))
+                    if not values[0] or any("|" in text for text in values):
+                        raise ValueError((tag, width, name))
+                    text = "|".join(values).rstrip("|")
+                    indices.append(patterns.setdefault(text, len(patterns)))
+                text = data[width]["per"]["compoundUnitPattern"]
+                indices.append(patterns.setdefault(text, len(patterns)))
+            groups.setdefault(tuple(indices), []).append(tag)
+    if len(patterns) > 65536:
+        raise ValueError("Too many unit patterns")
+    yield "#[rustfmt::skip]"
+    yield "pub(super) const UNIT_PATTERNS: &[&str] = &["
+    for text in patterns:
+        row = json.dumps(text, ensure_ascii=False)
+        row = "".join(f"\\u{{{ord(c):x}}}" if ord(c) > 127 and not c.isprintable() else c for c in row)
+        yield f"    {row},"
+    yield "];"
+    yield "#[rustfmt::skip]"
+    yield "pub(super) fn unit_rows(locale: &str) -> Option<&'static [u16]> {"
+    yield "    match locale {"
+    for indices, tags in groups.items():
+        labels = "\n        | ".join(
+            " | ".join(map(json.dumps, tags[i:i+8])) for i in range(0, len(tags), 8)
+        )
+        yield f"        {labels} => Some(&["
+        for i in range(0, len(indices), 17):
+            yield "            " + ", ".join(map(str, indices[i:i+17])) + ","
+        yield "        ]),"
+    yield "        _ => None,"
+    yield "    }"
+    yield "}"
+
+
 def generate(directory):
     with archive(directory, "cldr-core-49.0.0.tgz") as core:
         def supplemental(name):
@@ -196,6 +265,7 @@ def generate(directory):
         yield "    }"
         yield "}"
 
+    yield from unit_tables(directory)
     with archive(directory, "cldr-numbers-full-49.0.0.tgz") as numbers:
         entries = {}
         symbols = {}
