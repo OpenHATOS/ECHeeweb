@@ -1,13 +1,15 @@
 """Offline tests for the browser oracle, transport and fixture inputs."""
 
+import base64
 import os
 import subprocess
 import unittest
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 
-from drivers import Snapshot
+from drivers import Snapshot, candidate
 from fixtures import WPT, inputs, origins
 from PIL import Image
 from suite import CASES, Trace, assess
@@ -86,6 +88,31 @@ class Oracle(unittest.TestCase):
             (Path(tmp) / next(iter(WPT))).write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 inputs(Path(tmp))
+
+    @unittest.skipUnless(os.getenv("ECHEEWEB_TEST_BINARY"), "requires a fixture build")
+    def test_unread_snapshot_is_immutable_and_protocol_still_works(self):
+        args = SimpleNamespace(
+            mode="headless", binary=os.environ["ECHEEWEB_TEST_BINARY"]
+        )
+        with TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            files = {"/first": b"<p>first</p>", "/second": b"<p>second</p>"}
+            with origins(files, work) as (urls, _):
+                first = urls["main"] + "/first"
+                second = urls["main"] + "/second"
+                with candidate(args, work, first, True) as browser:
+                    browser.start(first)
+                    png = base64.b64decode(browser.tool("screenshot")["data"])
+                    browser.tool("navigate", url=second)
+                    result = browser.tool("screenshot")
+                    self.assertTrue(
+                        base64.b64decode(result["data"]).startswith(b"\x89PNG")
+                    )
+                    original = browser.read()
+                    self.assertEqual(original.url, first)
+                    self.assertIn("first", original.dom)
+                    self.assertEqual(original.png, png)
+                    self.assertEqual(browser.capture().url, second)
 
     @unittest.skipUnless(os.getenv("ECHEEWEB_TEST_BINARY"), "requires a fixture build")
     def test_fixture_ca_is_required(self):

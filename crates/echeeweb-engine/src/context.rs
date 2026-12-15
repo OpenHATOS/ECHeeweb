@@ -117,7 +117,11 @@ fn run(
                             }
                             #[cfg(feature = "compat-fixtures")]
                             PageCommand::FixtureSnapshot(dir, tabs) => {
-                                if let Err(error) = page.fixture_snapshot(&dir, tabs) {
+                                page.poll_and_resolve();
+                                if let Err(error) = page
+                                    .screenshot()
+                                    .and_then(|png| page.fixture_snapshot(&dir, tabs, &png))
+                                {
                                     eprintln!("Fixture capture: {error}");
                                 }
                             }

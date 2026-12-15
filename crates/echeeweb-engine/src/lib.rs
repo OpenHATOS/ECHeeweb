@@ -261,16 +261,27 @@ impl WebPage {
     }
 
     #[cfg(feature = "compat-fixtures")]
-    fn fixture_snapshot(&mut self, dir: &std::path::Path, tabs: usize) -> std::io::Result<Vec<u8>> {
-        // Same page and tick for DOM, URL and pixels. Publish the marker last.
-        self.poll_and_resolve();
-        std::fs::write(dir.join("dom.html"), self.dump_dom())?;
-        std::fs::write(dir.join("url"), self.url().as_str())?;
-        let png = self.screenshot()?;
-        std::fs::write(dir.join("paint.png"), &png)?;
-        std::fs::write(dir.join("tabs.tmp"), tabs.to_string())?;
-        std::fs::rename(dir.join("tabs.tmp"), dir.join("tabs"))?;
-        Ok(png)
+    fn fixture_snapshot(
+        &self,
+        dir: &std::path::Path,
+        tabs: usize,
+        png: &[u8],
+    ) -> std::io::Result<()> {
+        // Publish all files together. Until the reader removes this nonempty
+        // directory, no later capture can replace any of its contents.
+        if dir.join("complete").try_exists()? {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::WouldBlock,
+                "capture not consumed",
+            ));
+        }
+        let pending = dir.join("pending");
+        std::fs::create_dir(&pending)?;
+        std::fs::write(pending.join("dom.html"), self.dump_dom())?;
+        std::fs::write(pending.join("url"), self.url().as_str())?;
+        std::fs::write(pending.join("paint.png"), png)?;
+        std::fs::write(pending.join("tabs"), tabs.to_string())?;
+        std::fs::rename(pending, dir.join("complete"))
     }
 
     pub fn dump_dom(&self) -> String {

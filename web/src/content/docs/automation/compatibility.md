@@ -218,14 +218,15 @@ The Python packages and browser drivers are test tools only.
 Use the same fonts for each reference run.
 
 1. Get the [pinned WPT files](https://github.com/web-platform-tests/wpt/tree/9d6f54afc511a3561cef32a36e1d5a7438699853).
-   Keep the paths in the `WPT` table in `xtask/compat/browser/fixtures.py`.
+2. Keep the paths in the `WPT` table in `xtask/compat/browser/fixtures.py`.
    The runner checks each SHA-256 digest before it starts a browser.
-2. Get Chrome for Testing and Firefox from `xtask/compat/pins.toml`.
-3. Check each archive against its pin.
-4. Get the matching ChromeDriver and geckodriver. The initial test used ChromeDriver 159.0.8154.59 and geckodriver 0.37.1.
-5. Set `WPT` to the WPT directory. Set `OUT` to an empty directory outside the repository.
-6. Set `CHROME`, `FIREFOX`, `CHROMEDRIVER` and `GECKODRIVER` to the executable paths.
-7. Run these commands from the repository root.
+3. Get Chrome for Testing and Firefox from `xtask/compat/pins.toml`.
+4. Check each archive against its pin.
+5. Get the matching ChromeDriver and geckodriver. The initial test used ChromeDriver 159.0.8154.59 and geckodriver 0.37.1.
+6. Set `WPT` to the WPT directory.
+7. Set `OUT` to an empty directory outside the repository.
+8. Set `CHROME`, `FIREFOX`, `CHROMEDRIVER` and `GECKODRIVER` to the executable paths.
+9. Run these commands from the repository root.
 
 ```sh
 python3 -m venv "$OUT/env"
@@ -243,6 +244,7 @@ The runner sets the viewport to 1280 × 900 pixels at scale 1.
 It sets the time zone to UTC and the locale to `C.UTF-8`.
 
 ```bash
+set -e
 for mode in headless headed; do
   display=()
   if [[ $mode == headed ]]; then

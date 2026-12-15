@@ -413,6 +413,9 @@ impl Browser {
                     && tab.frame.is_some()
                 {
                     tab.send(PageCommand::FixtureSnapshot(dir.into(), self.tabs.len()));
+                } else {
+                    // Only a declined capture can be retried before publication.
+                    let _ = std::fs::write(std::path::Path::new(&dir).join("busy"), []);
                 }
                 return Task::none();
             }

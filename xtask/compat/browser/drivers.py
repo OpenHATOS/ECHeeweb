@@ -4,12 +4,15 @@ import base64
 import json
 import os
 import select
+import shutil
 import struct
 import subprocess
 import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from selenium import webdriver
 from selenium.webdriver.chrome.service import Service as ChromeService
@@ -177,15 +180,15 @@ class Candidate:
         self.error = threading.Event()
 
     def read(self):
-        ready = self.work / "tabs"
-        return Snapshot(
-            (self.work / "dom.html").read_text(),
-            (self.work / "url").read_text(),
-            int(ready.read_text()),
-            (self.work / "paint.png").read_bytes(),
-            self.error.is_set()
-            or b"checkpoint-test" in (self.work / "stderr").read_bytes(),
+        ready = self.work / "complete"
+        snap = Snapshot(
+            (ready / "dom.html").read_text(),
+            (ready / "url").read_text(),
+            int((ready / "tabs").read_text()),
+            (ready / "paint.png").read_bytes(),
         )
+        shutil.rmtree(ready)
+        return snap
 
     def line(self, stream):
         if not select.select([stream], [], [], 12)[0]:
@@ -226,18 +229,20 @@ class Window(Candidate):
         self.focused("key", "alt+Left")
 
     def capture(self):
-        marker = self.work / "tabs"
-        marker.unlink(missing_ok=True)
-        for _ in range(12):
+        busy = self.work / "busy"
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
             self.focused("key", "F8")
-            for _ in range(20):
-                time.sleep(0.025)
-                if marker.exists():
+            while time.monotonic() < deadline:
+                time.sleep(0.05)
+                if busy.exists():
+                    busy.unlink()
+                    break
+                if (self.work / "complete").exists():
                     snap = self.read()
-                    # The resize event can follow the first document frame.
+                    # Retry a resize only after consuming the previous frame.
                     if struct.unpack(">II", snap.png[16:24]) == (1280, 900):
                         return snap
-                    marker.unlink()
                     break
         raise TimeoutError("no window capture")
 
@@ -349,13 +354,24 @@ def candidate(args, work, url, history):
     headed = args.mode == "headed"
     env = dict(
         os.environ,
-        ECHEEWEB_FIXTURE_CAPTURE=str(work),
         ECHEEWEB_FIXTURE_CA=str(work / "ca.der"),
         WINIT_UNIX_BACKEND="x11",
     )
     env.pop("WAYLAND_DISPLAY", None)
     env.pop("ECHEEWEB_SMOKE_PNG", None)
     flags = candidate_flags(args.mode, history, url)
+    # A failed capture cannot leave files for a subsequent process.
+    with (
+        TemporaryDirectory(dir=work) as tmp,
+        launch(args, Path(tmp), headed, history, flags, env) as browser,
+    ):
+        yield browser
+
+
+@contextmanager
+def launch(args, work, headed, history, flags, env):
+    env["ECHEEWEB_FIXTURE_CAPTURE"] = str(work)
+    monitor = None
     with (work / "stderr").open("wb") as errors:
         p = subprocess.Popen(
             [args.binary, *flags],
@@ -366,9 +382,11 @@ def candidate(args, work, url, history):
         )
         try:
             if headed:
-                yield Window(work, p)
+                driver = Window(work, p)
+                yield driver
             elif history:
-                yield History(work, p)
+                driver = History(work, p)
+                yield driver
             else:
                 driver = Bidi(work, p)
                 endpoint = driver.line(p.stderr).decode().strip()
@@ -382,7 +400,8 @@ def candidate(args, work, url, history):
                         if b"Page script: Error: checkpoint-test" in line:
                             driver.error.set()
 
-                threading.Thread(target=observe, daemon=True).start()
+                monitor = threading.Thread(target=observe, daemon=True)
+                monitor.start()
                 with connect(
                     endpoint, proxy=None, max_size=16 << 20, close_timeout=1
                 ) as driver.socket:
@@ -390,6 +409,12 @@ def candidate(args, work, url, history):
         finally:
             p.kill()
             p.wait(timeout=5)
+            if monitor:
+                monitor.join(timeout=5)
+                if monitor.is_alive():
+                    raise TimeoutError("diagnostics did not drain")
             for stream in (p.stdin, p.stdout, p.stderr):
                 if stream:
                     stream.close()
+    if b"Page script: Error: checkpoint-test" in (work / "stderr").read_bytes():
+        driver.error.set()

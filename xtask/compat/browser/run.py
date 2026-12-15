@@ -140,6 +140,9 @@ def run_case(args, work, urls, requests, ref, folder, case):
         nullcontext(ref) if ref else candidate(args, work, url, case.history)
     ) as browser:
         snap, network, back = exercise(browser, case, urls, requests)
+    if not ref:
+        # Wait for the child and its diagnostics reader before checking errors.
+        snap.error = browser.error.is_set()
     captured = {"page": snap}
     if back:
         captured["back"] = back
