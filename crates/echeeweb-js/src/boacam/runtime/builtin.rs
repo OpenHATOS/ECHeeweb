@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
+    ("Intl.Locale", "Intl.Locale.prototype", 1),
     ("String", "String.prototype", 1),
     ("RegExp", "RegExp.prototype", 2),
     ("Date", "Date.prototype", 7),
@@ -44,8 +45,24 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("BigInt64Array", "BigInt64Array.prototype", 3),
     ("BigUint64Array", "BigUint64Array.prototype", 3),
 ];
-const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics"];
+const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
 const METHODS: &[(&str, usize)] = &[
+    ("Intl.getCanonicalLocales", 1),
+    ("Intl.Locale.prototype.toString", 0),
+    ("Intl.Locale.prototype.maximize", 0),
+    ("Intl.Locale.prototype.minimize", 0),
+    ("Intl.Locale.prototype.baseName", 0),
+    ("Intl.Locale.prototype.language", 0),
+    ("Intl.Locale.prototype.script", 0),
+    ("Intl.Locale.prototype.region", 0),
+    ("Intl.Locale.prototype.variants", 0),
+    ("Intl.Locale.prototype.calendar", 0),
+    ("Intl.Locale.prototype.collation", 0),
+    ("Intl.Locale.prototype.firstDayOfWeek", 0),
+    ("Intl.Locale.prototype.hourCycle", 0),
+    ("Intl.Locale.prototype.caseFirst", 0),
+    ("Intl.Locale.prototype.numeric", 0),
+    ("Intl.Locale.prototype.numberingSystem", 0),
     ("Atomics.add", 3),
     ("Atomics.and", 3),
     ("Atomics.compareExchange", 4),
@@ -449,7 +466,8 @@ impl Runtime {
                 };
                 self.install_cell(prototype, JsObject::new(Some(root), kind))?
             };
-            let k = self.install_function(name, name, length)?;
+            let k =
+                self.install_function(name, name.strip_prefix("Intl.").unwrap_or(name), length)?;
             self.object_mut(k)?
                 .insert("prototype".into(), Property::fixed(V::Object(proto)));
             self.object_mut(proto)?
@@ -475,7 +493,9 @@ impl Runtime {
                     );
                 }
             }
-            self.install_global(name, k)?;
+            if !name.starts_with("Intl.") {
+                self.install_global(name, k)?;
+            }
         }
         let number = self.intrinsic("Number")?;
         for (name, value) in [
@@ -528,7 +548,11 @@ impl Runtime {
             self.install_cell(id, proto)?;
         }
         self.install_math()?;
-        for name in ["JSON", "Atomics"] {
+        let intl = self.intrinsic("Intl")?;
+        let locale = self.intrinsic("Intl.Locale")?;
+        self.object_mut(intl)?
+            .insert("Locale".into(), Property::hidden(V::Object(locale)));
+        for name in ["JSON", "Atomics", "Intl", "Intl.Locale.prototype"] {
             let namespace = self.intrinsic(name)?;
             let key = self.symbols.well_known("toStringTag")?;
             let field: Rc<str> = key.symbol_name().into();
@@ -538,7 +562,7 @@ impl Runtime {
                 field,
                 Property {
                     configurable: true,
-                    ..Property::fixed(V::text(name))
+                    ..Property::fixed(V::text(name.strip_suffix(".prototype").unwrap_or(name)))
                 },
             );
         }
@@ -560,7 +584,9 @@ impl Runtime {
             let target = self.intrinsic(base)?;
             let getter = matches!(name, "size" | "description")
                 || views::is_getter(name)
-                || base == "RegExp.prototype" && regexp::getter(name);
+                || base == "RegExp.prototype" && regexp::getter(name)
+                || base == "Intl.Locale.prototype"
+                    && !matches!(name, "maximize" | "minimize" | "toString");
             let display = if getter {
                 format!("get {name}")
             } else {
@@ -658,6 +684,13 @@ impl Runtime {
         }
         if matches!(id.split('.').next(), Some("String" | "Boolean" | "Number")) {
             return self.primitive_builtin(id, this, args, new_target);
+        }
+        if id.starts_with("Intl.Locale") {
+            return self.locale_builtin(id, this, args, new_target);
+        }
+        if id == "Intl.getCanonicalLocales" {
+            let list = self.canonical_locales(arg(args, 0))?;
+            return self.array_of(list.iter().map(|tag| V::text(tag)));
         }
         if let Some(method) = id.strip_prefix("Atomics.") {
             return self.atomics_builtin(method, args);

@@ -256,11 +256,7 @@ impl Runtime {
                     slot.value = value;
                     Ok(())
                 };
-                if matches!(action(&f.unit, pattern), Some((Action::ObjectPattern, _))) {
-                    self.bind_object(&f.unit, pattern, value, initialize)?;
-                } else {
-                    initialize(self, binding(&f.unit, pattern)?, value)?;
-                }
+                self.bind_pattern(f, pattern, value, initialize)?;
             }
             f.index += 1;
             f.phase = 0;
@@ -612,23 +608,19 @@ impl Runtime {
         let left = f.arg(0)?;
         let declaration = if let Some((Action::Declare(kind), 1)) = action(&f.unit, left) {
             let decl = child(&f.unit, left, 0)?;
-            Some((*kind, binding(&f.unit, child(&f.unit, decl, 0)?)?))
+            Some((*kind, child(&f.unit, decl, 0)?))
         } else {
             None
         };
         if f.phase == 0 {
             f.last = V::Undefined;
-            if let Some((kind, name)) = &declaration
+            if let Some((kind, pattern)) = declaration
                 && !kind.is_var()
             {
                 f.env = self.extend(f.env)?;
-                self.define(
-                    f.env,
-                    name.clone(),
-                    V::Uninitialized,
-                    !kind.is_const(),
-                    true,
-                )?;
+                for name in self.pattern_names(&f.unit, pattern)? {
+                    self.define(f.env, name, V::Uninitialized, !kind.is_const(), true)?;
+                }
             }
             return f.eval(1, 1);
         }
@@ -675,16 +667,25 @@ impl Runtime {
         let Some(v) = next else {
             return f.result(f.last.clone());
         };
-        if let Some((kind, name)) = declaration {
-            if kind.is_var() {
-                let reference = self.resolve(f.env, &name, f.strict())?;
-                if let Err(e) = self.write(&reference, v) {
-                    return self.exit_iteration(f, of, e);
-                }
-            } else {
+        if let Some((kind, pattern)) = declaration {
+            if !kind.is_var() {
                 let outer = self.environment(f.env)?.outer.ok_or(Fault::Internal)?;
                 f.env = self.extend(outer)?;
-                self.define(f.env, name, v, !kind.is_const(), true)?;
+                self.temporary.push(f.env);
+                for name in self.pattern_names(&f.unit, pattern)? {
+                    self.define(f.env, name, V::Uninitialized, !kind.is_const(), true)?;
+                }
+            }
+            let result = self.bind_pattern(f, pattern, v, |rt, name, value| {
+                if kind.is_var() {
+                    let reference = rt.resolve(f.env, &name, f.strict())?;
+                    rt.write(&reference, value)
+                } else {
+                    rt.define(f.env, name, value, !kind.is_const(), true)
+                }
+            });
+            if let Err(e) = result {
+                return self.exit_iteration(f, of, e);
             }
             self.loop_body(f, 2)
         } else {

@@ -91,6 +91,12 @@ jobs:
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_builtins -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/builtins.tsv"
 
+      - name: Check Boacam locale operations under normal and stress collection
+        run: |
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_INTL_REPORT="$RUNNER_TEMP/results/intl.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_intl -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/intl.tsv"
+
       - name: Publish the comparison
         if: always()
         run: |
@@ -113,6 +119,7 @@ jobs:
             ${{ runner.temp }}/results/frontend.tsv
             ${{ runner.temp }}/results/interpreter.tsv
             ${{ runner.temp }}/results/builtins.tsv
+            ${{ runner.temp }}/results/intl.tsv
             ${{ runner.temp }}/results/*/input.json
             ${{ runner.temp }}/results/*/capabilities.json
             ${{ runner.temp }}/results/*/rep-*.jsonl

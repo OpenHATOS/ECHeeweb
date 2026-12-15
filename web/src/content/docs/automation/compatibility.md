@@ -619,6 +619,22 @@ The `String/prototype/repeat/repeat-string-n-times.js` script constructs its exp
 This loop alone allocates 50,005,000 units. The runner gives this case a budget of 67,108,864 units.
 The default budget remains 4,194,304 units.
 
+### Check Boacam locale operations with Test262
+
+Use the pinned Test262 checkout and a new file for the report.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_intl -- --ignored --nocapture
+```
+
+The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
+The suite runs 158 scripts in both strictness modes with normal and stress collection, for 632 runs.
+It loads the original `testIntl.js` helper when a script requires it.
+The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
+It excludes tests that require subclasses, generators or a second realm.
+The locale information methods such as `getWeekInfo` and the formatting services remain outside this suite.
+
 ### Use the Boacam interpreter from Rust
 
 Create a runtime before you create the realm.
@@ -683,9 +699,12 @@ For repeated parameter names, only the last occurrence can share a value.
 Deletion, conversion to an accessor or removal of write access breaks this link.
 Strict functions and functions with default, rest or destructured parameters keep separate values.
 Default expressions can read earlier parameters. A closure in a default expression cannot see declarations in the function body.
-Array parameters support names, skipped elements and a final rest name. Nested array patterns and defaults inside patterns remain unsupported.
+Array patterns support names, skipped elements and a final rest name.
+Declarations and synchronous `for…of` loops can use array patterns and static object patterns.
+An element or property can specify a default expression. Nested array patterns remain unsupported.
 Boacam can construct regular expressions and read their source and flags.
-The parser accepts at most 32 opening parentheses and brackets in total, including escaped characters.
+The parser limits group and character class nesting to 32 levels.
+With the `v` flag, the parser counts all opening parentheses and brackets toward this limit, including escaped characters.
 Use `exec`, `test`, `match`, `matchAll`, `search`, `replace`, `replaceAll` and `split` with supported patterns.
 Replacement templates can refer to numbered and named captures.
 The matcher counts steps against the script budget.
@@ -736,8 +755,10 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Reflect.get`, `Reflect.set` | `explicit_reflect_receivers` | Accessors, inherited properties, receiver attributes and explicit undefined values |
 | `String`, `Boolean`, `Number` | `string_code_units_and_conversion` | UTF-16 indices, iteration, search, replacement, wrappers and conversion |
 | `RegExp` | `regexp_construction` | Source, flags, `lastIndex`, syntax errors and string method restrictions |
+| RegExp nesting | `regexp_nesting_limit` | Nested groups, escaped delimiters, character classes and adjacent groups |
 | RegExp execution | `regexp_execution`, `regexp_work_limits` | Captures, indices, backreferences, lookaround, sticky and global matches, and work limits |
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
+| `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags and language-sensitive case conversion |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
 | String pattern methods | `regexp_match_and_search` | Custom symbol methods, empty matches, UTF-16 positions and restoration of `lastIndex` |
@@ -772,9 +793,13 @@ The table lists the scope of the checks. A pass does not prove support for the c
 
 String indices count UTF-16 code units. The string iterator combines a valid surrogate pair into one code point.
 Normalization and case conversion preserve lone surrogates. The `toWellFormed()` method replaces them with U+FFFD.
-The locked ICU4X 2.4.0 normalization, case and property data use Unicode 18.0.0 and CLDR 49.0.0.
+The locked ICU4X 2.4.0 normalization, case, locale and property data use Unicode 18.0.0 and CLDR 49.0.0.
 Case conversion uses the first requested language tag or the root locale (`und`) by default.
-The Unicode transformation tests do not cover the full `Intl` API.
+Use `Intl.getCanonicalLocales` to validate locale identifiers and remove duplicates in input order.
+Use `new Intl.Locale(tag, options)` to apply language, script, region, variant and Unicode keyword options.
+The `maximize` and `minimize` methods preserve extensions.
+Boacam preserves language subtags of five to eight letters without an inference of script or region.
+The locale tests do not establish full `Intl` conformance.
 
 Boacam supports `Atomics` operations on integer typed arrays in one interpreter agent.
 These operations exclude `Uint8ClampedArray`. The interpreter checks the buffer again after argument conversion before it reads or writes an element.

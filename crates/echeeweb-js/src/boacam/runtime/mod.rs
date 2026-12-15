@@ -20,6 +20,7 @@ mod unicode;
 use object::{Kind as ObjectKind, Object as JsObject, Property};
 mod functions;
 mod heap;
+mod intl;
 mod json;
 mod value;
 mod views;

@@ -2273,3 +2273,53 @@ fn default_parameter_var_environment() {
         }
     }
 }
+
+#[test]
+fn locale_lists_and_options() {
+    for stress in [false, true] {
+        for source in [
+            "new Intl.Locale('und').maximize().toString()==='en-Latn-US'&&new Intl.Locale('und-AQ').minimize().toString()==='en-AQ'",
+            "let l=new Intl.Locale('abcdefgh-t-foo-m0-abc-x-foo');l.maximize().toString()==='abcdefgh-t-foo-m0-abc-x-foo'&&l.language==='abcdefgh'",
+            "Intl.getCanonicalLocales(['iw','HE','en-us']).join(',')==='he,en-US'",
+            "let a=new Intl.Locale('en-us',{calendar:'islamicc',numeric:true});a.toString=()=>{throw 1};Intl.getCanonicalLocales(a)[0]==='en-US-u-ca-islamic-civil-kn'&&a.numeric",
+            "let s='';let a={get length(){s+='l';return 3},get 0(){s+='a';return 'fr'},get 2(){s+='b';return 'de'}};Intl.getCanonicalLocales(a).join()==='fr,de'&&s==='lab'",
+            "let a=new Intl.Locale('zh-TW-u-ca-gregory');a.maximize().script==='Hant'&&a.minimize().calendar==='gregory'",
+            "let l=new Intl.Locale('tr');'I'.toLocaleLowerCase(l)==='ı'",
+            "try{'I'.toLocaleLowerCase(['tr','en-US-US'])}catch(e){e instanceof RangeError}",
+            "let a=[];for(const [k,v] of Object.entries({en:1,fr:2})){a.push(()=>k+v)}a[0]()==='en1'&&a[1]()==='fr2'",
+            "let a=[];for(const {tag,canonical=tag} of [{tag:'ab'},{tag:'cd',canonical:'ef'}])a.push(canonical);a.join()==='ab,ef'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn regexp_nesting_limit() {
+    for source in [
+        "new RegExp('('.repeat(33)+')'.repeat(33))",
+        "new RegExp('('.repeat(32)+'[)]'+')'.repeat(32))",
+        r"new RegExp('('.repeat(33)+'\\)'.repeat(33)+')'.repeat(33))",
+        "new RegExp('['.repeat(33)+']'.repeat(33),'v')",
+    ] {
+        let mut realm = runtime(false).into_realm();
+        assert_eq!(
+            realm.evaluate_script(source).unwrap_err().kind(),
+            ExceptionKind::Limit
+        );
+    }
+    let mut realm = runtime(false).into_realm();
+    assert_eq!(
+        realm
+            .evaluate_script("new RegExp('(?:[a])'.repeat(60)).test('a'.repeat(60))")
+            .unwrap(),
+        Boolean(true)
+    );
+}

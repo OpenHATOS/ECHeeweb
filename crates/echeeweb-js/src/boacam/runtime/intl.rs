@@ -1,0 +1,278 @@
+//! Locale lists shared by ECMA-402 services and String case conversion.
+use super::*;
+use std::collections::HashSet;
+
+mod tag;
+
+impl Runtime {
+    pub(super) fn case_locale(&mut self, v: V) -> Js<icu_locale_core::LanguageIdentifier> {
+        match self.canonical_locales(v)?.first() {
+            Some(tag) => Ok(tag::Record::parse(tag).ok_or_else(invalid)?.locale.id),
+            None => Ok(icu_locale_core::LanguageIdentifier::UNKNOWN),
+        }
+    }
+    pub(super) fn canonical_locales(&mut self, input: V) -> Js<Vec<String>> {
+        if input == V::Undefined {
+            return Ok(Vec::new());
+        }
+        let single = matches!(input, V::String(_)) || self.locale_slot(&input).is_some();
+        let k = self.box_value(input.clone())?;
+        self.temporary.push(k);
+        let count = if single {
+            1
+        } else {
+            let length = self.get(k, "length")?;
+            let n = self.primitive(length, "number")?.number()? as usize;
+            if n > self.limits.operands {
+                return Err(Fault::Limit("locale list"));
+            }
+            n
+        };
+        let mut seen = HashSet::new();
+        let mut result = Vec::new();
+        for i in 0..count {
+            self.tick()?;
+            let item = if single {
+                input.clone()
+            } else {
+                let key = i.to_string();
+                if !self.has(k, &key)? {
+                    continue;
+                }
+                self.get(k, &key)?
+            };
+            let tag = self.language_tag(item)?;
+            if seen.insert(tag.clone()) {
+                self.charge_text(tag.len())?;
+                result.push(tag);
+            }
+        }
+        Ok(result)
+    }
+}
+
+use builtin::arg;
+use icu_locale_core::subtags::Variants;
+
+fn invalid() -> Fault {
+    Fault::Native(NativeError::Range, "Invalid locale or option")
+}
+fn incompatible() -> Fault {
+    Fault::Native(
+        NativeError::Type,
+        "Invalid Intl.Locale receiver or argument",
+    )
+}
+
+const KEYS: [(&str, &str); 7] = [
+    ("calendar", "ca"),
+    ("collation", "co"),
+    ("firstDayOfWeek", "fw"),
+    ("hourCycle", "hc"),
+    ("caseFirst", "kf"),
+    ("numeric", "kn"),
+    ("numberingSystem", "nu"),
+];
+
+impl Runtime {
+    fn locale_slot(&self, v: &V) -> Option<Rc<str>> {
+        let V::Object(k) = v else { return None };
+        let ObjectKind::Locale(tag) = &self.object(*k).ok()?.kind else {
+            return None;
+        };
+        Some(tag.clone())
+    }
+    fn language_tag(&mut self, item: V) -> Js<String> {
+        if let Some(tag) = self.locale_slot(&item) {
+            return Ok(tag.to_string());
+        }
+        if !matches!(item, V::String(_) | V::Object(_)) {
+            return Err(incompatible());
+        }
+        let units = self.units(item)?;
+        self.charge_text(units.len())?;
+        if units.len() > self.limits.operands {
+            return Err(Fault::Limit("locale tag"));
+        }
+        let text = String::from_utf16(&units).map_err(|_| invalid())?;
+        tag::canonicalize(&text).ok_or_else(invalid)
+    }
+    fn locale_options(&mut self, record: &mut tag::Record, k: Key) -> Js<()> {
+        let locale = &mut record.locale;
+        self.temporary.push(k);
+        for name in ["language", "script", "region", "variants"] {
+            let v = self.get(k, name)?;
+            if v == V::Undefined {
+                continue;
+            }
+            let s = self.text_value(v)?.display();
+            self.charge_text(s.len())?;
+            if s.len() > self.limits.operands {
+                return Err(Fault::Limit("locale option"));
+            }
+            match name {
+                "language" => {
+                    if !tag::is_language(&s) {
+                        return Err(invalid());
+                    }
+                    record.long = (s.len() > 3).then(|| s.to_ascii_lowercase());
+                    locale.id.language = if record.long.is_some() {
+                        icu_locale_core::subtags::Language::UNKNOWN
+                    } else {
+                        s.parse().map_err(|_| invalid())?
+                    };
+                }
+                "script" => locale.id.script = Some(s.parse().map_err(|_| invalid())?),
+                "region" => locale.id.region = Some(s.parse().map_err(|_| invalid())?),
+                _ => {
+                    let mut variants = Variants::new();
+                    for item in s.split('-') {
+                        self.tick()?;
+                        if !variants.push(item.parse().map_err(|_| invalid())?) {
+                            return Err(invalid());
+                        }
+                    }
+                    locale.id.variants = variants;
+                }
+            }
+        }
+        for (name, key) in KEYS {
+            let v = self.get(k, name)?;
+            if v == V::Undefined {
+                continue;
+            }
+            let s = if name == "numeric" {
+                v.truth().to_string()
+            } else {
+                self.text_value(v)?.display()
+            };
+            self.charge_text(s.len())?;
+            if s.len() > self.limits.operands {
+                return Err(Fault::Limit("locale option"));
+            }
+            let s = match (name, s.as_str()) {
+                ("hourCycle", "h11" | "h12" | "h23" | "h24")
+                | ("caseFirst", "upper" | "lower" | "false") => s.as_str(),
+                ("hourCycle" | "caseFirst", _) => return Err(invalid()),
+                ("firstDayOfWeek", day) if matches!(day.as_bytes(), [b'0'..=b'7']) => {
+                    ["sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+                        [(day.as_bytes()[0] - b'0') as usize]
+                }
+                (_, s) => s,
+            };
+            if !s.split('-').all(|part| {
+                (3..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+            }) {
+                return Err(invalid());
+            }
+            locale.extensions.unicode.keywords.set(
+                key.parse().map_err(|_| Fault::Internal)?,
+                s.parse().map_err(|_| invalid())?,
+            );
+        }
+        Ok(())
+    }
+    fn locale_object(&mut self, locale: tag::Record, proto: Key) -> Js<V> {
+        let tag = locale.canonical().ok_or_else(invalid)?;
+        self.charge_text(tag.len())?;
+        Ok(V::Object(self.alloc(Cell::Object(JsObject::new(
+            Some(proto),
+            ObjectKind::Locale(tag.into()),
+        )))?))
+    }
+    pub(super) fn locale_builtin(
+        &mut self,
+        id: &str,
+        this: V,
+        args: &[V],
+        new: Option<Key>,
+    ) -> Js<V> {
+        let proto = self.intrinsic("Intl.Locale.prototype")?;
+        if id == "Intl.Locale" {
+            let new = new.ok_or_else(incompatible)?;
+            let proto = match self.get(new, "prototype")? {
+                V::Object(k) => k,
+                _ => proto,
+            };
+            self.temporary.push(proto);
+            let tag = self.language_tag(arg(args, 0))?;
+            let mut locale = tag::Record::parse(&tag).ok_or_else(invalid)?;
+            let options = arg(args, 1);
+            if options != V::Undefined {
+                let k = self.box_value(options)?;
+                self.locale_options(&mut locale, k)?;
+            }
+            return self.locale_object(locale, proto);
+        }
+        let tag = self.locale_slot(&this).ok_or_else(incompatible)?;
+        let mut record = tag::Record::parse(&tag).ok_or(Fault::Internal)?;
+        let locale = &mut record.locale;
+        let method = id
+            .strip_prefix("Intl.Locale.prototype.")
+            .ok_or(Fault::Internal)?;
+        let value = match method {
+            "toString" => Some(tag.to_string()),
+            "baseName" => Some(record.restore(record.locale.id.to_string())),
+            "language" => Some(
+                record
+                    .long
+                    .unwrap_or_else(|| locale.id.language.to_string()),
+            ),
+            "script" => locale.id.script.map(|x| x.to_string()),
+            "region" => locale.id.region.map(|x| x.to_string()),
+            "variants" => (!locale.id.variants.is_empty()).then(|| locale.id.variants.to_string()),
+            "maximize" | "minimize" => {
+                let expander = icu_locale::LocaleExpander::new_extended();
+                if record.long.is_none() {
+                    expander.maximize(&mut locale.id);
+                    // ICU4X leaves und unchanged when no more specific
+                    // match exists. CLDR 49 maps bare und to en-Latn-US.
+                    if locale.id.language.is_unknown() {
+                        let fallback = "en-Latn-US"
+                            .parse::<icu_locale_core::LanguageIdentifier>()
+                            .map_err(|_| Fault::Internal)?;
+                        locale.id.language = fallback.language;
+                        locale.id.script = locale.id.script.or(fallback.script);
+                        locale.id.region = locale.id.region.or(fallback.region);
+                    }
+                    if method == "minimize"
+                        && locale.id.script.is_some()
+                        && locale.id.region.is_some()
+                    {
+                        expander.minimize(&mut locale.id);
+                    }
+                }
+                return self.locale_object(record, proto);
+            }
+            _ => {
+                let key = KEYS
+                    .iter()
+                    .find(|pair| pair.0 == method)
+                    .ok_or(Fault::Internal)?
+                    .1;
+                let key = key
+                    .parse::<icu_locale_core::extensions::unicode::Key>()
+                    .map_err(|_| Fault::Internal)?;
+                let value = locale.extensions.unicode.keywords.get(&key);
+                if method == "numeric" {
+                    return Ok(V::Bool(
+                        value.is_some_and(|v| v.as_subtags_slice().is_empty()),
+                    ));
+                }
+                value.map(|v| {
+                    v.as_subtags_slice()
+                        .iter()
+                        .map(|x| x.as_str())
+                        .collect::<Vec<_>>()
+                        .join("-")
+                })
+            }
+        };
+        if let Some(s) = value {
+            self.charge_text(s.len())?;
+            Ok(V::text(&s))
+        } else {
+            Ok(V::Undefined)
+        }
+    }
+}

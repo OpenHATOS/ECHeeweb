@@ -8,6 +8,43 @@ use builtin::arg;
 use oxc_allocator::Allocator;
 use oxc_regular_expression::LiteralParser;
 
+// Bound parser recursion independently of the number of sibling groups.
+// In v mode, sets can nest and contain string alternatives. Retain the
+// conservative bound for that grammar.
+fn check_nesting(raw: &[u16], sets: bool) -> Js<()> {
+    let mut depth = 0_usize;
+    let mut escaped = false;
+    let mut class = false;
+    for &unit in raw {
+        if sets {
+            depth += usize::from(matches!(unit, 40 | 91));
+        } else if escaped {
+            escaped = false;
+        } else if unit == 92 {
+            escaped = true;
+        } else if class {
+            if unit == 93 {
+                class = false;
+                depth -= 1;
+            }
+        } else {
+            match unit {
+                40 => depth += 1,
+                41 => depth = depth.saturating_sub(1),
+                91 => {
+                    class = true;
+                    depth += 1;
+                }
+                _ => {}
+            }
+        }
+        if depth > 32 {
+            return Err(Fault::Limit("regular expression groups and classes"));
+        }
+    }
+    Ok(())
+}
+
 const FLAGS: [(&str, char); 8] = [
     ("hasIndices", 'd'),
     ("global", 'g'),
@@ -114,17 +151,7 @@ impl Runtime {
     fn new_regexp(&mut self, raw: Rc<[u16]>, flags: String, proto: Key) -> Js<V> {
         self.charge_pattern(raw.len())?;
         self.charge_text(raw.len() + flags.len())?;
-        // Limit parser recursion independently of the VM's call depth. Count
-        // potential group and class starts conservatively, even in escapes.
-        if raw
-            .iter()
-            .filter(|&&unit| matches!(unit, 40 | 91))
-            .take(33)
-            .count()
-            > 32
-        {
-            return Err(Fault::Limit("regular expression groups and classes"));
-        }
+        check_nesting(&raw, flags.contains('v'))?;
         if flags.len() > 8
             || flags
                 .chars()

@@ -9,6 +9,7 @@ pub(super) enum Kind {
     Arguments(HashMap<u32, (Key, Rc<str>)>),
     Error,
     Date(f64),
+    Locale(Rc<str>),
     RawJson(Rc<[u16]>),
     RegExp(regexp::Pattern),
     Matches(Option<regexp::Matches>),

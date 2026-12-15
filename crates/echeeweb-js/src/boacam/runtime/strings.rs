@@ -386,39 +386,6 @@ impl Runtime {
             _ => self.string_search(method, s, args),
         }
     }
-    fn case_locale(&mut self, v: V) -> Js<LanguageIdentifier> {
-        if v == V::Undefined {
-            return Ok(LanguageIdentifier::UNKNOWN);
-        }
-        let single = matches!(v, V::String(_));
-        let k = self.box_value(v.clone())?;
-        let n = if single { 1 } else { self.length(k)? };
-        let mut first = None;
-        for i in 0..n {
-            self.tick()?;
-            let item = if single {
-                v.clone()
-            } else {
-                let name = i.to_string();
-                if !self.has(k, &name)? {
-                    continue;
-                }
-                self.get(k, &name)?
-            };
-            if !matches!(item, V::String(_) | V::Object(_)) {
-                return Err(incompatible());
-            }
-            let tag = self.text_value(item)?.display();
-            if tag.contains('_') {
-                return Err(range());
-            }
-            let locale = tag
-                .parse::<icu_locale_core::Locale>()
-                .map_err(|_| range())?;
-            first.get_or_insert(locale.id);
-        }
-        Ok(first.unwrap_or(LanguageIdentifier::UNKNOWN))
-    }
     fn string_search(&mut self, method: &str, s: Rc<[u16]>, args: &[V]) -> Js<V> {
         let a = arg(args, 0);
         let b = arg(args, 1);

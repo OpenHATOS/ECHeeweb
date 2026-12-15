@@ -567,7 +567,11 @@ impl Runtime {
             let plain = matches!(action(&unit, param), Some((Action::Parameter, 1)))
                 && matches!(action(&unit, pattern), Some((Action::Bind(_), _)));
             simple &= plain;
-            defaults |= matches!(action(&unit, param), Some((Action::Parameter, 2)));
+            defaults |= matches!(action(&unit, param), Some((Action::Parameter, 2)))
+                || matches!(
+                    action(&unit, pattern),
+                    Some((Action::ArrayPattern | Action::ObjectPattern, _))
+                );
             if plain {
                 self.define(env, binding(&unit, pattern)?, V::Uninitialized, true, false)?;
             } else {
@@ -623,17 +627,9 @@ impl Runtime {
                 }
                 _ => return Err(Fault::Internal),
             };
-            match action(&unit, target) {
-                Some((Action::ObjectPattern, _)) => {
-                    self.bind_object(&unit, target, value, |rt, name, v| {
-                        rt.define(env, name, v, true, false)
-                    })?
-                }
-                Some((Action::ArrayPattern, len)) => {
-                    self.array_parameter(&frame, target, len, value)?
-                }
-                _ => self.define(env, binding(&unit, target)?, value, true, false)?,
-            }
+            self.bind_pattern(&frame, target, value, |rt, name, v| {
+                rt.define(env, name, v, true, false)
+            })?;
         }
         if defaults {
             // A closure created by a default cannot see body declarations.
@@ -663,10 +659,37 @@ impl Runtime {
         result
     }
 
-    fn array_parameter(&mut self, frame: &Frame, pattern: u32, len: usize, value: V) -> Js<()> {
+    fn binding_default(&mut self, frame: &Frame, target: u32, value: V) -> Js<(u32, V)> {
+        let unit = &frame.unit;
+        if !matches!(action(unit, target), Some((Action::DefaultBinding, 2))) {
+            return Ok((target, value));
+        }
+        let v = if value == V::Undefined {
+            self.parameter_default(frame.frame(child(unit, target, 1)?))?
+        } else {
+            value
+        };
+        Ok((child(unit, target, 0)?, v))
+    }
+
+    pub(super) fn bind_pattern(
+        &mut self,
+        frame: &Frame,
+        pattern: u32,
+        value: V,
+        mut initialize: impl FnMut(&mut Self, Rc<str>, V) -> Js<()>,
+    ) -> Js<()> {
+        let unit = &frame.unit;
+        let len = match action(unit, pattern) {
+            Some((Action::ArrayPattern, len)) => len,
+            Some((Action::ObjectPattern, _)) => {
+                return self.bind_object(frame, pattern, value, initialize);
+            }
+            _ => return initialize(self, binding(unit, pattern)?, value),
+        };
+        value.trace(&mut |key| self.temporary.push(key));
         let iter = self.iterator(value)?;
         let mut done = false;
-        let unit = &frame.unit;
         for i in 0..len {
             self.tick()?;
             let target = child(unit, pattern, i)?;
@@ -683,13 +706,7 @@ impl Runtime {
                     }
                 }
                 let rest = self.array_of(tail)?;
-                return self.define(
-                    frame.env,
-                    binding(unit, child(unit, target, 0)?)?,
-                    rest,
-                    true,
-                    false,
-                );
+                return initialize(self, binding(unit, child(unit, target, 0)?)?, rest);
             }
             let skip = matches!(action(unit, target), Some((Action::Hole, 0)));
             let mut v = V::Undefined;
@@ -702,8 +719,19 @@ impl Runtime {
                     v = self.get(next, "value")?;
                 }
             }
-            if !skip {
-                self.define(frame.env, binding(unit, target)?, v, true, false)?;
+            if !skip
+                && let Err(e) = self
+                    .binding_default(frame, target, v)
+                    .and_then(|(t, v)| initialize(self, binding(unit, t)?, v))
+            {
+                if !done
+                    && !e.fatal()
+                    && let Err(close) = self.close_iterator(&iter)
+                    && close.fatal()
+                {
+                    return Err(close);
+                }
+                return Err(e);
             }
         }
         if !done {
@@ -761,7 +789,11 @@ impl Runtime {
         let mut work = vec![pattern];
         let mut names = Vec::new();
         while let Some(id) = work.pop() {
-            if let Some((Action::ArrayPattern | Action::RestBinding, count)) = action(unit, id) {
+            if matches!(action(unit, id), Some((Action::DefaultBinding, 2))) {
+                work.push(child(unit, id, 0)?);
+            } else if let Some((Action::ArrayPattern | Action::RestBinding, count)) =
+                action(unit, id)
+            {
                 for i in (0..count).rev() {
                     self.tick()?;
                     let target = child(unit, id, i)?;
@@ -793,13 +825,14 @@ impl Runtime {
         }
         Ok(names)
     }
-    pub(super) fn bind_object(
+    fn bind_object(
         &mut self,
-        unit: &Bytecode,
+        frame: &Frame,
         pattern: u32,
         value: V,
         mut initialize: impl FnMut(&mut Self, Rc<str>, V) -> Js<()>,
     ) -> Js<()> {
+        let unit = &frame.unit;
         value.trace(&mut |k| self.temporary.push(k));
         let mut work = vec![(pattern, value, 0)];
         while let Some((id, receiver, index)) = work.pop() {
@@ -833,7 +866,7 @@ impl Runtime {
             let key = self.box_value(receiver.clone())?;
             let v = self.get_with_receiver(key, &name, receiver.clone())?;
             work.push((id, receiver, index + 1));
-            let target = child(unit, prop, 1)?;
+            let (target, v) = self.binding_default(frame, child(unit, prop, 1)?, v)?;
             if matches!(action(unit, target), Some((Action::ObjectPattern, _))) {
                 v.trace(&mut |k| self.temporary.push(k));
                 work.push((target, v, 0));
