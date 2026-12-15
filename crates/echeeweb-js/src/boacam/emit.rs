@@ -43,11 +43,9 @@ pub(super) fn emit(
     nodes: &AstNodes<'_>,
     span: &dyn Fn(ByteSpan) -> Result<Span, Error>,
 ) -> Result<Bytecode, Error> {
-    let limit = |resource, byte| Error::Limit {
+    let limit = |resource, offset| Error::Limit {
         resource,
-        at: source
-            .location(byte)
-            .unwrap_or_else(|| source.location(0).unwrap()),
+        at: source.unit_location(offset).expect("mapped source offset"),
     };
     if nodes.len() > MAX_BLOCKS {
         return Err(limit("bytecode blocks", 0));
@@ -62,7 +60,7 @@ pub(super) fn emit(
         }
         depths[i] = depths[parent] + 1;
         if depths[i] > MAX_DEPTH {
-            return Err(limit("bytecode nesting", node.kind().span().start));
+            return Err(limit("bytecode nesting", span(node.kind().span())?.start));
         }
         children[parent].push(i as u32);
     }
@@ -104,18 +102,47 @@ pub(super) fn emit(
                 let binding = *refs
                     .get(&range.start)
                     .ok_or(Error::Internal("missing name"))?;
-                put(Op::Load(pools.name(x.name.as_str(), binding)));
+                put(Op::Resolve(pools.name(x.name.as_str(), binding)));
             }
             K::ThisExpression(_) => put(apply(Operation::This, 0)),
             K::Super(_) => put(apply(Operation::Super, 0)),
             K::ImportMeta(_) => put(apply(Operation::ImportMeta, 0)),
             K::NewTarget(_) => put(apply(Operation::NewTarget, 0)),
-            K::EmptyStatement(_) | K::Hashbang(_) => put(pools.constant(Constant::Undefined)),
-            K::Program(_)
-            | K::SequenceExpression(_)
-            | K::ExpressionStatement(_)
-            | K::ParenthesizedExpression(_)
-            | K::Directive(_) => {
+            K::EmptyStatement(_) | K::Hashbang(_) => put(pools.constant(Constant::Empty)),
+            K::Program(_) => {
+                put(pools.constant(Constant::Undefined));
+                for &child in args {
+                    put(Op::Eval(child));
+                    put(apply(Operation::UpdateEmpty, 2));
+                }
+            }
+            K::ParenthesizedExpression(_) => {
+                let &[child] = args.as_slice() else {
+                    return Err(Error::Internal("parenthesized operand"));
+                };
+                put(Op::Forward(child));
+            }
+            K::TemplateLiteral(x) => {
+                // Oxc visits the literal elements before the expressions.
+                // Interleave them in the order required by the operation.
+                if args.len() != 2 * x.expressions.len() + 1
+                    || x.quasis.len() != x.expressions.len() + 1
+                {
+                    return Err(Error::Internal("template operands"));
+                }
+                let (parts, values) = args.split_at(x.quasis.len());
+                for (i, &part) in parts.iter().enumerate() {
+                    put(Op::Closure(part));
+                    if let Some(&value) = values.get(i) {
+                        put(Op::Closure(value));
+                    }
+                }
+                put(apply(
+                    Operation::Deferred(Action::Template),
+                    args.len() as u32,
+                ));
+            }
+            K::SequenceExpression(_) | K::ExpressionStatement(_) | K::Directive(_) => {
                 if args.is_empty() {
                     put(pools.constant(Constant::Undefined));
                 }
@@ -212,7 +239,7 @@ pub(super) fn emit(
         put(if throw { Op::Throw } else { Op::Return });
         total += code.len();
         if total > MAX_INSTRUCTIONS {
-            return Err(limit("bytecode work", kind.span().start));
+            return Err(limit("bytecode work", range.start));
         }
         blocks.push(Block {
             scope,
@@ -248,7 +275,6 @@ fn deferred(kind: K<'_>, pools: &mut Pools) -> Result<Action, Error> {
             computed: x.key.is_computed(),
             kind: x.kind,
         },
-        K::TemplateLiteral(_) => Template,
         K::TaggedTemplateExpression(_) => Tag,
         K::ComputedMemberExpression(x) => Member {
             optional: x.optional,

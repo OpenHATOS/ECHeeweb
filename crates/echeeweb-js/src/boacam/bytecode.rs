@@ -20,11 +20,19 @@ pub struct Instruction {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Op {
     Constant(u32),
-    Load(u32),
+    /// Produce a Reference Record without GetValue. A deferred consumer
+    /// can use it for assignment, delete, a call receiver or typeof.
+    Resolve(u32),
     Store(u32),
     Closure(u32),
+    /// Run the block, applying GetValue to a normal reference result.
     Eval(u32),
-    Apply { operation: Operation, argc: u32 },
+    /// Parentheses preserve a reference, including its receiver.
+    Forward(u32),
+    Apply {
+        operation: Operation,
+        argc: u32,
+    },
     Pop,
     Dup,
     Jump(u32),
@@ -37,6 +45,8 @@ pub enum Op {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Constant {
+    /// Empty completion, distinct from an explicit undefined result.
+    Empty,
     Undefined,
     Null,
     Boolean(bool),
@@ -59,6 +69,8 @@ pub struct Name {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Operation {
+    /// Retain the preceding value if the next completion is empty.
+    UpdateEmpty,
     Add,
     Binary(BinaryOperator),
     Unary(UnaryOperator),
@@ -79,8 +91,10 @@ pub enum Operation {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     Bind(u32),
+    /// A declaration produces an empty completion after initialization.
     Declare(VariableDeclarationKind),
     Declarator,
+    /// Evaluate a statement list with UpdateEmpty between statements.
     Block,
     StaticBlock,
     Array,
@@ -95,6 +109,7 @@ pub enum Action {
         kind: ObjectMethodKind,
         computed: bool,
     },
+    /// Alternating literal segments and substitution expressions.
     Template,
     Tag,
     Member {
@@ -212,7 +227,7 @@ impl Operation {
     pub(super) fn valid_arity(&self, n: u32) -> bool {
         use Action::*;
         match self {
-            Self::Add | Self::Binary(_) => n == 2,
+            Self::UpdateEmpty | Self::Add | Self::Binary(_) => n == 2,
             Self::Unary(_) | Self::FunctionReturn | Self::ReferenceError => n == 1,
             Self::This | Self::Super | Self::ImportMeta | Self::NewTarget => n == 0,
             Self::Deferred(action) => match action {
@@ -271,8 +286,8 @@ impl Operation {
                 | Switch
                 | Import(_)
                 | ExportFrom
-                | ExportAll
-                | Template => n >= 1,
+                | ExportAll => n >= 1,
+                Template => n % 2 == 1,
                 Case { test } => n >= u32::from(*test),
                 Block | StaticBlock | Array | Object | ArrayTarget | ObjectTarget
                 | ArrayPattern | ObjectPattern | Parameters | FunctionBody | ClassBody
@@ -378,7 +393,7 @@ impl Bytecode {
             // return. No jump may enter partway through the argument list.
             let mut delayed = 0;
             for (pc, ins) in block.code.iter().enumerate() {
-                if let Op::Eval(child) | Op::Closure(child) = ins.op {
+                if let Op::Eval(child) | Op::Forward(child) | Op::Closure(child) = ins.op {
                     // Acyclic, single-owner block tree. Runtime recursion is
                     // via calls, never via the evaluator's block dispatch.
                     if child as usize <= i || std::mem::replace(&mut linked[child as usize], true) {
@@ -492,7 +507,7 @@ mod tests {
             let Op::Eval(slot) = binary.code[i].op else {
                 panic!()
             };
-            let Op::Load(id) = unit.blocks[slot as usize].code[0].op else {
+            let Op::Resolve(id) = unit.blocks[slot as usize].code[0].op else {
                 panic!()
             };
             assert_eq!(unit.names[id as usize].spelling, expected);
@@ -519,11 +534,9 @@ mod tests {
             .iter()
             .position(|b| b.name == "x" && b.scope != 0)
             .unwrap();
-        assert!(
-            ops(&unit).any(
-                |op| matches!(op,Op::Load(id) if unit.names[*id as usize].binding==Some(local))
-            )
-        );
+        assert!(ops(&unit).any(
+            |op| matches!(op,Op::Resolve(id) if unit.names[*id as usize].binding==Some(local))
+        ));
         for expected in [
             Action::While,
             Action::Try {
@@ -599,7 +612,7 @@ mod tests {
     fn rejects_cycles_or_unowned_children() {
         for forged in [Op::Eval(0), Op::Constant(0)] {
             let mut unit = script("1");
-            unit.blocks[0].code[0].op = forged;
+            unit.blocks[0].code[1].op = forged;
             assert!(matches!(
                 check(unit),
                 Err(VerificationError::InvalidBlock(_))
@@ -642,5 +655,106 @@ mod tests {
             })
         ));
         assert!(check(script("1 + 2")).is_ok());
+    }
+
+    #[test]
+    fn references_survive_parentheses_and_deferred_consumers() {
+        let unit = script("x=1; x++; delete x; typeof (missing)");
+        let mut references = 0;
+        for block in &unit.blocks {
+            let Some(Action::Assign(_) | Action::UnaryReference(_) | Action::Update { .. }) =
+                block.code.iter().find_map(|ins| match &ins.op {
+                    Op::Apply {
+                        operation: Operation::Deferred(a),
+                        ..
+                    } => Some(a),
+                    _ => None,
+                })
+            else {
+                continue;
+            };
+            let Op::Closure(slot) = block.code[0].op else {
+                panic!()
+            };
+            let target = &unit.blocks[slot as usize].code[0].op;
+            let target = if let Op::Forward(inner) = target {
+                &unit.blocks[*inner as usize].code[0].op
+            } else {
+                target
+            };
+            assert!(matches!(target, Op::Resolve(_)));
+            references += 1;
+        }
+        assert_eq!(references, 4);
+        assert!(
+            unit.names
+                .iter()
+                .any(|n| n.spelling == "missing" && n.binding.is_none())
+        );
+    }
+
+    #[test]
+    fn statement_list_keeps_empty_distinct_from_undefined() {
+        let unit = script("1; ; var a;");
+        let entry = &unit.blocks[0].code;
+        assert_eq!(
+            entry
+                .iter()
+                .filter(|ins| matches!(
+                    ins.op,
+                    Op::Apply {
+                        operation: Operation::UpdateEmpty,
+                        argc: 2
+                    }
+                ))
+                .count(),
+            3
+        );
+        assert!(unit.constants.contains(&Constant::Empty));
+        assert!(unit.constants.contains(&Constant::Undefined));
+    }
+
+    #[test]
+    fn template_parts_and_substitutions_alternate() {
+        let unit = script("`a${x}b${y}c`");
+        let template = unit
+            .blocks
+            .iter()
+            .find(|b| {
+                b.code.iter().any(|i| {
+                    matches!(
+                        i.op,
+                        Op::Apply {
+                            operation: Operation::Deferred(Action::Template),
+                            argc: 5
+                        }
+                    )
+                })
+            })
+            .unwrap();
+        for (i, ins) in template.code[..5].iter().enumerate() {
+            let Op::Closure(slot) = ins.op else { panic!() };
+            let part = &unit.blocks[slot as usize].code[0].op;
+            assert_eq!(matches!(part, Op::Resolve(_)), i % 2 == 1);
+        }
+    }
+
+    #[test]
+    fn nesting_error_uses_original_units_after_legacy_repair() {
+        let suffix = "!".repeat(520);
+        let offset = |prefix: &str| {
+            let input = format!("{prefix}\n{suffix}a");
+            let src = Source::from_utf8(input.as_bytes()).unwrap();
+            let Err(Error::Limit {
+                at,
+                resource: "bytecode nesting",
+            }) = compile(&src, Goal::Script)
+            else {
+                panic!()
+            };
+            assert_eq!(at.line, 2);
+            at.column
+        };
+        assert_eq!(offset("f() = 0; /*🦀*/"), offset("0;"));
     }
 }

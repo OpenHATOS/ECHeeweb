@@ -545,7 +545,10 @@ It owns the instructions, spans, names, constants and scope data.
 Block zero is the entry point.
 Each block gives its scope and peak stack depth.
 A jump uses an instruction index in the same block.
-An `Eval` instruction runs a child block immediately.
+A `Resolve` instruction produces a name reference.
+An `Eval` instruction runs a child block and reads the value of a reference.
+A `Forward` instruction keeps a reference across parentheses.
+The `UpdateEmpty` operation keeps the previous result if a statement gives an empty completion.
 A `Closure` instruction passes a child block to an operation for later use.
 For example, a loop can use the same body on each iteration.
 The verifier checks operands, jumps, stack depth at each branch, and links between blocks.
@@ -553,7 +556,7 @@ It rejects unreachable instructions and cycles between blocks.
 
 The compiler permits 524,288 blocks, 512 levels below the root and 2,097,152 instructions per input.
 The maximum operand stack depth is 65,536 per block.
-These checks do not measure runtime behavior.
+Verification checks the structure of the bytecode. It does not prove JavaScript runtime behavior.
 Run the unit tests for valid and invalid code with this command.
 
 ```sh

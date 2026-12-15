@@ -25,9 +25,9 @@ pub enum FlowError {
     },
     /// A `Constant` operand is not an index into the constant table.
     ConstantIndex { pc: usize, index: u32, count: usize },
-    /// A `Load` or `Store` operand is not an index into the name table.
+    /// A `Resolve` or `Store` operand is not an index into the name table.
     NameIndex { pc: usize, index: u32, count: usize },
-    /// A `Closure` or `Eval` operand is not an index into the block table.
+    /// A `Closure`, `Forward` or `Eval` operand is not an index into the block table.
     BlockIndex { pc: usize, index: u32, count: usize },
     /// An `Apply` names an argument count that its operation does not accept.
     Arity { pc: usize, argc: u32 },
@@ -108,7 +108,7 @@ fn check_operands(
                 });
             }
         }
-        Op::Load(index) | Op::Store(index) => {
+        Op::Resolve(index) | Op::Store(index) => {
             if (*index as usize) >= names {
                 return Err(FlowError::NameIndex {
                     pc,
@@ -117,7 +117,7 @@ fn check_operands(
                 });
             }
         }
-        Op::Closure(index) | Op::Eval(index) => {
+        Op::Closure(index) | Op::Eval(index) | Op::Forward(index) => {
             if (*index as usize) >= blocks {
                 return Err(FlowError::BlockIndex {
                     pc,
@@ -177,7 +177,9 @@ fn exit(pc: usize, op: &Op, depth: u32) -> Result<Exit, FlowError> {
         }
     };
     match op {
-        Op::Constant(_) | Op::Load(_) | Op::Closure(_) | Op::Eval(_) => Ok(Exit::Fall(depth + 1)),
+        Op::Constant(_) | Op::Resolve(_) | Op::Closure(_) | Op::Eval(_) | Op::Forward(_) => {
+            Ok(Exit::Fall(depth + 1))
+        }
         Op::Store(_) => {
             need(1)?;
             Ok(Exit::Fall(depth))
@@ -372,9 +374,9 @@ mod tests {
     }
 
     #[test]
-    fn load_closure_and_eval_push_one_value_each() {
+    fn resolve_closure_and_eval_push_one_value_each() {
         let ops = vec![
-            Op::Load(0),
+            Op::Resolve(0),
             Op::Closure(0),
             add(),
             Op::Eval(0),
@@ -424,7 +426,7 @@ mod tests {
             })
         );
         assert_eq!(
-            check(vec![Op::Load(4)]),
+            check(vec![Op::Resolve(4)]),
             Err(FlowError::NameIndex {
                 pc: 0,
                 index: 4,
