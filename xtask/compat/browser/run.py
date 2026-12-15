@@ -17,7 +17,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from drivers import browser_flags, candidate, candidate_flags, reference
+from drivers import backend_flags, browser_flags, candidate, candidate_flags, reference
 from fixtures import HERE, ROOT, digest, inputs, origins
 from suite import CASES, REF, assess, exercise
 
@@ -45,13 +45,13 @@ def config(args, files):
     pins = tomllib.loads((HERE.parent / "pins.toml").read_text())
     pin = next(p for p in pins["runner"] if p["id"] == args.runner)
     wpt = next(p for p in pins["corpus"] if p["id"] == "wpt")
-    version = output(args.binary, "--version")
+    version = output(args.binary, *backend_flags(args.backend), "--version")
     candidate_run = args.runner == "echeeweb"
     if not candidate_run and version.split()[-1] != pin["version"]:
         raise ValueError(f"expected {pin['version']}, found {version}")
     if candidate_run and not version.startswith("echeeweb "):
         raise ValueError("unexpected candidate binary")
-    flags = browser_flags(args.runner, args.mode)
+    flags = browser_flags(args.runner, args.mode, args.backend)
     fonts = ROOT / "crates/echeeweb-fonts/assets"
     return {
         "schema": "echeeweb.compat.browser-input/1",
@@ -105,7 +105,7 @@ def config(args, files):
         "cases": [
             dict(
                 **asdict(c),
-                arguments=candidate_flags(args.mode, c.history, "$URL")
+                arguments=candidate_flags(args.mode, c.history, "$URL", args.backend)
                 if candidate_run
                 else flags,
             )
@@ -303,11 +303,18 @@ def main():
     parser.add_argument(
         "--runner", choices=["echeeweb", "chrome", "firefox"], required=True
     )
+    parser.add_argument(
+        "--backend", choices=["boa", "boacam"], help="ECHeeweb only (default: boa)"
+    )
     parser.add_argument("--mode", choices=["headed", "headless"], required=True)
     for name in ("binary", "driver", "wpt", "out", "validator"):
         parser.add_argument("--" + name, type=Path, required=name != "driver")
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
+    if args.runner == "echeeweb":
+        args.backend = args.backend or "boa"
+    elif args.backend:
+        parser.error("--backend applies only to ECHeeweb")
     if args.runner != "echeeweb" and not args.driver:
         parser.error("reference runs require --driver")
     if args.mode == "headed" and not os.environ.get("DISPLAY"):
@@ -317,7 +324,10 @@ def main():
             setattr(args, key, path.resolve(strict=True))
     os.environ.update(TZ="UTC", LC_ALL="C.UTF-8")
     args.files = inputs(args.wpt)
-    cfg = config(args, args.files)
+    try:
+        cfg = config(args, args.files)
+    except subprocess.CalledProcessError as error:
+        parser.error(f"browser or driver probe failed (exit {error.returncode})")
     args.out.mkdir(parents=True)
     (args.out / "inputs").mkdir()
     (args.out / "input.json").write_bytes(canonical(cfg))

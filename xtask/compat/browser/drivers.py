@@ -46,9 +46,15 @@ def trust(profile, work):
         )
 
 
-def browser_flags(runner, mode):
+def backend_flags(backend):
+    return ["--compat-backend", backend] if backend else []
+
+
+def browser_flags(runner, mode, backend=None):
     if runner == "echeeweb":
-        return ["--javascript"] if mode == "headed" else ["--headless"]
+        return backend_flags(backend) + [
+            "--javascript" if mode == "headed" else "--headless"
+        ]
     if runner == "firefox":
         return ["-headless"] if mode == "headless" else []
     flags = [
@@ -454,12 +460,13 @@ class History(Candidate):
         return snap
 
 
-def candidate_flags(mode, history, url):
+def candidate_flags(mode, history, url, backend=None):
+    prefix = backend_flags(backend)
     if mode == "headed":
-        return ["--javascript", url]
+        return prefix + ["--javascript", url]
     if history:
-        return ["--headless", "--mcp-stdio", "--mcp-allow-script"]
-    return ["--headless", "--bidi", "0"]
+        return prefix + ["--headless", "--mcp-stdio", "--mcp-allow-script"]
+    return prefix + ["--headless", "--bidi", "0"]
 
 
 @contextmanager
@@ -482,7 +489,7 @@ def candidate(args, work, url, history, *, live=False):
         )
         if not headed:
             env.pop("DISPLAY", None)
-    flags = candidate_flags(args.mode, history, url)
+    flags = candidate_flags(args.mode, history, url, getattr(args, "backend", None))
     # A failed capture cannot leave files for a subsequent process.
     with (
         TemporaryDirectory(dir=work) as tmp,

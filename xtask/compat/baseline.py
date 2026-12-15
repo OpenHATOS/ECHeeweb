@@ -154,7 +154,16 @@ def verify_input(cfg, name, rev):
             and cfg["schema"] == "echeeweb.compat.browser-input/1",
             "WPT or browser schema mismatch",
         )
-        if runner != "echeeweb":
+        if runner == "echeeweb":
+            prefix = ["--compat-backend", "boa"]
+            require(
+                meta["flags"][:2] == prefix
+                and cfg["command"] == ["$BINARY", *meta["flags"]]
+                and cfg["cases"]
+                and all(c["arguments"][:2] == prefix for c in cfg["cases"]),
+                "expected explicit Boa browser backend",
+            )
+        else:
             require(
                 cfg["source_archive"] == pin["sha256"]
                 and cfg["driver"]["version"]

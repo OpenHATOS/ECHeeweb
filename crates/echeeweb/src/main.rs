@@ -21,6 +21,16 @@ fn main() -> ExitCode {
 }
 
 fn run(args: Vec<String>) -> Result<(), (u8, String)> {
+    #[cfg(feature = "compat-fixtures")]
+    let args = if args.first().is_some_and(|s| s == "--compat-backend") {
+        let name = args
+            .get(1)
+            .ok_or((1, "Missing fixture backend".to_owned()))?;
+        echeeweb_engine::select_fixture_backend(name).map_err(|msg| (1, msg.to_owned()))?;
+        args.into_iter().skip(2).collect::<Vec<_>>()
+    } else {
+        args
+    };
     match args.as_slice() {
         [] => return run_window(None, false).map_err(|error| (1, error)),
         [flag] if matches!(flag.as_str(), "--version" | "-V") => {

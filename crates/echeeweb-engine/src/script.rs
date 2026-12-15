@@ -1,14 +1,42 @@
-//! Adapter from the Boa DOM host to the document on the page thread.
+//! Adapter from the script host to the document on the page thread.
 
 use std::{cell::RefCell, rc::Rc};
 
 use blitz_dom::BaseDocument;
-use echeeweb_js::DomHost;
+use echeeweb_js::{DomHost, Realm};
 
 use std::sync::Arc;
 use url::Url;
 
 use crate::NavigationSink;
+
+#[cfg(feature = "compat-fixtures")]
+type RealmFactory = fn(Rc<dyn DomHost>) -> Result<Realm, String>;
+
+#[cfg(feature = "compat-fixtures")]
+static FIXTURE_FACTORY: std::sync::OnceLock<RealmFactory> = std::sync::OnceLock::new();
+
+/// Select the realm constructor once, before any fixture page threads start.
+/// Each browser run uses a fresh process. This never enables JavaScript.
+#[cfg(feature = "compat-fixtures")]
+pub fn select_fixture_backend(name: &str) -> Result<(), &'static str> {
+    let factory: RealmFactory = match name {
+        "boa" => Realm::boa,
+        "boacam" => return Err("Boacam cannot execute browser fixtures yet"),
+        _ => return Err("Unknown JavaScript fixture backend"),
+    };
+    FIXTURE_FACTORY
+        .set(factory)
+        .map_err(|_| "Fixture backend already selected")
+}
+
+pub(crate) fn new_realm(host: Rc<dyn DomHost>) -> Result<Realm, String> {
+    #[cfg(feature = "compat-fixtures")]
+    if let Some(factory) = FIXTURE_FACTORY.get() {
+        return factory(host);
+    }
+    Realm::new(host)
+}
 
 pub(crate) struct ScriptHost {
     pub(crate) document: Rc<RefCell<BaseDocument>>,

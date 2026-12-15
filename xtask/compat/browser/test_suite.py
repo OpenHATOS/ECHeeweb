@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from drivers import Reference, Snapshot, candidate
+from drivers import Reference, Snapshot, browser_flags, candidate, candidate_flags
 from fixtures import WPT, inputs, origins
 from flows import Flow, Uncertain
 from PIL import Image
@@ -41,7 +41,11 @@ def checks(name, snap, requests, back=None):
 
 class Oracle(unittest.TestCase):
     def test_live_http_error_survives_navigation_before_paint(self):
-        for status, reason in ((429, "rate_limit"), (503, "outage"), (403, "challenge")):
+        for status, reason in (
+            (429, "rate_limit"),
+            (503, "outage"),
+            (403, "challenge"),
+        ):
             with self.subTest(status=status):
                 driver = Mock()
                 driver.window_handles = ["first"]
@@ -133,6 +137,35 @@ class Oracle(unittest.TestCase):
             (Path(tmp) / next(iter(WPT))).write_bytes(b"changed")
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 inputs(Path(tmp))
+
+    def test_backend_in_each_candidate_command(self):
+        for mode in ("headless", "headed"):
+            for history in (True, False):
+                flags = candidate_flags(mode, history, "$URL", "boa")
+                self.assertEqual(flags[:2], ["--compat-backend", "boa"])
+                self.assertEqual(flags[:3], browser_flags("echeeweb", mode, "boa"))
+                self.assertEqual(flags[2:], candidate_flags(mode, history, "$URL"))
+
+    @unittest.skipUnless(os.getenv("ECHEEWEB_TEST_BINARY"), "requires a fixture build")
+    def test_backend_probe_never_substitutes_boa(self):
+        binary = os.environ["ECHEEWEB_TEST_BINARY"]
+        for name, reason in (("boacam", "Boacam cannot execute"), ("other", "Unknown")):
+            result = subprocess.run(
+                [binary, "--compat-backend", name, "--version"],
+                capture_output=True,
+                timeout=10,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(reason, result.stderr)
+            self.assertFalse(result.stdout)
+        self.assertEqual(
+            subprocess.check_output([binary, "--version"], timeout=10),
+            subprocess.check_output(
+                [binary, "--compat-backend", "boa", "--version"], timeout=10
+            ),
+        )
 
     @unittest.skipUnless(os.getenv("ECHEEWEB_TEST_BINARY"), "requires a fixture build")
     def test_unread_snapshot_is_immutable_and_protocol_still_works(self):

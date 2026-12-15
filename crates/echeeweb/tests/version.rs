@@ -14,3 +14,14 @@ fn prints_name_and_version() {
         format!("echeeweb {}\n", env!("CARGO_PKG_VERSION"))
     );
 }
+
+#[cfg(not(feature = "compat-fixtures"))]
+#[test]
+fn standard_build_rejects_fixture_backend_selection() {
+    let out = Command::new(env!("CARGO_BIN_EXE_echeeweb"))
+        .args(["--compat-backend", "boa", "--version"])
+        .output()
+        .expect("run echeeweb");
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+}

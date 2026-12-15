@@ -19,6 +19,30 @@ IDS = [r["case_id"] for r in ROWS]
 
 
 class Evidence(unittest.TestCase):
+    def test_browser_backend_must_match_each_case(self):
+        flags = ["--compat-backend", "boa", "--headless"]
+        cfg = {
+            "candidate_rev": REV,
+            "dirty": False,
+            "mode": "headless",
+            "repetitions": 3,
+            "runner": dict(CFG["runner"], id="echeeweb", flags=flags),
+            "command": ["$BINARY", *flags],
+            "cases": [{"arguments": [*flags, "--bidi", "0"]}],
+            "host": CFG["host"],
+            "wpt": b.CORPORA["wpt"],
+            "schema": "echeeweb.compat.browser-input/1",
+            "harness": {p.name: b.sha(p) for p in (b.HERE / "browser").glob("*.py")},
+        }
+        b.verify_input(cfg, "echeeweb-headless", REV)
+        for target in (cfg["command"], cfg["cases"][0]["arguments"], flags):
+            with self.subTest(target=target):
+                idx = target.index("boa")
+                target[idx] = "boacam"
+                with self.assertRaisesRegex(ValueError, "expected explicit Boa"):
+                    b.verify_input(cfg, "echeeweb-headless", REV)
+                target[idx] = "boa"
+
     def test_complete_d8_reviewed_samples(self):
         b.verify_input(CFG, "d8", REV)
         failed = b.calibrations(CFG, b.read(D8 / "capabilities.json"))
