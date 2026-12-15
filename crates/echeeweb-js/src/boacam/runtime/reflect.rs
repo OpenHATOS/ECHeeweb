@@ -249,8 +249,17 @@ impl Runtime {
                     .contains_key(&*second.property_key()?),
             )),
             "has" => Ok(V::Bool(self.lookup(k, &second.property_key()?)?.is_some())),
-            "get" => self.get(k, &second.property_key()?),
-            "set" => outcome(self.set(k, second.property_key()?.into(), arg(args, 2))?),
+            "get" => self.get_with_receiver(
+                k,
+                &second.property_key()?,
+                args.get(2).cloned().unwrap_or(target),
+            ),
+            "set" => outcome(self.set_with_receiver(
+                k,
+                second.property_key()?.into(),
+                arg(args, 2),
+                args.get(3).cloned().unwrap_or_else(|| target.clone()),
+            )?),
             "assign" => {
                 for source in args.iter().skip(1).filter(|v| !v.nullish()) {
                     let from = source.key()?;

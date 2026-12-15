@@ -1034,3 +1034,29 @@ fn array_copy_sort_and_splice() {
         ),
     ])
 }
+
+#[test]
+fn explicit_reflect_receivers() {
+    compare(&[
+        (
+            "let p={set x(v){this.y=v},get x(){return this.y}};let a=Object.create(p),b={};Reflect.set(a,'x',7,b);a.y===undefined&&Reflect.get(a,'x',b)===7",
+            Boolean(true),
+        ),
+        (
+            "let a={x:1},b={};Object.defineProperty(b,'x',{value:2,writable:true});Reflect.set(a,'x',3,b)&&a.x===1&&b.x===3&&!Object.getOwnPropertyDescriptor(b,'x').enumerable",
+            Boolean(true),
+        ),
+        (
+            "let a={};!Reflect.set(a,'x',2,undefined)&&!('x' in a)",
+            Boolean(true),
+        ),
+        (
+            "let a={x:1},b={};Object.freeze(b);Reflect.set(a,'x',2,b)",
+            Boolean(false),
+        ),
+        (
+            "let a={get x(){'use strict';return this}};Reflect.get(a,'x',undefined)===undefined",
+            Boolean(true),
+        ),
+    ])
+}

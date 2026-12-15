@@ -61,13 +61,16 @@ fn boacam_builtins() -> Result<(), String> {
         "Map/prototype/get/returns-value-different-key-types.js",
         "Map/prototype/set/append-new-values.js",
         "Object/keys/return-order.js",
+        "Reflect/get/return-value-from-receiver.js",
         "Reflect/get/return-value-from-symbol-key.js",
+        "Reflect/set/different-property-descriptors.js",
+        "Reflect/set/return-false-if-receiver-is-not-writable.js",
         "Set/prototype/forEach/iterates-values-deleted-then-readded.js",
         "Set/prototype/values/values-iteration-mutable.js",
         "Symbol/for/retrieve-value.js",
         "WeakMap/prototype/get/returns-value-with-symbol-key.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 96)
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 108)
 }
 
 fn run_suite(

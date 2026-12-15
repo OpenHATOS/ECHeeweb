@@ -598,9 +598,9 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-This check runs 24 scripts in the same four modes as the interpreter check.
+This check runs 27 scripts in the same four modes as the interpreter check.
 It uses the original `compareArray.js` file when a script specifies that file.
-The 96 runs check selected operations on arrays, collections, symbols, objects, BigInt and DataView.
+The 108 runs check selected operations on arrays, collections, symbols, objects, BigInt and DataView.
 The path in each row identifies the Test262 case under `test/built-ins`.
 
 ### Use the Boacam interpreter from Rust
@@ -670,6 +670,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | API | Test name | Checks |
 | --- | --- | --- |
 | `Object`, `Reflect` | `descriptors_prototypes_and_reflection` | Descriptor flags, accessors, inheritance, key order, freeze and seal |
+| `Reflect.get`, `Reflect.set` | `explicit_reflect_receivers` | Accessors, inherited properties, receiver attributes and explicit undefined values |
 | `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |
 | `Array` | `descriptors_prototypes_and_reflection` | Length changes, holes and index order |
 | `Array` | `array_operations` | Sparse arrays, callbacks, iterators, cyclic joins and element order |

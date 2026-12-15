@@ -215,6 +215,9 @@ impl Runtime {
         Ok(None)
     }
     pub(super) fn get(&mut self, k: Key, name: &str) -> Js<V> {
+        self.get_with_receiver(k, name, V::Object(k))
+    }
+    pub(super) fn get_with_receiver(&mut self, k: Key, name: &str, receiver: V) -> Js<V> {
         if k == self.global {
             return Ok(self
                 .environment(k)?
@@ -232,37 +235,62 @@ impl Runtime {
         match p.access {
             None => Ok(p.value),
             Some((V::Undefined, _)) => Ok(V::Undefined),
-            Some((getter, _)) => self.invoke(getter, V::Object(k), &[], false),
+            Some((getter, _)) => self.invoke(getter, receiver, &[], false),
         }
     }
     pub(super) fn set(&mut self, k: Key, name: Rc<str>, value: V) -> Js<bool> {
+        self.set_with_receiver(k, name, value, V::Object(k))
+    }
+    pub(super) fn set_with_receiver(
+        &mut self,
+        k: Key,
+        name: Rc<str>,
+        value: V,
+        receiver: V,
+    ) -> Js<bool> {
         if let Kind::View(v) = self.object(k)?.kind
+            && v.element.is_some()
+            && let Some(i) = index(&name)
+        {
+            if receiver == V::Object(k) {
+                self.view_write(v, i as usize, &value)?;
+                return Ok(true);
+            }
+        } else if self.view_read(k, &name)?.is_some() {
+            return Ok(false);
+        }
+        if let Some(p) = self.lookup(k, &name)? {
+            if let Some((_, set)) = p.access {
+                if set == V::Undefined {
+                    return Ok(false);
+                }
+                self.invoke(set, receiver, &[value], false)?;
+                return Ok(true);
+            }
+            if !p.writable {
+                return Ok(false);
+            }
+        }
+        // A writable data property on the target permits a write to the
+        // receiver. Never call an accessor found only on the receiver.
+        let V::Object(dest) = receiver else {
+            return Ok(false);
+        };
+        if let Kind::View(v) = self.object(dest)?.kind
             && v.element.is_some()
             && let Some(i) = index(&name)
         {
             self.view_write(v, i as usize, &value)?;
             return Ok(true);
         }
-        if self.view_read(k, &name)?.is_some() {
-            return Ok(false);
-        }
-        if let Some(mut p) = self.lookup(k, &name)? {
-            if let Some((_, set)) = p.access {
-                if set == V::Undefined {
-                    return Ok(false);
-                }
-                self.invoke(set, V::Object(k), &[value], false)?;
-                return Ok(true);
-            }
-            if !p.writable {
+        if let Some(mut own) = self.object(dest)?.fields.get(&name).cloned() {
+            if own.access.is_some() || !own.writable {
                 return Ok(false);
             }
-            if self.object(k)?.fields.contains_key(&name) {
-                p.value = value;
-                return self.define_own(k, name, p);
-            }
+            own.value = value;
+            return self.define_own(dest, name, own);
         }
-        self.define_own(k, name, Property::data(value))
+        self.define_own(dest, name, Property::data(value))
     }
     pub(super) fn property(&mut self, k: Key, name: Rc<str>, value: V) -> Js<()> {
         if !self.define_own(k, name, Property::data(value))? {
