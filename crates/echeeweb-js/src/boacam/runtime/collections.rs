@@ -484,6 +484,13 @@ impl Runtime {
         Ok(V::Object(result))
     }
     pub(super) fn iterator(&mut self, input: V) -> Js<(V, V)> {
+        self.optional_iterator(input)?
+            .ok_or_else(|| Fault::error("TypeError: Value is not iterable"))
+    }
+
+    // Array.from also accepts array-like objects. Read the iterator getter
+    // only once, even if it changes the receiver or returns a new function.
+    pub(super) fn optional_iterator(&mut self, input: V) -> Js<Option<(V, V)>> {
         let iter = if matches!(input, V::String(_)) {
             let k = self.alloc(Cell::Object(JsObject::new(None, Kind::Boxed(input))))?;
             self.cursor(k, "values")?
@@ -492,10 +499,13 @@ impl Runtime {
                 input.key()?,
                 &self.symbols.well_known("iterator")?.symbol_name(),
             )?;
+            if method.nullish() {
+                return Ok(None);
+            }
             self.invoke(method, input, &[], false)?
         };
         let next = self.get(iter.key()?, "next")?;
-        Ok((iter, next))
+        Ok(Some((iter, next)))
     }
     pub(super) fn advance(&mut self, iter: &(V, V)) -> Js<Option<V>> {
         let result = self

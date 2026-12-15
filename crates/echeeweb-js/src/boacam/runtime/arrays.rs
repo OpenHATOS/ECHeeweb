@@ -84,19 +84,8 @@ impl Runtime {
             return Err(error());
         }
         let mut values = Vec::new();
-        let iterable = matches!(input, V::String(_))
-            || !self
-                .get(
-                    input.key()?,
-                    &self.symbols.well_known("iterator")?.symbol_name(),
-                )?
-                .nullish();
-        let iter = if iterable {
-            Some(self.iterator(input.clone())?)
-        } else {
-            None
-        };
-        let len = if iterable {
+        let iter = self.optional_iterator(input.clone())?;
+        let len = if iter.is_some() {
             0
         } else {
             self.length(input.key()?)?
@@ -114,6 +103,7 @@ impl Runtime {
             if i >= self.limits.operands {
                 return Err(Fault::Limit("array work"));
             }
+            item.trace(&mut |key| self.temporary.push(key));
             if callback == V::Undefined {
                 values.push(item)
             } else {
@@ -274,6 +264,157 @@ impl Runtime {
             _ => Ok(V::text(&v.display())),
         }
     }
+    fn splice(&mut self, k: Key, len: usize, args: &[V], copy: bool) -> Js<V> {
+        let start = relative(&arg(args, 0), len)?;
+        let removed = match args.len() {
+            0 => 0,
+            1 => len - start,
+            _ => (args[1].number()? as usize).min(len - start),
+        };
+        let items = args.get(2..).unwrap_or_default();
+        let size = len - removed + items.len();
+        if size > self.limits.operands {
+            return Err(Fault::Limit("array work"));
+        }
+        let tail = start + removed;
+        let mut values = Vec::new();
+        if copy {
+            // Never read the discarded range. Holes in the copied ranges
+            // become own properties with undefined values.
+            for i in 0..start {
+                values.push(self.slot(k, i, true)?)
+            }
+            values.extend(items.iter().cloned().map(Some));
+            for i in tail..len {
+                values.push(self.slot(k, i, true)?)
+            }
+            return self.result_array(values);
+        }
+        for i in start..tail {
+            values.push(self.slot(k, i, false)?)
+        }
+        let deleted = self.result_array(values)?;
+        // Copy in the direction that keeps unread source indices intact.
+        if size < len {
+            for i in tail..len {
+                self.copy_index(k, i, i - removed + items.len())?
+            }
+            for i in (size..len).rev() {
+                self.write_index(k, i, None)?
+            }
+        } else if size > len {
+            for i in (tail..len).rev() {
+                self.copy_index(k, i, i - removed + items.len())?
+            }
+        }
+        for (offset, v) in items.iter().enumerate() {
+            self.write_index(k, start + offset, Some(v.clone()))?
+        }
+        self.write_field(k, "length".into(), index(size))?;
+        Ok(deleted)
+    }
+    fn array_concat(&mut self, this: V, args: &[V]) -> Js<V> {
+        let mut out = Vec::new();
+        let spread = self.symbols.well_known("isConcatSpreadable")?.symbol_name();
+        for v in std::iter::once(&this).chain(args) {
+            if let V::Object(k) = v {
+                let flag = self.get(*k, &spread)?;
+                let expand = if flag == V::Undefined {
+                    matches!(self.object(*k)?.kind, Kind::Array)
+                } else {
+                    flag.truth()
+                };
+                if expand {
+                    let len = self.length(*k)?;
+                    if len > self.limits.operands.saturating_sub(out.len()) {
+                        return Err(Fault::Limit("array work"));
+                    }
+                    for i in 0..len {
+                        out.push(self.slot(*k, i, false)?)
+                    }
+                    continue;
+                }
+            }
+            if out.len() >= self.limits.operands {
+                return Err(Fault::Limit("array work"));
+            }
+            out.push(Some(v.clone()))
+        }
+        self.result_array(out)
+    }
+
+    fn sorts_after(&mut self, x: &V, y: &V, callback: &V) -> Js<bool> {
+        self.tick()?;
+        if *y == V::Undefined {
+            return Ok(false);
+        }
+        if *x == V::Undefined {
+            return Ok(true);
+        }
+        if *callback != V::Undefined {
+            let result = self.invoke(
+                callback.clone(),
+                V::Undefined,
+                &[x.clone(), y.clone()],
+                false,
+            )?;
+            return Ok(result.number()? > 0.);
+        }
+        let V::String(a) = self.text_value(x.clone())? else {
+            return Err(Fault::Internal);
+        };
+        let V::String(b) = self.text_value(y.clone())? else {
+            return Err(Fault::Internal);
+        };
+        Ok(a > b)
+    }
+
+    fn sort_array(&mut self, k: Key, len: usize, callback: &V, copy: bool) -> Js<V> {
+        let mut items = Vec::new();
+        for i in 0..len {
+            if let Some(v) = self.slot(k, i, copy)? {
+                items.push(v)
+            }
+        }
+        // Stable merges terminate even for an inconsistent JS comparator.
+        // Propagate thrown values before any write to the source array.
+        let mut scratch = Vec::with_capacity(items.len());
+        let mut width = 1;
+        while width < items.len() {
+            scratch.clear();
+            for pair in items.chunks(2 * width) {
+                let (mut a, mut b) = pair.split_at(width.min(pair.len()));
+                while !a.is_empty() && !b.is_empty() {
+                    let start = self.temporary.len();
+                    let after = self.sorts_after(&a[0], &b[0], callback)?;
+                    self.temporary.truncate(start);
+                    if after {
+                        scratch.push(b[0].clone());
+                        b = &b[1..]
+                    } else {
+                        scratch.push(a[0].clone());
+                        a = &a[1..]
+                    }
+                }
+                scratch.extend_from_slice(a);
+                scratch.extend_from_slice(b);
+            }
+            std::mem::swap(&mut items, &mut scratch);
+            width *= 2;
+        }
+        if copy {
+            return self.array_of(items);
+        }
+        let present = items.len();
+        for (i, v) in items.into_iter().enumerate() {
+            self.write_index(k, i, Some(v))?
+        }
+        for i in present..len {
+            self.write_index(k, i, None)?
+        }
+        Ok(V::Object(k))
+    }
+
     pub(super) fn array_builtin(&mut self, id: &str, this: V, args: &[V]) -> Js<V> {
         if id == "Array.from" {
             return self.array_from_items(args);
@@ -289,13 +430,53 @@ impl Runtime {
             };
             return self.invoke(f, this, &[], false);
         }
-        let len = self.length(k)?;
+        if method == "concat" {
+            return self.array_concat(this, args);
+        }
         let a = arg(args, 0);
+        if matches!(method, "sort" | "toSorted") && a != V::Undefined && !self.callable(&a) {
+            return Err(error());
+        }
+        let len = self.length(k)?;
         let b = arg(args, 1);
         match method {
             "map" | "filter" | "forEach" | "every" | "some" | "find" | "findLast" | "findIndex"
             | "findLastIndex" | "reduce" | "reduceRight" | "flatMap" => {
                 self.array_callback(method, k, len, args)
+            }
+            "splice" | "toSpliced" => self.splice(k, len, args, method == "toSpliced"),
+            "sort" | "toSorted" => self.sort_array(k, len, &a, method == "toSorted"),
+            "copyWithin" => {
+                let dest = relative(&a, len)?;
+                let from = relative(&b, len)?;
+                let n = end(&arg(args, 2), len)?
+                    .saturating_sub(from)
+                    .min(len - dest);
+                for offset in 0..n {
+                    let i = if from < dest && dest < from + n {
+                        n - 1 - offset
+                    } else {
+                        offset
+                    };
+                    self.copy_index(k, from + i, dest + i)?
+                }
+                Ok(this)
+            }
+            "with" => {
+                let n = a.number()?.trunc();
+                let pos = if n < 0. { len as f64 + n } else { n };
+                if pos < 0. || pos >= len as f64 {
+                    return Err(Fault::error("RangeError: Invalid array index"));
+                }
+                let mut out = Vec::new();
+                for i in 0..len {
+                    out.push(if i == pos as usize {
+                        Some(b.clone())
+                    } else {
+                        self.slot(k, i, true)?
+                    })
+                }
+                self.result_array(out)
             }
             "join" => self.join(k, len, &a),
             "flat" => {

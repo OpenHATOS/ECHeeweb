@@ -996,3 +996,41 @@ fn array_operations() {
         ),
     ])
 }
+
+#[test]
+fn array_copy_sort_and_splice() {
+    compare(&[
+        (
+            "let a=[0,1,2,3];a.copyWithin(1,0,3).join()",
+            ScriptValue::String("0,0,1,2".into()),
+        ),
+        (
+            "let a=[0,1,2,3];delete a[1];let b=a.splice(1,1,5,6);!(0 in b)&&b.length===1&&a.join()==='0,5,6,2,3'",
+            Boolean(true),
+        ),
+        (
+            "let a=[1,2,3,4];let b=a.splice(-3,2);a.join()+'|'+b.join()",
+            ScriptValue::String("1,4|2,3".into()),
+        ),
+        (
+            "let a=[3,2,1];try{a.sort(()=>{throw 1})}catch(e){}a.join()",
+            ScriptValue::String("3,2,1".into()),
+        ),
+        (
+            "let a=[3,2,1,0];a.sort((x,y)=>x%2-y%2).join()",
+            ScriptValue::String("2,0,3,1".into()),
+        ),
+        (
+            "let a=[1,2,3,undefined];delete a[1];a.sort();!(3 in a)&&2 in a&&a[2]===undefined",
+            Boolean(true),
+        ),
+        (
+            "let o={0:2,length:2};o[Symbol.isConcatSpreadable]=true;let a=[1].concat(o,3);!(2 in a)&&a.join()==='1,2,,3'",
+            Boolean(true),
+        ),
+        (
+            "let n=0;let a=[1];Object.defineProperty(a,Symbol.iterator,{get(){n++;return Array.prototype.values}});Array.from(a);n",
+            Number(1.),
+        ),
+    ])
+}

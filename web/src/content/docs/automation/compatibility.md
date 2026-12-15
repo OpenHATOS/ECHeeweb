@@ -587,7 +587,25 @@ The report gives the revision, result, path, modes, step count and collection co
 Any harness error, unsupported operation or uncaught exception fails this check.
 These 100 runs cover part of the language. They give no evidence of browser compatibility.
 
-To use the interpreter from Rust, create a runtime before you create the realm.
+### Check the Boacam built-ins with Test262
+
+Use the same checkout and a new report file.
+Use compiler optimization for the JavaScript crate to keep the stress tests within the script time limit.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_builtins -- --ignored --nocapture
+```
+
+The baseline workflow saves `builtins.tsv` with the other reports.
+This check runs 24 scripts in the same four modes as the interpreter check.
+It uses the original `compareArray.js` file when a script specifies that file.
+The 96 runs check selected operations on arrays, collections, symbols, objects, BigInt and DataView.
+The path in each row identifies the Test262 case under `test/built-ins`.
+
+### Use the Boacam interpreter from Rust
+
+Create a runtime before you create the realm.
 
 ```rust
 use echeeweb_js::boacam::runtime::{Limits, Response, Runtime};
@@ -655,6 +673,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |
 | `Array` | `descriptors_prototypes_and_reflection` | Length changes, holes and index order |
 | `Array` | `array_operations` | Sparse arrays, callbacks, iterators, cyclic joins and element order |
+| `Array` | `array_copy_sort_and_splice` | Overlap, stable order, holes, iterator access and changes to array length |
 | `Symbol`, `Map`, `Set` | `keyed_collections_and_iteration`, `live_set_cursor_survives_clear` | Symbol keys, equality and changes during iteration |
 | `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry` | `weak_keys_and_finalizers_across_jobs` | Key lifetime, cycles, callback timing and cancellation |
 | `BigInt` | `bigint_semantics` | Arithmetic, conversions, signed and unsigned truncation, errors |

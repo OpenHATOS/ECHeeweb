@@ -85,6 +85,12 @@ jobs:
             cargo test --locked -p xtask boacam_interpreter -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/interpreter.tsv"
 
+      - name: Check Boacam built-ins under normal and stress collection
+        run: |
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_BUILTINS_REPORT="$RUNNER_TEMP/results/builtins.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_builtins -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/builtins.tsv"
+
       - name: Publish the comparison
         if: always()
         run: |
@@ -106,6 +112,7 @@ jobs:
             ${{ runner.temp }}/results/measure.json
             ${{ runner.temp }}/results/frontend.tsv
             ${{ runner.temp }}/results/interpreter.tsv
+            ${{ runner.temp }}/results/builtins.tsv
             ${{ runner.temp }}/results/*/input.json
             ${{ runner.temp }}/results/*/capabilities.json
             ${{ runner.temp }}/results/*/rep-*.jsonl

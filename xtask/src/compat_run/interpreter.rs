@@ -35,6 +35,47 @@ const CASES: &[&str] = &[
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_interpreter() -> Result<(), String> {
+    run_suite("language", CASES, "BOACAM_RUNTIME_REPORT", 100)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_builtins() -> Result<(), String> {
+    let cases = &[
+        "Array/from/elements-added-after.js",
+        "Array/from/elements-deleted-after.js",
+        "Array/prototype/flat/empty-array-elements.js",
+        "Array/prototype/flat/null-undefined-elements.js",
+        "Array/prototype/includes/fromIndex-infinity.js",
+        "Array/prototype/includes/no-arg.js",
+        "Array/prototype/join/number-elements.js",
+        "Array/prototype/reverse/get_if_present_with_delete.js",
+        "Array/prototype/toSorted/comparefn-controls-sort.js",
+        "Array/prototype/toSorted/comparefn-default.js",
+        "Array/prototype/toSorted/holes-not-preserved.js",
+        "Array/prototype/toSpliced/discarded-element-not-read.js",
+        "Array/prototype/toSpliced/holes-not-preserved.js",
+        "Array/prototype/with/holes-not-preserved.js",
+        "BigInt/asIntN/arithmetic.js",
+        "DataView/prototype/getUint8/return-value-clean-arraybuffer.js",
+        "Map/prototype/get/returns-value-different-key-types.js",
+        "Map/prototype/set/append-new-values.js",
+        "Object/keys/return-order.js",
+        "Reflect/get/return-value-from-symbol-key.js",
+        "Set/prototype/forEach/iterates-values-deleted-then-readded.js",
+        "Set/prototype/values/values-iteration-mutable.js",
+        "Symbol/for/retrieve-value.js",
+        "WeakMap/prototype/get/returns-value-with-symbol-key.js",
+    ];
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 96)
+}
+
+fn run_suite(
+    directory: &str,
+    cases: &[&str],
+    report_var: &str,
+    expected: usize,
+) -> Result<(), String> {
     let pins = compat::pins()?;
     let revision = &pins
         .corpus
@@ -44,10 +85,9 @@ fn boacam_interpreter() -> Result<(), String> {
         .revision;
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     assert_eq!(git(&repo, &["rev-parse", "HEAD"])?, *revision);
-    let mut report = fs::File::create_new(
-        env::var_os("BOACAM_RUNTIME_REPORT").ok_or("set BOACAM_RUNTIME_REPORT")?,
-    )
-    .map_err(super::err)?;
+    let mut report =
+        fs::File::create_new(env::var_os(report_var).ok_or_else(|| format!("set {report_var}"))?)
+            .map_err(super::err)?;
     writeln!(report, "revision\t{revision}").map_err(super::err)?;
     let read = |path: &str| {
         String::from_utf8(super::tracked_input(&repo, path.as_ref())?).map_err(super::err)
@@ -56,18 +96,27 @@ fn boacam_interpreter() -> Result<(), String> {
     let assert_js = read("harness/assert.js")?;
     let mut count = 0;
     let mut failures = 0;
-    for path in CASES {
-        let source = read(&format!("test/language/{path}"))?;
+    for path in cases {
+        let source = read(&format!("test/{directory}/{path}"))?;
         let meta = metadata(&source)?;
         assert!(
             meta.negative.is_none()
-                && meta.includes.is_empty()
+                && meta.includes.iter().all(|f| f == "compareArray.js")
                 && meta
                     .flags
                     .iter()
                     .all(|f| matches!(f.as_str(), "onlyStrict" | "noStrict")),
             "unsupported metadata for {path}"
         );
+        let mut scripts = vec![("sta", sta.as_str()), ("assert", assert_js.as_str())];
+        let includes = meta
+            .includes
+            .iter()
+            .map(|name| read(&format!("harness/{name}")))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (name, source) in meta.includes.iter().zip(&includes) {
+            scripts.push((name.as_str(), source.as_str()));
+        }
         for strict in variants(&meta.flags) {
             let input = test_source(&source, strict, false);
             for stress_gc in [false, true] {
@@ -79,7 +128,7 @@ fn boacam_interpreter() -> Result<(), String> {
                 let monitor = runtime.monitor();
                 let mut realm = runtime.into_realm();
                 let mut status = "pass";
-                for (phase, script) in [("sta", &sta), ("assert", &assert_js), ("runtime", &input)]
+                for (phase, script) in scripts.iter().copied().chain([("runtime", input.as_str())])
                 {
                     if let Err(e) = realm.evaluate_script(script) {
                         eprintln!("{path} {phase} strict={strict} stress={stress_gc}: {e:?}");
@@ -95,10 +144,10 @@ fn boacam_interpreter() -> Result<(), String> {
         }
     }
     println!(
-        "Test262 interpreter: {} scripts, {count} runs, {failures} failures",
-        CASES.len()
+        "Test262 {directory}: {} scripts, {count} runs, {failures} failures",
+        cases.len()
     );
-    assert_eq!(count, 100);
+    assert_eq!(count, expected);
     assert_eq!(failures, 0);
     Ok(())
 }
