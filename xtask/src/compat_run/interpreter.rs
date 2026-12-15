@@ -3,7 +3,10 @@
 use super::{compat, git, metadata, test_source, variants};
 use echeeweb_js::{
     ScriptValue,
-    boacam::runtime::{Limits, Response, Runtime},
+    boacam::{
+        Error, Goal, Source, compile,
+        runtime::{Limits, Response, Runtime},
+    },
 };
 use std::{env, fs, io::Write, path::PathBuf};
 
@@ -713,6 +716,34 @@ fn boacam_builtins() -> Result<(), String> {
         "Reflect/set/return-false-if-receiver-is-not-writable.js",
         "RegExp/duplicate-flags.js",
         "RegExp/from-regexp-like-get-flags-err.js",
+        "RegExp/property-escapes/generated/strings/Basic_Emoji-negative-CharacterClass.js",
+        "RegExp/property-escapes/generated/strings/Basic_Emoji-negative-P.js",
+        "RegExp/property-escapes/generated/strings/Basic_Emoji-negative-u.js",
+        "RegExp/property-escapes/generated/strings/Basic_Emoji.js",
+        "RegExp/property-escapes/generated/strings/Emoji_Keycap_Sequence-negative-CharacterClass.js",
+        "RegExp/property-escapes/generated/strings/Emoji_Keycap_Sequence-negative-P.js",
+        "RegExp/property-escapes/generated/strings/Emoji_Keycap_Sequence-negative-u.js",
+        "RegExp/property-escapes/generated/strings/Emoji_Keycap_Sequence.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji-negative-CharacterClass.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji-negative-P.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji-negative-u.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Flag_Sequence-negative-CharacterClass.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Flag_Sequence-negative-P.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Flag_Sequence-negative-u.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Flag_Sequence.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Modifier_Sequence-negative-CharacterClass.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Modifier_Sequence-negative-P.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Modifier_Sequence-negative-u.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Modifier_Sequence.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Tag_Sequence-negative-CharacterClass.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Tag_Sequence-negative-P.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Tag_Sequence-negative-u.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_Tag_Sequence.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_ZWJ_Sequence-negative-CharacterClass.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_ZWJ_Sequence-negative-P.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_ZWJ_Sequence-negative-u.js",
+        "RegExp/property-escapes/generated/strings/RGI_Emoji_ZWJ_Sequence.js",
         "RegExp/prototype/Symbol.match/builtin-coerce-lastindex.js",
         "RegExp/prototype/Symbol.match/builtin-failure-g-set-lastindex-err.js",
         "RegExp/prototype/Symbol.match/builtin-failure-g-set-lastindex.js",
@@ -929,6 +960,120 @@ fn boacam_builtins() -> Result<(), String> {
         "RegExp/prototype/test/y-fail-return.js",
         "RegExp/prototype/test/y-init-lastindex.js",
         "RegExp/prototype/test/y-set-lastindex.js",
+        "RegExp/unicodeSets/generated/character-class-difference-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-class-difference-character-class.js",
+        "RegExp/unicodeSets/generated/character-class-difference-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-class-difference-character.js",
+        "RegExp/unicodeSets/generated/character-class-difference-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-class-difference-string-literal.js",
+        "RegExp/unicodeSets/generated/character-class-escape-difference-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-class-escape-difference-character-class.js",
+        "RegExp/unicodeSets/generated/character-class-escape-difference-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-class-escape-difference-character.js",
+        "RegExp/unicodeSets/generated/character-class-escape-difference-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-class-escape-difference-string-literal.js",
+        "RegExp/unicodeSets/generated/character-class-escape-intersection-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-class-escape-intersection-character-class.js",
+        "RegExp/unicodeSets/generated/character-class-escape-intersection-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-class-escape-intersection-character.js",
+        "RegExp/unicodeSets/generated/character-class-escape-intersection-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-class-escape-intersection-string-literal.js",
+        "RegExp/unicodeSets/generated/character-class-escape-union-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-class-escape-union-character-class.js",
+        "RegExp/unicodeSets/generated/character-class-escape-union-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-class-escape-union-character.js",
+        "RegExp/unicodeSets/generated/character-class-escape-union-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-class-escape-union-string-literal.js",
+        "RegExp/unicodeSets/generated/character-class-intersection-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-class-intersection-character-class.js",
+        "RegExp/unicodeSets/generated/character-class-intersection-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-class-intersection-character.js",
+        "RegExp/unicodeSets/generated/character-class-intersection-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-class-intersection-string-literal.js",
+        "RegExp/unicodeSets/generated/character-class-union-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-class-union-character-class.js",
+        "RegExp/unicodeSets/generated/character-class-union-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-class-union-character.js",
+        "RegExp/unicodeSets/generated/character-class-union-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-class-union-string-literal.js",
+        "RegExp/unicodeSets/generated/character-difference-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-difference-character-class.js",
+        "RegExp/unicodeSets/generated/character-difference-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-difference-character.js",
+        "RegExp/unicodeSets/generated/character-difference-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-difference-string-literal.js",
+        "RegExp/unicodeSets/generated/character-intersection-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-intersection-character-class.js",
+        "RegExp/unicodeSets/generated/character-intersection-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-intersection-character.js",
+        "RegExp/unicodeSets/generated/character-intersection-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-intersection-string-literal.js",
+        "RegExp/unicodeSets/generated/character-property-escape-difference-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-property-escape-difference-character-class.js",
+        "RegExp/unicodeSets/generated/character-property-escape-difference-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-property-escape-difference-character.js",
+        "RegExp/unicodeSets/generated/character-property-escape-difference-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-property-escape-difference-string-literal.js",
+        "RegExp/unicodeSets/generated/character-property-escape-intersection-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-property-escape-intersection-character-class.js",
+        "RegExp/unicodeSets/generated/character-property-escape-intersection-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-property-escape-intersection-character.js",
+        "RegExp/unicodeSets/generated/character-property-escape-intersection-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-property-escape-intersection-string-literal.js",
+        "RegExp/unicodeSets/generated/character-property-escape-union-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-property-escape-union-character-class.js",
+        "RegExp/unicodeSets/generated/character-property-escape-union-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-property-escape-union-character.js",
+        "RegExp/unicodeSets/generated/character-property-escape-union-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-property-escape-union-string-literal.js",
+        "RegExp/unicodeSets/generated/character-union-character-class-escape.js",
+        "RegExp/unicodeSets/generated/character-union-character-class.js",
+        "RegExp/unicodeSets/generated/character-union-character-property-escape.js",
+        "RegExp/unicodeSets/generated/character-union-character.js",
+        "RegExp/unicodeSets/generated/character-union-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/character-union-string-literal.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-difference-character-class-escape.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-difference-character-class.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-difference-character-property-escape.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-difference-character.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-difference-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-difference-string-literal.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-intersection-character-class-escape.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-intersection-character-class.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-intersection-character-property-escape.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-intersection-character.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-intersection-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-intersection-string-literal.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-union-character-class-escape.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-union-character-class.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-union-character-property-escape.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-union-character.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-union-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/property-of-strings-escape-union-string-literal.js",
+        "RegExp/unicodeSets/generated/rgi-emoji-13.1.js",
+        "RegExp/unicodeSets/generated/rgi-emoji-14.0.js",
+        "RegExp/unicodeSets/generated/rgi-emoji-15.0.js",
+        "RegExp/unicodeSets/generated/rgi-emoji-15.1.js",
+        "RegExp/unicodeSets/generated/rgi-emoji-16.0.js",
+        "RegExp/unicodeSets/generated/rgi-emoji-17.0.js",
+        "RegExp/unicodeSets/generated/string-literal-difference-character-class-escape.js",
+        "RegExp/unicodeSets/generated/string-literal-difference-character-class.js",
+        "RegExp/unicodeSets/generated/string-literal-difference-character-property-escape.js",
+        "RegExp/unicodeSets/generated/string-literal-difference-character.js",
+        "RegExp/unicodeSets/generated/string-literal-difference-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/string-literal-difference-string-literal.js",
+        "RegExp/unicodeSets/generated/string-literal-intersection-character-class-escape.js",
+        "RegExp/unicodeSets/generated/string-literal-intersection-character-class.js",
+        "RegExp/unicodeSets/generated/string-literal-intersection-character-property-escape.js",
+        "RegExp/unicodeSets/generated/string-literal-intersection-character.js",
+        "RegExp/unicodeSets/generated/string-literal-intersection-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/string-literal-intersection-string-literal.js",
+        "RegExp/unicodeSets/generated/string-literal-union-character-class-escape.js",
+        "RegExp/unicodeSets/generated/string-literal-union-character-class.js",
+        "RegExp/unicodeSets/generated/string-literal-union-character-property-escape.js",
+        "RegExp/unicodeSets/generated/string-literal-union-character.js",
+        "RegExp/unicodeSets/generated/string-literal-union-property-of-strings-escape.js",
+        "RegExp/unicodeSets/generated/string-literal-union-string-literal.js",
         "RegExpStringIteratorPrototype/ancestry.js",
         "RegExpStringIteratorPrototype/next/custom-regexpexec-call-throws.js",
         "RegExpStringIteratorPrototype/next/custom-regexpexec-get-throws.js",
@@ -1031,7 +1176,7 @@ fn boacam_builtins() -> Result<(), String> {
         "WeakMap/prototype/get/returns-value-with-symbol-key.js",
         "WeakMap/prototype/set/throw-if-key-cannot-be-held-weakly.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 3492)
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 4018)
 }
 
 #[test]
@@ -1226,11 +1371,16 @@ fn run_suite(
     let assert_js = read("harness/assert.js")?;
     let mut count = 0;
     let mut failures = 0;
+    let mut parse_cases = 0;
     for path in cases {
         let source = read(&format!("test/{directory}/{path}"))?;
         let meta = metadata(&source)?;
         assert!(
-            meta.negative.is_none()
+            meta.negative
+                .as_ref()
+                .is_none_or(|(stage, error)| stage == "parse"
+                    && error == "SyntaxError"
+                    && meta.includes.is_empty())
                 && meta.includes.iter().all(|f| matches!(
                     f.as_str(),
                     "compareArray.js"
@@ -1261,6 +1411,32 @@ fn run_suite(
         }
         for strict in variants(&meta.flags) {
             let input = test_source(&source, strict, false);
+            if meta.negative.is_some() {
+                // Compile only. A harness or runtime exception cannot satisfy
+                // a negative test for a syntax error in the input itself.
+                let source =
+                    Source::from_utf8(input.as_bytes()).map_err(|e| format!("{path}: {e}"))?;
+                let status = match compile(&source, Goal::Script) {
+                    Err(Error::Syntax { .. }) => "pass",
+                    Err(error) => {
+                        eprintln!("{path} strict={strict}: {error:?}");
+                        failures += 1;
+                        "compiler-error"
+                    }
+                    Ok(_) => {
+                        failures += 1;
+                        "accepted-invalid"
+                    }
+                };
+                writeln!(
+                    report,
+                    "{status}\t{path}\tstrict={strict}\tphase=parse\texpected=SyntaxError"
+                )
+                .map_err(super::err)?;
+                count += 1;
+                parse_cases += 1;
+                continue;
+            }
             for stress_gc in [false, true] {
                 let mut limits = Limits {
                     stress_gc,
@@ -1296,7 +1472,7 @@ fn run_suite(
         }
     }
     println!(
-        "Test262 {directory}: {} scripts, {count} runs, {failures} failures",
+        "Test262 {directory}: {} scripts, {count} checks ({parse_cases} parse only), {failures} failures",
         cases.len()
     );
     assert_eq!(count, expected);

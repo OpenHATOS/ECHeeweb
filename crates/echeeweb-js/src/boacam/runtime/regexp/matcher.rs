@@ -1,6 +1,7 @@
 //! Depth-first ECMAScript pattern execution. Alternatives save explicit
 //! continuations so repetition never grows the Rust call stack.
 use super::*;
+mod sets;
 use oxc_regular_expression::ast::*;
 
 type Capture = Option<(usize, usize)>;
@@ -83,38 +84,6 @@ impl Mode {
             }
         }
         Ok(p.negative && self.sets)
-    }
-    fn class(self, rt: &mut Runtime, group: &CharacterClass<'_>, c: u32) -> Js<bool> {
-        use CharacterClassContents as Item;
-        use CharacterClassContentsKind::*;
-        let mut found = false;
-        for (i, item) in group.body.iter().enumerate() {
-            rt.tick()?;
-            let yes = match item {
-                Item::Character(x) => self.canonical(x.value) == self.canonical(c),
-                Item::CharacterClassEscape(x) => self.escape(&x.kind, c),
-                Item::CharacterClassRange(x) => self
-                    .case_variants(c)
-                    .any(|v| (x.min.value..=x.max.value).contains(&v)),
-                Item::NestedCharacterClass(x) => self.class(rt, x, c)?,
-                Item::UnicodePropertyEscape(p) => self.property(p, c)?,
-                Item::ClassStringDisjunction(_) => {
-                    return Err(Fault::Unsupported("Unicode string set"));
-                }
-            };
-            found = match group.kind {
-                Union => found || yes,
-                Intersection => (i == 0 || found) && yes,
-                Subtraction => {
-                    if i == 0 {
-                        yes
-                    } else {
-                        found && !yes
-                    }
-                }
-            };
-        }
-        Ok(found != group.negative)
     }
 }
 
@@ -282,7 +251,6 @@ impl<'a> Machine<'a> {
                     Term::Character(x) => mode.canonical(x.value) == mode.canonical(c),
                     Term::Dot(_) => mode.dot_all || !line(c),
                     Term::CharacterClassEscape(x) => mode.escape(&x.kind, c),
-                    Term::CharacterClass(x) => mode.class(rt, x, c)?,
                     Term::UnicodePropertyEscape(p) => mode.property(p, c)?,
                     _ => return Err(Fault::Unsupported("regular expression atom")),
                 };
@@ -393,6 +361,12 @@ impl<'a> Machine<'a> {
                 Task::Restore(mode) => {
                     state.mode = mode;
                     true
+                }
+                Task::Atom(t @ Term::CharacterClass(_)) => {
+                    self.set_atom(rt, &mut state, t, &mut saved, &mut weight)?
+                }
+                Task::Atom(t @ Term::UnicodePropertyEscape(p)) if p.strings => {
+                    self.set_atom(rt, &mut state, t, &mut saved, &mut weight)?
                 }
                 Task::Atom(t) => self.atom(rt, &mut state, t)?,
                 Task::Close(i, from) => {

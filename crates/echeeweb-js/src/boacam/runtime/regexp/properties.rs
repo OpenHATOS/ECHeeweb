@@ -82,7 +82,7 @@ fn binary(name: &str, c: u32) -> Js<bool> {
 
 pub(super) fn contains(prop: &UnicodePropertyEscape<'_>, c: u32) -> Js<bool> {
     if prop.strings {
-        return Err(Fault::Unsupported("Unicode string property"));
+        return Err(Fault::Internal);
     }
     let Some(value) = prop.value.as_deref() else {
         return binary(&prop.name, c);

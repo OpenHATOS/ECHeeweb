@@ -601,15 +601,19 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-This check runs 878 scripts with normal and stress collection.
+The report contains 4,018 checks. The interpreter runs 999 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts and eight iterator scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
 It accepts `compareArray.js`, `compareIterator.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
 The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
-The 3,492 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+The 3,976 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
+The regular expression tests include all 114 generated Unicode set scripts and seven positive scripts for properties of strings.
+The compiler checks 21 more scripts for invalid properties of strings in both strictness modes.
+Each of these 42 rows has `phase=parse`. Only a syntax error passes this check. The runner does not execute these scripts.
+
 The suite includes 242 of the 389 pinned Atomics scripts.
 The other scripts need extra agents, asynchronous jobs, blocking waits, immutable buffers or a host function to detach a buffer.
 Some scripts use `assert.throws` to check the constructor of the exception.
@@ -713,8 +717,17 @@ Each parse costs one step per pattern unit.
 The `matchAll` iterator copies the initial `lastIndex` and searches for each match on demand.
 A regular expression argument to `String.prototype.matchAll` needs the global flag.
 Boacam supports scoped `i`, `m` and `s` flags and Unicode properties of individual code points.
-The `v` flag permits nested sets, intersection and subtraction for these code points.
-Properties of strings and string alternatives inside character classes remain unsupported.
+The `v` flag permits union, intersection and subtraction of nested sets with code points and strings.
+For example, `/[\q{a|abc|ab}]/v.exec("abc")[0]` returns `"abc"`.
+The matcher tries the longest string first. It can retry a shorter string if the rest of the pattern fails.
+Lookbehind uses the same rule in reverse. An empty alternative can match at the end of the input.
+The operand limit bounds saved alternatives. Each comparison consumes part of the script budget.
+
+The seven emoji string properties use Unicode Emoji 17.0, the version in the pinned Test262 scripts.
+The `emojis` 0.9.0 catalog and nine individual components supply 3,953 distinct strings.
+These properties include basic emoji, keycaps, flags, modifiers, tag sequences, zero-width joiner sequences and their union, `RGI_Emoji`.
+Only fully qualified sequences and the individual components match. The code point properties use the separate ICU4X data described below.
+
 General destructuring, classes, async calls and modules remain incomplete.
 The interpreter does not send unsupported scripts to Boa.
 
@@ -759,6 +772,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp execution | `regexp_execution`, `regexp_work_limits` | Captures, indices, backreferences, lookaround, sticky and global matches, and work limits |
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags and language-sensitive case conversion |
+| Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
 | String pattern methods | `regexp_match_and_search` | Custom symbol methods, empty matches, UTF-16 positions and restoration of `lastIndex` |

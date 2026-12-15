@@ -2323,3 +2323,34 @@ fn regexp_nesting_limit() {
         Boolean(true)
     );
 }
+
+#[test]
+fn regexp_string_sets() {
+    for stress in [false, true] {
+        for source in [
+            r"/[\q{a|abc|ab}]/v.exec('abc')[0]==='abc'",
+            r"/^([\q{a|ab|abc}])bc$/v.exec('abc')[1]==='a'",
+            r"/(?<=([\q{b|ab}]))c/v.exec('abc')[1]==='ab'",
+            r"/(?<=a([\q{b|ab}]))c/v.exec('abc')[1]==='b'",
+            r"/[\q{}]/v.test('')&&/^[\q{abc|}]+$/v.test('')",
+            r"/^[\q{ab|a}--a]$/v.test('ab')&&!/^[\q{ab|a}--a]$/v.test('a')",
+            r"/^[\q{AB|c}&&\q{ab|d}]$/iv.test('Ab')",
+            r"/[^\q{a}]/v.test('b')&&!/[^\q{a}]/v.test('a')",
+            r"/[\q{\u{1F600}x|\u{1F600}}]/dv.exec('😀x').indices[0][1]===3",
+            r"/^\p{RGI_Emoji}$/v.test('👩🏽‍🚀')&&!/^\p{RGI_Emoji}$/v.test('❤')",
+            r"/(?<=\p{RGI_Emoji_Flag_Sequence})!/v.test('🇨🇦!')",
+            r"/^(\p{RGI_Emoji})\u{1F3FD}$/v.exec('👩🏽')[1]==='👩'",
+            r"/^[\p{RGI_Emoji}--\p{Basic_Emoji}]$/v.test('🇫🇷')&&!/^[\p{RGI_Emoji}--\p{Basic_Emoji}]$/v.test('🚀')",
+            r"try{new RegExp('[^\\q{ab}]','v')}catch(e){e instanceof SyntaxError}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
