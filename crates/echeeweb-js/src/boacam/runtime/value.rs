@@ -334,7 +334,12 @@ impl Runtime {
             let V::Object(k) = a else {
                 return Ok(V::Bool(false));
             };
-            let proto = self.get(b.key()?, "prototype")?.key()?;
+            let mut target = b.key()?;
+            while let ObjectKind::Bound { target: inner, .. } = self.object(target)?.kind {
+                self.tick()?;
+                target = inner;
+            }
+            let proto = self.get(target, "prototype")?.key()?;
             return Ok(V::Bool(self.inherits(*k, proto)?));
         }
         if matches!(op, "===" | "!==") {

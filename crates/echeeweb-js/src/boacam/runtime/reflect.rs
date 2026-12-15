@@ -150,7 +150,7 @@ impl Runtime {
         }
         Ok(())
     }
-    fn enumerable(&mut self, k: Key, name: &str) -> Js<bool> {
+    pub(super) fn enumerable(&mut self, k: Key, name: &str) -> Js<bool> {
         Ok(self.own(k, name)?.is_some_and(|p| p.enumerable))
     }
     pub(super) fn inherits(&mut self, mut k: Key, proto: Key) -> Js<bool> {

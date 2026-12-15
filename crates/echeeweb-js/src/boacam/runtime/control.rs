@@ -91,14 +91,6 @@ impl Runtime {
                             Some(Cell::Object(_) | Cell::Function { .. } | Cell::Native(..)) => {
                                 self.delete_property(k, &name)?
                             }
-                            Some(Cell::Environment(env)) if k == self.global => {
-                                if env.slots.get(&name).is_some_and(|s| !s.configurable) {
-                                    false
-                                } else {
-                                    env.slots.remove(&name);
-                                    true
-                                }
-                            }
                             Some(Cell::Environment(_)) => false,
                             _ => return Err(Fault::Internal),
                         },
@@ -115,6 +107,11 @@ impl Runtime {
                 f.result(value)
             }
             While | DoWhile | For { .. } => self.iterate(f, a),
+            ForIn => self.for_each(f, false),
+            ForOf {
+                asynchronous: false,
+            } => self.for_each(f, true),
+            Switch => self.switch_statement(f, n),
             Break | Continue => {
                 let label = if n == 0 {
                     None
@@ -221,7 +218,7 @@ impl Runtime {
             let decl = f.arg(f.index)?;
             let name = binding(&f.unit, child(&f.unit, decl, 0)?)?;
             let init = matches!(action(&f.unit, decl), Some((Action::Declarator, 2)));
-            if !self.environment(env)?.slots.contains_key(&name) {
+            if env != self.global && !self.environment(env)?.slots.contains_key(&name) {
                 self.define(
                     env,
                     name.clone(),
@@ -544,6 +541,219 @@ impl Runtime {
         }
         if array {
             self.set(key, "length".into(), V::Number(f.iterations as f64))?;
+        }
+        f.result(f.last.clone())
+    }
+}
+
+// Hold only string keys outside the traced operand stack. The current
+// prototype and the iterator record live on the stack across VM steps.
+#[derive(Default)]
+pub(super) struct Enumeration {
+    keys: std::collections::VecDeque<Rc<str>>,
+    seen: std::collections::HashSet<Rc<str>>,
+}
+
+impl Runtime {
+    fn next_enumerated(&mut self, f: &mut Frame) -> Js<Option<V>> {
+        let state = f.enumeration.as_mut().ok_or(Fault::Internal)?;
+        loop {
+            self.tick()?;
+            let object = f.stack[0].key()?;
+            if let Some(name) = state.keys.pop_front() {
+                if self.symbols.resolve(&name).is_none()
+                    && !state.seen.contains(&name)
+                    && let Some(desc) = self.own(object, &name)?
+                {
+                    if state.seen.len() >= self.limits.operands {
+                        return Err(Fault::Limit("enumerated keys"));
+                    }
+                    state.seen.insert(name.clone());
+                    if desc.enumerable {
+                        return Ok(Some(self.key_value(&name)?));
+                    }
+                }
+            } else {
+                let Some(parent) = self.prototype(object)? else {
+                    return Ok(None);
+                };
+                f.stack[0] = V::Object(parent);
+                state.keys = self.own_keys(parent)?.into();
+            }
+        }
+    }
+    fn exit_iteration(&mut self, f: &mut Frame, of: bool, reason: Fault) -> Js<Move> {
+        if of && !reason.fatal() {
+            let closed = self.close_iterator(&(f.stack[0].clone(), f.stack[1].clone()));
+            if let Err(e) = closed
+                && (e.fatal() || !matches!(reason, Fault::Throw(_) | Fault::Native(..)))
+            {
+                return Err(e);
+            }
+        }
+        match reason {
+            Fault::Break(label, v) if label.as_ref().is_none_or(|l| f.labels.contains(l)) => {
+                f.result(v)
+            }
+            e => Err(e),
+        }
+    }
+    fn for_each(&mut self, f: &mut Frame, of: bool) -> Js<Move> {
+        let left = f.arg(0)?;
+        let declaration = if let Some((Action::Declare(kind), 1)) = action(&f.unit, left) {
+            let decl = child(&f.unit, left, 0)?;
+            Some((*kind, binding(&f.unit, child(&f.unit, decl, 0)?)?))
+        } else {
+            None
+        };
+        if f.phase == 0 {
+            f.last = V::Undefined;
+            if let Some((kind, name)) = &declaration
+                && !kind.is_var()
+            {
+                f.env = self.extend(f.env)?;
+                self.define(
+                    f.env,
+                    name.clone(),
+                    V::Uninitialized,
+                    !kind.is_const(),
+                    true,
+                )?;
+            }
+            return f.eval(1, 1);
+        }
+        if f.phase == 1 {
+            let input = self.read(f.take()?)?;
+            if of {
+                let (iter, next) = self.iterator(input)?;
+                f.stack.extend([iter, next]);
+            } else {
+                if input.nullish() {
+                    return f.result(V::Undefined);
+                }
+                let object = self.box_value(input)?;
+                f.stack.push(V::Object(object));
+                f.enumeration = Some(Box::new(Enumeration {
+                    keys: self.own_keys(object)?.into(),
+                    ..Default::default()
+                }));
+            }
+        } else if f.phase == 2 {
+            let target = f.take();
+            let v = f.pop()?;
+            if let Err(e) = target.and_then(|reference| self.write(&reference, v)) {
+                return self.exit_iteration(f, of, e);
+            }
+            return self.loop_body(f, 2);
+        } else {
+            match f.take().map_err(|e| e.update_empty(&f.last)) {
+                Err(Fault::Continue(label, v))
+                    if label.as_ref().is_none_or(|l| f.labels.contains(l)) =>
+                {
+                    f.last = v
+                }
+                Err(e) => return self.exit_iteration(f, of, e),
+                Ok(v) if v != V::Empty => f.last = v,
+                _ => {}
+            }
+        }
+        let next = if of {
+            self.advance(&(f.stack[0].clone(), f.stack[1].clone()))?
+        } else {
+            self.next_enumerated(f)?
+        };
+        let Some(v) = next else {
+            return f.result(f.last.clone());
+        };
+        if let Some((kind, name)) = declaration {
+            if kind.is_var() {
+                let reference = self.resolve(f.env, &name, f.strict())?;
+                if let Err(e) = self.write(&reference, v) {
+                    return self.exit_iteration(f, of, e);
+                }
+            } else {
+                let outer = self.environment(f.env)?.outer.ok_or(Fault::Internal)?;
+                f.env = self.extend(outer)?;
+                self.define(f.env, name, v, !kind.is_const(), true)?;
+            }
+            self.loop_body(f, 2)
+        } else {
+            f.stack.push(v);
+            f.eval(0, 2)
+        }
+    }
+
+    fn switch_statement(&mut self, f: &mut Frame, n: usize) -> Js<Move> {
+        match f.phase {
+            0 => return f.eval(0, 1),
+            1 => {
+                let subject = self.read(f.take()?)?;
+                f.stack.push(subject);
+                f.last = V::Undefined;
+                f.env = self.extend(f.env)?;
+                f.index = 1;
+                // All clauses share one lexical environment.
+                for i in 1..n {
+                    let clause = f.frame(f.arg(i)?);
+                    self.prepare(&clause, false)?;
+                }
+            }
+            2 => {
+                let test = self.read(f.take()?)?;
+                if f.stack[0] == test {
+                    f.phase = 3;
+                    f.iterations = 1
+                } else {
+                    f.index += 1
+                }
+            }
+            _ => {
+                match f.take().map_err(|e| e.update_empty(&f.last)) {
+                    Err(Fault::Break(None, v)) => return f.result(v),
+                    Err(e) => return Err(e),
+                    Ok(v) if v != V::Empty => f.last = v,
+                    _ => {}
+                }
+                f.iterations += 1;
+            }
+        }
+        // Scan tests first, remember default and then fall through bodies.
+        if f.phase != 3 {
+            while f.index < n {
+                self.tick()?;
+                let clause = f.arg(f.index)?;
+                if matches!(
+                    action(&f.unit, clause),
+                    Some((Action::Case { test: true }, _))
+                ) {
+                    return f.enter(child(&f.unit, clause, 0)?, 2);
+                }
+                f.iterations = f.index;
+                f.index += 1;
+            }
+            if f.iterations == 0 {
+                return f.result(V::Undefined);
+            }
+            f.index = f.iterations;
+            f.iterations = 0;
+        }
+        while f.index < n {
+            self.tick()?;
+            let clause = f.arg(f.index)?;
+            let Some((Action::Case { .. }, count)) = action(&f.unit, clause) else {
+                return Err(Fault::Internal);
+            };
+            if f.iterations < count {
+                return f.enter(child(&f.unit, clause, f.iterations)?, 3);
+            }
+            f.index += 1;
+            f.iterations = usize::from(
+                f.index < n
+                    && matches!(
+                        action(&f.unit, f.arg(f.index)?),
+                        Some((Action::Case { test: true }, _))
+                    ),
+            );
         }
         f.result(f.last.clone())
     }

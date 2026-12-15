@@ -598,12 +598,14 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-This check runs 459 scripts with normal and stress collection.
+This check runs 636 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts and eight iterator scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
-The runner loads `compareArray.js`, `compareIterator.js`, `regExpUtils.js` and `proxyTrapsHelper.js` from Test262 when a script specifies them.
-The 1,816 runs check selected operations on dates, Math functions, strings, regular expressions, arrays, collections, symbols, objects, proxies, errors, BigInt and buffers.
+The runner loads the original Test262 helpers that each script specifies.
+It accepts `compareArray.js`, `compareIterator.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js` and `propertyHelper.js`.
+The 2,524 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
 Some scripts use `assert.throws` to check the constructor of the exception.
 The path in each row identifies the Test262 case under `test/built-ins`.
 The report includes the text budget and the cumulative use of UTF-16 units.
@@ -664,7 +666,10 @@ A callback must return promptly. A callback can use `cancelled()` to check for a
 Cancellation remains in effect for that realm. A script cannot catch a limit error.
 These limits do not set a memory limit for the browser process.
 
-The interpreter supports ordinary and rest parameters, closures, data properties, loops and exception handlers.
+The interpreter supports ordinary and rest parameters, closures, data properties, loops, `switch` and exception handlers.
+It supports synchronous `for…of`, `for…in` and object parameters with static property names.
+Use `Function.prototype.bind` to set a receiver and initial arguments.
+Global object properties support descriptors. Top-level `let` and `const` bindings stay separate.
 The object model and built-ins are incomplete.
 Ordinary functions expose `arguments`. Arrow functions use the enclosing binding.
 In non-strict functions, updates to parameters and `arguments` indices do not yet propagate to each other.
@@ -680,8 +685,21 @@ A regular expression argument to `String.prototype.matchAll` needs the global fl
 Boacam supports scoped `i`, `m` and `s` flags and Unicode properties of individual code points.
 The `v` flag permits nested sets, intersection and subtraction for these code points.
 Properties of strings and string alternatives inside character classes remain unsupported.
-Destructuring, classes, async calls and modules are unavailable.
+General destructuring, classes, async calls and modules remain incomplete.
 The interpreter does not send unsupported scripts to Boa.
+
+#### JSON
+
+`JSON.parse` reads UTF-16 input. The reviver receives a context object as its third argument.
+For an unchanged primitive value, `context.source` contains the original JSON token.
+Use `JSON.rawJSON` with a valid primitive token to preserve its spelling in `JSON.stringify`.
+For example, a replacer can return `JSON.rawJSON(String(value))` for a BigInt.
+`JSON.isRawJSON` checks the internal mark on a raw JSON object.
+
+The parser, reviver and serializer use explicit stacks. The frame limit bounds their depth.
+The operand limit bounds array traversal and the number of pending property names.
+The text budget includes escaped output and indentation.
+The current Test262 selection excludes the two JSON scripts that require a second realm.
 
 #### Dates and numbers
 
@@ -721,6 +739,10 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Error` and native error types | `javascript_error_objects` | Constructor identity, messages, causes, aggregate errors and explicit throw values |
 | `Proxy` | `proxy_traps_and_invariants`, `proxy_descriptor_presence_and_new_target` | Trap results, target restrictions, descriptor fields and constructor arguments |
 | `Proxy.revocable` | `proxy_lifetime_and_recursion` | Revocation during trap access, collection and the recursion limit |
+| `JSON` | `json_structures_and_callbacks`, `json_resource_limits`, `json::lexer` | Syntax, UTF-16, source text, callbacks, raw tokens, cycles and quotas |
+| Control flow | `iteration_and_switch` | Per-iteration bindings, iterator close, inherited properties, case selection and fallthrough |
+| `Function.prototype.bind` | `bound_calls_and_construction` | Receiver, arguments, name, length, construction and `new.target` |
+| Global object | `global_property_descriptors` | Property attributes, accessors, declarations and lexical scope |
 | `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |
 | `Array` | `descriptors_prototypes_and_reflection` | Length changes, holes and index order |
 | `Array` | `array_operations` | Sparse arrays, callbacks, iterators, cyclic joins and element order |

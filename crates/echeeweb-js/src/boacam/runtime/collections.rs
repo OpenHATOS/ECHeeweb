@@ -114,6 +114,18 @@ impl Trace for Kind {
                 visit(*handler)
             }
             Kind::Matches(Some(iter)) => visit(iter.matcher),
+            Kind::Bound {
+                target,
+                receiver,
+                arguments,
+                ..
+            } => {
+                visit(*target);
+                receiver.trace(visit);
+                for v in arguments {
+                    v.trace(visit)
+                }
+            }
             Kind::Revoker(Some(proxy)) => visit(*proxy),
             Kind::Collection(t) if !t.weak => {
                 for (key, value) in t.rows.iter().flatten() {

@@ -20,6 +20,7 @@ mod unicode;
 use object::{Kind as ObjectKind, Object as JsObject, Property};
 mod functions;
 mod heap;
+mod json;
 mod value;
 mod views;
 mod vm;
@@ -145,7 +146,6 @@ struct Slot {
     value: V,
     mutable: bool,
     lexical: bool,
-    configurable: bool,
 }
 struct Environment {
     outer: Option<Key>,
@@ -233,10 +233,7 @@ impl Runtime {
     pub fn new(limits: Limits) -> Result<Self, Exception> {
         let mut heap = Arena::new(limits.live_cells);
         let global = heap
-            .alloc(Cell::Environment(Environment {
-                outer: None,
-                slots: HashMap::new(),
-            }))
+            .alloc(Cell::Object(JsObject::new(None, ObjectKind::Ordinary)))
             .ok_or_else(|| {
                 Exception::new(ExceptionKind::Limit, "No room for the global environment")
             })?;
@@ -275,7 +272,11 @@ impl Runtime {
             symbols: Default::default(),
         };
         engine
-            .global_property("globalThis".into(), V::Object(global))
+            .define_own(
+                global,
+                "globalThis".into(),
+                Property::hidden(V::Object(global)),
+            )
             .map_err(Fault::exception)?;
         for (name, value) in [
             ("undefined", V::Undefined),
@@ -283,7 +284,7 @@ impl Runtime {
             ("Infinity", V::Number(f64::INFINITY)),
         ] {
             engine
-                .define(global, name.into(), value, false, false)
+                .define_own(global, name.into(), Property::fixed(value))
                 .map_err(Fault::exception)?;
         }
         engine.install().map_err(Fault::exception)?;
@@ -303,9 +304,9 @@ impl Runtime {
         callback: impl FnMut(&mut Callback<'_>) -> Response + 'static,
     ) -> Result<(), Exception> {
         if self
-            .environment(self.global)
+            .object(self.global)
             .map_err(Fault::exception)?
-            .slots
+            .fields
             .contains_key(name)
         {
             return Err(Exception::new(ExceptionKind::Engine, "Duplicate host name"));
@@ -327,7 +328,7 @@ impl Runtime {
                 ),
             ))
             .map_err(Fault::exception)?;
-        self.define(self.global, name.into(), V::Object(key), false, false)
+        self.define_own(self.global, name.into(), Property::fixed(V::Object(key)))
             .map_err(Fault::exception)?;
         self.natives.push(Box::new(callback));
         self.publish();

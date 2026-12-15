@@ -1950,3 +1950,173 @@ fn array_iterator_reentrant_getters() {
         }
     }
 }
+
+#[test]
+fn json_structures_and_callbacks() {
+    compare(&[
+        (
+            r#"let x=JSON.parse('{"__proto__":3,"x":0,"x":1}');Object.getPrototypeOf(x)===Object.prototype&&x.__proto__===3&&x.x===1"#,
+            Boolean(true),
+        ),
+        (
+            r#"JSON.stringify({a:undefined,b:[undefined,NaN,Infinity]})"#,
+            ScriptValue::String(r#"{"b":[null,null,null]}"#.into()),
+        ),
+        (
+            r#"JSON.stringify({a:1,b:2},['b','a','b'])"#,
+            ScriptValue::String(r#"{"b":2,"a":1}"#.into()),
+        ),
+        (
+            r#"let a={};a.a=a;try{JSON.stringify(a)}catch(e){e instanceof TypeError}"#,
+            Boolean(true),
+        ),
+        (
+            r#"let o=JSON.parse('[1,2]',(k,v)=>k==='0'?undefined:v);o.length===2&&!(0 in o)"#,
+            Boolean(true),
+        ),
+        (
+            r#"try{JSON.parse('[1,]')}catch(e){e instanceof SyntaxError}"#,
+            Boolean(true),
+        ),
+    ]);
+    for stress in [false, true] {
+        for source in [
+            r#"JSON.parse(' 1.20e2 ',(k,v,{source})=>source)==='1.20e2'"#,
+            r#"let log=[];JSON.parse('[1,2]',function(k,v,c){log.push(c.source);if(k==='0')this[1]=3;return v});log.join(',')==='1,,'"#,
+            r#"JSON.stringify([JSON.rawJSON('9007199254740993')])==='[9007199254740993]'"#,
+            r#"let raw=JSON.rawJSON('null');Object.isFrozen(raw)&&JSON.isRawJSON(raw)&&!JSON.isRawJSON(new Proxy(raw,{}))"#,
+            r#"JSON.stringify('\ud800')==='"\\ud800"'"#,
+            r#"JSON.stringify(JSON.parse('{"\\ud800":1,"\\u0000":2}'))==='{"\\ud800":1,"\\u0000":2}'"#,
+            r#"let a={b:1};JSON.stringify([a,a])==='[{"b":1},{"b":1}]'"#,
+            r#"JSON.stringify(new Date(0))==='"1970-01-01T00:00:00.000Z"'"#,
+            r#"JSON.stringify({x:[1]},null,2)==='{\n  "x": [\n    1\n  ]\n}'"#,
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            )
+        }
+    }
+}
+
+#[test]
+fn iteration_and_switch() {
+    compare(&[
+        (
+            "let a=[];for(const v of [1,2,3])a.push(()=>v);a[0]()+a[2]()",
+            Number(4.),
+        ),
+        (
+            "let done=false;let o={[Symbol.iterator](){return {next(){return {value:1}},return(){done=true;return {}}}}};for(let v of o){break}done",
+            Boolean(true),
+        ),
+        (
+            "let o=Object.create({a:1,b:2});Object.defineProperty(o,'a',{value:3});o.c=4;let keys='';for(let k in o)keys+=k;keys",
+            ScriptValue::String("cb".into()),
+        ),
+        (
+            "let v=0;switch(3){case 1:v++;break;default:v=3;case 2:v+=4}v",
+            Number(7.),
+        ),
+        (
+            "let i=0;switch(2){default:i++;case 2:i=9;break;case ++i:i++}i",
+            Number(9.),
+        ),
+        (
+            "function f({a:{b:c},d}){return c+d}f({a:{b:2},d:3})",
+            Number(5.),
+        ),
+    ])
+}
+
+#[test]
+fn json_resource_limits() {
+    let base = Limits::default();
+    for (limits, source) in [
+        (
+            Limits { frames: 32, ..base },
+            "try{JSON.parse('['.repeat(100)+'0'+']'.repeat(100))}catch(e){0}",
+        ),
+        (
+            Limits { frames: 32, ..base },
+            "let o=0;for(let i=0;i<100;i++)o=[o];try{JSON.stringify(o)}catch(e){0}",
+        ),
+        (
+            Limits {
+                operands: 24,
+                ..base
+            },
+            "JSON.stringify(new Array(30))",
+        ),
+        (
+            Limits {
+                text_units: 1024,
+                ..base
+            },
+            r"JSON.stringify('\x00'.repeat(200))",
+        ),
+    ] {
+        let mut realm = Runtime::new(limits).unwrap().into_realm();
+        assert_eq!(
+            realm.evaluate_script(source).unwrap_err().kind(),
+            ExceptionKind::Limit,
+            "{source}"
+        );
+    }
+    let mut realm = runtime(false).into_realm();
+    assert_eq!(realm.evaluate_script("let text='['.repeat(512)+'1'+']'.repeat(512);JSON.stringify(JSON.parse(text))===text").unwrap(),Boolean(true));
+}
+
+#[test]
+fn bound_calls_and_construction() {
+    compare(&[
+        (
+            "function plus(x,y){return this.n+x+y}let f=plus.bind({n:1},2);f.call({n:0},3)",
+            Number(6.),
+        ),
+        (
+            "function A(x){this.x=x;this.t=new.target}let B=A.bind(null,42);let c=new B();c instanceof B&&c instanceof A&&c.t===A&&c.x===42",
+            Boolean(true),
+        ),
+        (
+            "function f(x,...y){}let b=f.bind(null);b.name==='bound f'&&b.length===1&&!Object.hasOwn(b,'prototype')",
+            Boolean(true),
+        ),
+        (
+            "let b=(()=>1).bind(null);try{new b()}catch(e){e instanceof TypeError}",
+            Boolean(true),
+        ),
+        (
+            "let b=Function.prototype.call.bind(Object.prototype.hasOwnProperty);b({a:2},'a')",
+            Boolean(true),
+        ),
+    ]);
+}
+
+#[test]
+fn global_property_descriptors() {
+    for stress in [false, true] {
+        for source in [
+            "let d=Object.getOwnPropertyDescriptor(globalThis,'JSON');d.value===JSON&&d.writable&&d.configurable&&!d.enumerable",
+            "var x=1;let y=2;Object.keys(this).join(',')==='x'&&this.x===x&&!Object.hasOwn(this,'y')&&!Reflect.deleteProperty(this,'x')",
+            "let v=1;Object.defineProperty(this,'a',{get(){return v},set(n){v=n}});a=42;a===42&&v===42",
+            "let old=JSON;delete this.JSON;typeof JSON==='undefined'&&old.stringify(2)==='2'",
+            "let JSON=42;JSON===42&&globalThis.JSON.parse('1')===1",
+            "this.temp=7;temp===7&&Reflect.deleteProperty(globalThis,'temp')&&typeof temp==='undefined'",
+            "Object.getPrototypeOf(globalThis)===Object.prototype&&globalThis===this",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

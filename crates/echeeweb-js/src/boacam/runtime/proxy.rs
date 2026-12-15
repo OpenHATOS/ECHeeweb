@@ -30,7 +30,7 @@ impl Runtime {
                         || (!matches!(id, "Symbol" | "BigInt")
                             && builtin::CONSTRUCTORS.iter().any(|c| c.0 == id))
                 }
-                Kind::Proxy { constructor, .. } => constructor,
+                Kind::Proxy { constructor, .. } | Kind::Bound { constructor, .. } => constructor,
                 _ => false,
             },
             _ => false,

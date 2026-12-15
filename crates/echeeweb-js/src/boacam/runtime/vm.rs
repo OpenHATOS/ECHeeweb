@@ -52,6 +52,7 @@ pub(super) struct Frame {
     pub pending: Option<Js<V>>,
     pub last: V,
     pub labels: Vec<Rc<str>>,
+    pub enumeration: Option<Box<control::Enumeration>>,
 }
 impl Trace for Frame {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
@@ -92,6 +93,7 @@ impl Frame {
             pending: None,
             last: V::Empty,
             labels: Vec::new(),
+            enumeration: None,
         }
     }
     // When a trace left the heap full, wait for an operation that can
@@ -119,6 +121,7 @@ impl Frame {
             | FunctionBody => self.phase == 0,
             Call { .. } | Construct => self.phase == 1 || self.phase == 2,
             Try { catch: true, .. } => self.phase == 1,
+            ForOf { .. } | ForIn | Switch => true,
             For { init: true, .. } => matches!(self.phase, 0 | 1 | 3),
             _ => false,
         }
@@ -385,14 +388,19 @@ impl Runtime {
                 value,
                 mutable,
                 lexical,
-                configurable: false,
             },
         );
         Ok(())
     }
-    pub(super) fn resolve(&self, env: Key, name: &str, strict: bool) -> Js<V> {
+    pub(super) fn resolve(&mut self, env: Key, name: &str, strict: bool) -> Js<V> {
         let mut owner = Some(env);
         while let Some(key) = owner {
+            if key == self.global {
+                if !self.has(key, name)? {
+                    owner = None
+                }
+                break;
+            }
             let e = self.environment(key)?;
             if e.slots.contains_key(name) {
                 break;
@@ -421,13 +429,7 @@ impl Runtime {
         let key = owner.ok_or(Fault::Native(NativeError::Reference, "Unknown name"))?;
         match self.heap.get(key) {
             Some(Cell::Environment(e)) => {
-                let Some(slot) = e.slots.get(&name) else {
-                    return if key == self.global {
-                        Ok(V::Undefined)
-                    } else {
-                        Err(Fault::Internal)
-                    };
-                };
+                let slot = e.slots.get(&name).ok_or(Fault::Internal)?;
                 let v = &slot.value;
                 if *v == V::Uninitialized {
                     return Err(Fault::Native(
@@ -456,17 +458,12 @@ impl Runtime {
             if *strict {
                 return Err(Fault::Native(NativeError::Reference, "Unknown name"));
             }
-            return self.global_property(name.clone(), value);
+            self.set(self.global, name.clone(), value)?;
+            return Ok(());
         };
         match self.heap.get_mut(key) {
             Some(Cell::Environment(e)) => {
-                let Some(slot) = e.slots.get_mut(name) else {
-                    return if key == self.global {
-                        self.global_property(name.clone(), value)
-                    } else {
-                        Err(Fault::Internal)
-                    };
-                };
+                let slot = e.slots.get_mut(name).ok_or(Fault::Internal)?;
                 if slot.value == V::Uninitialized {
                     return Err(Fault::Native(
                         NativeError::Reference,
@@ -496,14 +493,5 @@ impl Runtime {
             }
             _ => Err(Fault::Internal),
         }
-    }
-    pub(super) fn global_property(&mut self, name: Rc<str>, value: V) -> Js<()> {
-        self.define(self.global, name.clone(), value, true, false)?;
-        self.env_mut(self.global)?
-            .slots
-            .get_mut(&name)
-            .ok_or(Fault::Internal)?
-            .configurable = true;
-        Ok(())
     }
 }

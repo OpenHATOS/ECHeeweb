@@ -6,6 +6,7 @@ pub(super) enum Kind {
     Ordinary,
     Error,
     Date(f64),
+    RawJson(Rc<[u16]>),
     RegExp(regexp::Pattern),
     Matches(Option<regexp::Matches>),
     Proxy {
@@ -25,6 +26,12 @@ pub(super) enum Kind {
     },
     Storage(views::Storage),
     View(views::View),
+    Bound {
+        target: Key,
+        receiver: V,
+        arguments: Vec<V>,
+        constructor: bool,
+    },
     Builtin(&'static str),
     Boxed(V),
 }
@@ -225,7 +232,7 @@ impl Runtime {
         Ok(V::Object(k))
     }
     pub(super) fn callable(&self, value: &V) -> bool {
-        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
+        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::Bound{..}|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
     }
     fn property_owner(&mut self, k: Key, name: &str) -> Js<Option<Key>> {
         let mut cursor = Some(k);
@@ -259,14 +266,6 @@ impl Runtime {
         self.get_with_receiver(k, name, V::Object(k))
     }
     pub(super) fn get_with_receiver(&mut self, k: Key, name: &str, receiver: V) -> Js<V> {
-        if k == self.global {
-            return Ok(self
-                .environment(k)?
-                .slots
-                .get(name)
-                .map(|s| s.value.clone())
-                .unwrap_or(V::Undefined));
-        }
         let Some(owner) = self.property_owner(k, name)? else {
             return Ok(V::Undefined);
         };

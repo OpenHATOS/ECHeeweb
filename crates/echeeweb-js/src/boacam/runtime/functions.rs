@@ -84,8 +84,8 @@ impl Runtime {
             if f.env == self.lexical
                 && *lexical
                 && self
-                    .environment(self.global)?
-                    .slots
+                    .object(self.global)?
+                    .fields
                     .get(name)
                     .is_some_and(|s| !s.configurable)
             {
@@ -110,7 +110,20 @@ impl Runtime {
         let mut pending = Vec::new();
         for (name, (lexical, mutable)) in names {
             let target = if lexical { f.env } else { f.var_env };
-            if !self.environment(target)?.slots.contains_key(&name) {
+            let missing = if target == self.global {
+                let global = self.object(target)?;
+                let missing = !global.fields.contains_key(&name);
+                if missing && !global.extensible {
+                    return Err(Fault::Native(
+                        NativeError::Type,
+                        "Global object is not extensible",
+                    ));
+                }
+                missing
+            } else {
+                !self.environment(target)?.slots.contains_key(&name)
+            };
+            if missing {
                 self.charge_slot(&name)?;
                 pending.push((
                     target,
@@ -123,7 +136,6 @@ impl Runtime {
                         },
                         mutable,
                         lexical,
-                        configurable: false,
                     },
                 ));
             }
@@ -131,27 +143,45 @@ impl Runtime {
         let target = if function { f.var_env } else { f.env };
         let mut closures = Vec::new();
         for (name, id) in functions.into_iter().rev() {
-            if self
-                .environment(target)?
-                .slots
-                .get(&name)
-                .is_some_and(|s| !s.mutable)
+            if target == self.global
+                && self.object(target)?.fields.get(&name).is_some_and(|p| {
+                    !p.configurable && (!p.writable || !p.enumerable || p.access.is_some())
+                })
             {
                 return Err(Fault::Native(NativeError::Type, "Read-only global"));
             }
             closures.push((name, self.closure(f, id, false)?));
         }
         for (env, name, slot) in pending {
-            self.env_mut(env)?.slots.insert(name, slot);
+            if env == self.global {
+                self.object_mut(env)?.insert(
+                    name,
+                    Property {
+                        configurable: false,
+                        ..Property::data(slot.value)
+                    },
+                );
+            } else {
+                self.env_mut(env)?.slots.insert(name, slot);
+            }
         }
         for (name, value) in closures {
+            if target == self.global {
+                self.object_mut(target)?.insert(
+                    name,
+                    Property {
+                        configurable: false,
+                        ..Property::data(value)
+                    },
+                );
+                continue;
+            }
             let slot = self
                 .env_mut(target)?
                 .slots
                 .get_mut(&name)
                 .ok_or(Fault::Internal)?;
             slot.value = value;
-            slot.configurable = false;
         }
         Ok(())
     }
@@ -178,6 +208,25 @@ impl Runtime {
             ),
             receiver: arrow.then(|| f.receiver.clone()),
         })?;
+        let (_, arity) = action(&f.unit, id).ok_or(Fault::Internal)?;
+        let params = child(&f.unit, id, arity - 2)?;
+        let (_, count) = action(&f.unit, params).ok_or(Fault::Internal)?;
+        let mut length = 0;
+        for i in 0..count {
+            if !matches!(
+                action(&f.unit, child(&f.unit, params, i)?),
+                Some((Action::Parameter, 1))
+            ) {
+                break;
+            }
+            length += 1;
+        }
+        let name = if arity == 3 {
+            V::text(&binding(&f.unit, child(&f.unit, id, 0)?)?)
+        } else {
+            V::text("")
+        };
+        self.function_metadata(key, length as f64, name)?;
         if !arrow {
             let prototype = self.plain()?;
             self.define_own(
@@ -372,6 +421,27 @@ impl Runtime {
         let key = callee.key()?;
         match self.heap.get(key) {
             Some(Cell::Object(JsObject {
+                kind:
+                    ObjectKind::Bound {
+                        target,
+                        receiver: bound,
+                        arguments,
+                        constructor,
+                    },
+                ..
+            })) => {
+                if construct && !constructor {
+                    return Err(Fault::Native(NativeError::Type, "Not a constructor"));
+                }
+                if args.len() + arguments.len() > self.limits.operands {
+                    return Err(Fault::Limit("bound arguments"));
+                }
+                let mut joined = arguments.clone();
+                joined.extend_from_slice(args);
+                let actual = new_target.map(|k| if k == key { *target } else { k });
+                self.invoke_target(V::Object(*target), bound.clone(), &joined, actual)
+            }
+            Some(Cell::Object(JsObject {
                 kind: ObjectKind::Proxy { .. },
                 ..
             })) => self.proxy_call(key, receiver, args, new_target),
@@ -460,6 +530,11 @@ impl Runtime {
             this_arg
         };
         let env = self.extend(parent)?;
+        // A pattern getter may call back into a script and trigger GC before
+        // this frame has entered the VM.
+        self.temporary.push(env);
+        this.trace(&mut |k| self.temporary.push(k));
+        let mut pattern_parameters = false;
         let Some((Action::Parameters, count)) = action(&unit, params) else {
             return Err(Fault::Internal);
         };
@@ -467,10 +542,16 @@ impl Runtime {
             self.tick()?;
             let param = child(&unit, params, i)?;
             let (name, value) = match action(&unit, param) {
-                Some((Action::Parameter, 1)) => (
-                    binding(&unit, child(&unit, param, 0)?)?,
-                    args.get(i).cloned().unwrap_or(V::Undefined),
-                ),
+                Some((Action::Parameter, 1)) => {
+                    let pattern = child(&unit, param, 0)?;
+                    let value = args.get(i).cloned().unwrap_or(V::Undefined);
+                    if matches!(action(&unit, pattern), Some((Action::ObjectPattern, _))) {
+                        pattern_parameters = true;
+                        self.object_parameter(env, &unit, pattern, value)?;
+                        continue;
+                    }
+                    (binding(&unit, pattern)?, value)
+                }
                 Some((Action::RestParameter, 1)) => {
                     let rest = child(&unit, param, 0)?;
                     let pattern = if matches!(action(&unit, rest), Some((Action::RestBinding, 1))) {
@@ -492,6 +573,7 @@ impl Runtime {
             && !self.environment(env)?.slots.contains_key("arguments")
         {
             let restricted = strict
+                || pattern_parameters
                 || (count > 0
                     && matches!(
                         action(&unit, child(&unit, params, count - 1)?),
@@ -538,5 +620,98 @@ impl Runtime {
             Property::hidden(V::Object(self.intrinsic("Array.prototype.values")?)),
         )?;
         Ok(obj)
+    }
+}
+
+impl Runtime {
+    fn object_parameter(&mut self, env: Key, unit: &Bytecode, pattern: u32, value: V) -> Js<()> {
+        let mut work = vec![(pattern, value, 0)];
+        while let Some((id, receiver, index)) = work.pop() {
+            self.tick()?;
+            if receiver.nullish() {
+                return Err(Fault::Native(NativeError::Type, "Nullish object parameter"));
+            }
+            let Some((Action::ObjectPattern, count)) = action(unit, id) else {
+                return Err(Fault::Internal);
+            };
+            if index == count {
+                continue;
+            }
+            let prop = child(unit, id, index)?;
+            let Some((
+                Action::BindingProperty {
+                    computed: false, ..
+                },
+                2,
+            )) = action(unit, prop)
+            else {
+                return Err(Fault::Unsupported("computed or rest parameter property"));
+            };
+            let name = child(unit, prop, 0)?;
+            let Op::Constant(slot) = unit.blocks()[name as usize].code[0].op else {
+                return Err(Fault::Unsupported("parameter property name"));
+            };
+            let name = self
+                .literal(&unit.constants()[slot as usize])?
+                .property_key()?;
+            let key = self.box_value(receiver.clone())?;
+            let v = self.get_with_receiver(key, &name, receiver.clone())?;
+            work.push((id, receiver, index + 1));
+            let target = child(unit, prop, 1)?;
+            if matches!(action(unit, target), Some((Action::ObjectPattern, _))) {
+                v.trace(&mut |k| self.temporary.push(k));
+                work.push((target, v, 0));
+            } else {
+                self.define(env, binding(unit, target)?, v, true, false)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Runtime {
+    fn function_metadata(&mut self, key: Key, length: f64, name: V) -> Js<()> {
+        for (field, value) in [("length", V::Number(length)), ("name", name)] {
+            self.define_own(
+                key,
+                field.into(),
+                Property {
+                    configurable: true,
+                    ..Property::fixed(value)
+                },
+            )?;
+        }
+        Ok(())
+    }
+    pub(super) fn bind_function(&mut self, callee: V, args: &[V]) -> Js<V> {
+        if !self.callable(&callee) {
+            return Err(Fault::Native(NativeError::Type, "Expected callable target"));
+        }
+        let target = callee.key()?;
+        let proto = self.prototype(target)?;
+        let constructor = self.constructor(target);
+        let arguments = args.get(1..).unwrap_or_default();
+        let kind = ObjectKind::Bound {
+            target,
+            receiver: builtin::arg(args, 0),
+            arguments: arguments.to_vec(),
+            constructor,
+        };
+        let key = self.alloc(Cell::Object(JsObject::new(proto, kind)))?;
+        let length = if self.own(target, "length")?.is_some()
+            && let V::Number(n) = self.get(target, "length")?
+        {
+            (n.trunc() - arguments.len() as f64).max(0.)
+        } else {
+            0.
+        };
+        let name = self.get(target, "name")?;
+        let name = if matches!(name, V::String(_)) {
+            self.concat(&V::text("bound "), &name)?
+        } else {
+            V::text("bound ")
+        };
+        self.function_metadata(key, length, name)?;
+        Ok(V::Object(key))
     }
 }

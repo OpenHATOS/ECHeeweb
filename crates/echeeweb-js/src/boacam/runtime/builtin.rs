@@ -44,8 +44,12 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("BigInt64Array", "BigInt64Array.prototype", 3),
     ("BigUint64Array", "BigUint64Array.prototype", 3),
 ];
-const NAMESPACES: &[&str] = &["Reflect", "Math"];
+const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON"];
 const METHODS: &[(&str, usize)] = &[
+    ("JSON.parse", 2),
+    ("JSON.stringify", 3),
+    ("JSON.rawJSON", 1),
+    ("JSON.isRawJSON", 1),
     ("Math.abs", 1),
     ("Math.acos", 1),
     ("Math.acosh", 1),
@@ -307,6 +311,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Object.prototype.toString", 0),
     ("Object.prototype.valueOf", 0),
     ("Function.prototype.call", 1),
+    ("Function.prototype.bind", 1),
     ("Function.prototype.apply", 2),
     ("Reflect.ownKeys", 1),
     ("Reflect.get", 2),
@@ -379,15 +384,8 @@ impl Runtime {
         Ok(k)
     }
     fn install_global(&mut self, id: &'static str, key: Key) -> Js<()> {
-        self.env_mut(self.global)?.slots.insert(
-            id.into(),
-            Slot {
-                value: V::Object(key),
-                mutable: true,
-                lexical: false,
-                configurable: true,
-            },
-        );
+        self.object_mut(self.global)?
+            .insert(id.into(), Property::hidden(V::Object(key)));
         Ok(())
     }
     fn install_function(&mut self, id: &'static str, name: &str, length: usize) -> Js<Key> {
@@ -414,6 +412,7 @@ impl Runtime {
             "Object.prototype",
             JsObject::new(None, ObjectKind::Ordinary),
         )?;
+        self.object_mut(self.global)?.proto = Some(root);
         self.install_cell(
             "Function.prototype",
             JsObject::new(Some(root), ObjectKind::Builtin("Function.prototype")),
@@ -510,6 +509,18 @@ impl Runtime {
             self.install_cell(id, proto)?;
         }
         self.install_math()?;
+        let json = self.intrinsic("JSON")?;
+        let key = self.symbols.well_known("toStringTag")?;
+        let field: Rc<str> = key.symbol_name().into();
+        let obj = self.object_mut(json)?;
+        obj.symbols.insert(field.clone(), key);
+        obj.insert(
+            field,
+            Property {
+                configurable: true,
+                ..Property::fixed(V::text("JSON"))
+            },
+        );
         let date = self.intrinsic("Date.prototype")?;
         let symbol = self.symbols.well_known("toPrimitive")?;
         let func = self.install_function("Date.primitive", "[Symbol.toPrimitive]", 1)?;
@@ -627,6 +638,9 @@ impl Runtime {
         if matches!(id.split('.').next(), Some("String" | "Boolean" | "Number")) {
             return self.primitive_builtin(id, this, args, new_target);
         }
+        if let Some(method) = id.strip_prefix("JSON.") {
+            return self.json_builtin(method, args);
+        }
         if let Some(method) = id.strip_prefix("Math.") {
             return self.math_builtin(method, args);
         }
@@ -692,6 +706,7 @@ impl Runtime {
             }
             "Array" | "Array.of" => self.array_of(args.iter().cloned()),
             "Array.isArray" => Ok(V::Bool(self.is_array(&first)?)),
+            "Function.prototype.bind" => self.bind_function(this, args),
             "Function.prototype.call" => {
                 self.invoke(this, first, args.get(1..).unwrap_or_default(), false)
             }
