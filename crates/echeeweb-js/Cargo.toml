@@ -12,3 +12,9 @@ workspace = true
 
 [dependencies]
 boa_engine = { package = "echeeweb_engine", version = "=0.22.0", path = "../../vendor/echeeweb_engine", default-features = false, features = ["fuzz"] }
+oxc_allocator = "=0.163.0"
+oxc_parser = "=0.163.0"
+oxc_semantic = "=0.163.0"
+oxc_span = "=0.163.0"
+oxc_ast = "=0.163.0"
+oxc_index = "=5.0.1"

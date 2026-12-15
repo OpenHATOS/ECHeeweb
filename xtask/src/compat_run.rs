@@ -1,4 +1,6 @@
 //! Bounded, offline shell characterization. Unsupported cases fail closed.
+#[cfg(test)]
+mod frontend;
 mod suite;
 use crate::compat;
 use crate::compat::hash;
@@ -236,10 +238,17 @@ fn metadata(source: &str) -> Result<Meta, String> {
     let mut key = "";
     let mut phase = None;
     let mut typ = None;
+    let indent = body
+        .lines()
+        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .map(|l| l.len() - l.trim_start_matches(' ').len())
+        .min()
+        .unwrap_or(0);
     for line in body.lines() {
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
             continue;
         }
+        let line = &line[indent..];
         if line.starts_with(' ') {
             let t = line.trim();
             match key {

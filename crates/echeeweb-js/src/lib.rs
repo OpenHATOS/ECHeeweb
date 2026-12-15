@@ -6,6 +6,7 @@
 //! and [`DebugHook`]s.
 
 mod boa;
+pub mod boacam;
 mod engine;
 mod realm;
 mod roots;
