@@ -184,6 +184,18 @@ impl Browser {
         Ok(())
     }
 
+    #[cfg(feature = "compat-fixtures")]
+    pub fn wheel(&mut self, id: u32, x: u32, y: u32, delta: i32) -> Result<(), String> {
+        let record = self.record_mut(id)?;
+        if x >= record.size.0 || y >= record.size.1 {
+            return Err("outside viewport".into());
+        }
+        record
+            .page
+            .handle_wheel(x as f32, y as f32, 0.0, -f64::from(delta));
+        Ok(())
+    }
+
     pub fn key(&mut self, id: u32, key: &str) -> Result<(), String> {
         self.record_mut(id)?.page.press_key(key, false, false);
         Ok(())

@@ -268,11 +268,65 @@ impl WebPage {
         png: &[u8],
     ) -> std::io::Result<()> {
         publish_fixture(dir, |pending| {
+            if std::env::var_os("ECHEEWEB_FIXTURE_LAYOUT").is_some() {
+                std::fs::write(pending.join("layout"), self.fixture_layout())?;
+            }
             std::fs::write(pending.join("dom.html"), self.dump_dom())?;
             std::fs::write(pending.join("url"), self.url().as_str())?;
             std::fs::write(pending.join("paint.png"), png)?;
             std::fs::write(pending.join("tabs"), tabs.to_string())
         })
+    }
+
+    /// Test-only viewport geometry. Match controls by tag and tree order.
+    /// Only a hit on the element or its descendant can authorize a click.
+    #[cfg(feature = "compat-fixtures")]
+    fn fixture_layout(&self) -> String {
+        use std::fmt::Write;
+        let doc = self.doc.borrow();
+        let scroll = doc.viewport_scroll();
+        let mut output = format!("{}\n", scroll.y);
+        for tag in [
+            "a", "button", "summary", "input", "textarea", "h1", "h2", "h3", "pre", "code", "p",
+            "article", "dialog", "table", "section",
+        ] {
+            let Ok(nodes) = doc.query_selector_all(tag) else {
+                continue;
+            };
+            for (index, id) in nodes.into_iter().take(4096).enumerate() {
+                let Some(r) = doc.get_client_bounding_rect(id) else {
+                    continue;
+                };
+                if r.width <= 0.0 || r.height <= 0.0 {
+                    continue;
+                }
+                let x = (r.x.max(0.0) + (r.x + r.width).min(f64::from(self.width))) * 0.5;
+                let y = (r.y.max(0.0) + (r.y + r.height).min(f64::from(self.height))) * 0.5;
+                let mut hit = false;
+                if x >= 0.0 && y >= 0.0 && x < f64::from(self.width) && y < f64::from(self.height) {
+                    let mut cursor = doc
+                        .hit((x + scroll.x) as f32, (y + scroll.y) as f32)
+                        .map(|h| h.node_id);
+                    while let Some(node) = cursor {
+                        if node == id {
+                            hit = true;
+                            break;
+                        }
+                        cursor = doc.get_node(node).and_then(|n| n.parent);
+                    }
+                }
+                let _ = writeln!(
+                    output,
+                    "{tag} {index} {} {} {} {} {}",
+                    r.x,
+                    r.y,
+                    r.width,
+                    r.height,
+                    u8::from(hit)
+                );
+            }
+        }
+        output
     }
 
     pub fn dump_dom(&self) -> String {
