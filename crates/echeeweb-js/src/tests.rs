@@ -363,3 +363,24 @@ fn string_handles_compare_original_utf16_units() {
     drop((surrogate, equal, literal));
     assert_eq!(realm.rooted_count(), 0);
 }
+
+#[test]
+fn boa_callback_cannot_start_boacam() {
+    let host = Rc::new(Nester::default());
+    let mut outer = Realm::new(host.clone()).unwrap();
+    *host.other.borrow_mut() = Some(
+        crate::boacam::runtime::Runtime::new(Default::default())
+            .unwrap()
+            .into_realm(),
+    );
+    outer.evaluate("location.assign('nested')").unwrap();
+    assert_eq!(
+        host.outcome
+            .borrow_mut()
+            .take()
+            .unwrap()
+            .unwrap_err()
+            .kind(),
+        ExceptionKind::Reentrant
+    );
+}

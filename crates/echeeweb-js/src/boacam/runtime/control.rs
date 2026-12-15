@@ -21,7 +21,7 @@ impl Runtime {
                     }
                     self.prepare(f, function)?;
                 } else {
-                    let v = f.take()?;
+                    let v = f.take().map_err(|e| e.update_empty(&f.last))?;
                     if v != V::Empty {
                         f.last = v;
                     }
@@ -101,11 +101,23 @@ impl Runtime {
                                 props.remove(&name);
                                 true
                             }
+                            Some(Cell::Environment(env)) if k == self.global => {
+                                if env.slots.get(&name).is_some_and(|s| !s.configurable) {
+                                    false
+                                } else {
+                                    env.slots.remove(&name);
+                                    true
+                                }
+                            }
                             Some(Cell::Environment(_)) => false,
                             _ => return Err(Fault::Internal),
                         },
+                        V::StringLength(_) => false,
                         _ => true,
                     };
+                    if !deleted && f.strict() {
+                        return Err(Fault::error("TypeError: Non-configurable property"));
+                    }
                     V::Bool(deleted)
                 };
                 f.result(value)
@@ -121,24 +133,24 @@ impl Runtime {
                     Some(f.take()?.display().into())
                 };
                 Err(if matches!(a, Break) {
-                    Fault::Break(label)
+                    Fault::Break(label, V::Empty)
                 } else {
-                    Fault::Continue(label)
+                    Fault::Continue(label, V::Empty)
                 })
             }
             Label => match f.phase {
                 0 => f.eval(0, 1),
                 1 => {
                     let label: Rc<str> = f.take()?.display().into();
-                    f.label = Some(label.clone());
+                    f.labels.push(label);
                     f.phase = 2;
                     let mut inner = f.frame(f.arg(1)?);
-                    inner.label = Some(label);
+                    inner.labels = f.labels.clone();
                     Ok(Move::Enter(inner))
                 }
                 _ => match f.take() {
-                    Err(Fault::Break(Some(name))) if Some(&name) == f.label.as_ref() => {
-                        f.result(V::Empty)
+                    Err(Fault::Break(Some(name), value)) if f.labels.contains(&name) => {
+                        f.result(value)
                     }
                     result => f.result(result?),
                 },
@@ -168,7 +180,7 @@ impl Runtime {
                 1 => {
                     let owner = self.read(f.take()?)?;
                     if *optional && owner.nullish() {
-                        return f.result(V::Undefined);
+                        return Err(Fault::ShortCircuit);
                     }
                     if owner.nullish() {
                         return Err(Fault::error("TypeError: Nullish property access"));
@@ -177,7 +189,7 @@ impl Runtime {
                     f.eval(1, 2)
                 }
                 _ => {
-                    let name = self.read(f.take()?)?.display();
+                    let name = self.read(f.take()?)?.property_key()?;
                     match f.pop()? {
                         V::Object(key) => f.result(V::Ref {
                             owner: Some(key),
@@ -185,7 +197,7 @@ impl Runtime {
                             name: name.into(),
                             strict: f.strict(),
                         }),
-                        V::String(s) if name == "length" => f.result(V::Number(s.len() as f64)),
+                        V::String(s) if name == "length" => f.result(V::StringLength(s.len())),
                         _ => Err(Fault::Unsupported("primitive property access")),
                     }
                 }
@@ -194,8 +206,10 @@ impl Runtime {
                 if f.phase == 0 {
                     return f.eval(0, 1);
                 }
-                let value = f.take()?;
-                f.result(value)
+                match f.take() {
+                    Err(Fault::ShortCircuit) => f.result(V::Undefined),
+                    result => f.result(result?),
+                }
             }
             Debugger => f.result(V::Empty),
             _ => Err(Fault::Unsupported("deferred operation")),
@@ -230,6 +244,13 @@ impl Runtime {
                 } else {
                     V::Undefined
                 };
+                if kind.is_var() {
+                    let reference = self.resolve(f.env, &name, f.strict())?;
+                    self.write(&reference, value)?;
+                    f.index += 1;
+                    f.phase = 0;
+                    continue;
+                }
                 let slot = self
                     .env_mut(env)?
                     .slots
@@ -337,10 +358,25 @@ impl Runtime {
                 action(&f.unit, f.arg(0)?),
                 Some((Action::Declare(Kind::Let | Kind::Const), _))
             );
+        let per_iteration = lexical
+            && matches!(
+                action(&f.unit, f.arg(0)?),
+                Some((Action::Declare(Kind::Let), _))
+            );
         if f.phase == 0 {
             f.last = V::Undefined;
             if lexical {
                 f.env = self.extend(f.env)?;
+                let header = f.arg(0)?;
+                let Some((Action::Declare(kind), count)) = action(&f.unit, header) else {
+                    return Err(Fault::Internal);
+                };
+                for i in 0..count {
+                    self.tick()?;
+                    let decl = child(&f.unit, header, i)?;
+                    let name = binding(&f.unit, child(&f.unit, decl, 0)?)?;
+                    self.define(f.env, name, V::Uninitialized, !kind.is_const(), true)?;
+                }
             }
             if init {
                 return f.eval(0, 1);
@@ -354,35 +390,49 @@ impl Runtime {
             }
             return self.loop_body(f, body);
         } else if f.phase == 3 {
-            match f.take() {
-                Err(Fault::Break(label)) if label.is_none() || label == f.label => {
-                    return f.result(f.last.clone());
+            match f.take().map_err(|e| e.update_empty(&f.last)) {
+                Err(Fault::Break(label, value))
+                    if label.as_ref().is_none_or(|l| f.labels.contains(l)) =>
+                {
+                    return f.result(value);
                 }
-                Err(Fault::Continue(label)) if label.is_none() || label == f.label => {}
+                Err(Fault::Continue(label, value))
+                    if label.as_ref().is_none_or(|l| f.labels.contains(l)) =>
+                {
+                    f.last = value
+                }
                 Err(e) => return Err(e),
                 Ok(v) if v != V::Empty => f.last = v,
                 _ => {}
             }
-            if lexical {
-                let old = self.environment(f.env)?;
-                let outer = old.outer.ok_or(Fault::Internal)?;
-                let bindings = old.slots.clone();
-                f.env = self.extend(outer)?;
-                for (name, slot) in bindings {
-                    self.define(f.env, name, slot.value, slot.mutable, true)?;
-                }
+            if per_iteration {
+                self.copy_iteration(f)?;
             }
             if let Some(index) = update {
                 return f.eval(index, 4);
             }
         } else {
             self.read(f.take()?)?;
+            if f.phase == 1 && per_iteration {
+                self.copy_iteration(f)?;
+            }
         }
         if let Some(index) = test {
             f.eval(index, 2)
         } else {
             self.loop_body(f, body)
         }
+    }
+    fn copy_iteration(&mut self, f: &mut Frame) -> Js<()> {
+        let old = self.environment(f.env)?;
+        let outer = old.outer.ok_or(Fault::Internal)?;
+        let bindings = old.slots.clone();
+        f.env = self.extend(outer)?;
+        for (name, slot) in bindings {
+            self.tick()?;
+            self.define(f.env, name, slot.value, slot.mutable, true)?;
+        }
+        Ok(())
     }
     fn loop_body(&self, f: &mut Frame, body: usize) -> Js<Move> {
         if f.iterations >= self.limits.loop_iterations {
@@ -409,7 +459,7 @@ impl Runtime {
             let name = if array {
                 f.index.to_string()
             } else {
-                f.pop()?.display()
+                f.pop()?.property_key()?
             };
             self.property(key, name.into(), value)?;
             f.index += 1;
@@ -425,7 +475,14 @@ impl Runtime {
             }
             if !matches!(
                 action(&f.unit, item),
-                Some((Action::Property { .. } | Action::ObjectMethod { .. }, 2))
+                Some((
+                    Action::Property { .. }
+                        | Action::ObjectMethod {
+                            kind: oxc_ast::ast::ObjectMethodKind::Method,
+                            ..
+                        },
+                    2
+                ))
             ) {
                 return Err(Fault::Unsupported("object literal member"));
             }

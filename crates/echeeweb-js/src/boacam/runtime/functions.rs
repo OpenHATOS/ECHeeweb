@@ -66,7 +66,11 @@ impl Runtime {
         for (name, (lexical, _)) in &names {
             if f.env == self.lexical
                 && *lexical
-                && self.environment(self.global)?.slots.contains_key(name)
+                && self
+                    .environment(self.global)?
+                    .slots
+                    .get(name)
+                    .is_some_and(|s| !s.configurable)
             {
                 return Err(Fault::error("SyntaxError: Duplicate global declaration"));
             }
@@ -78,33 +82,54 @@ impl Runtime {
                 return Err(Fault::error("SyntaxError: Duplicate global declaration"));
             }
         }
+        // Stage all fallible work before publishing any binding. Closures
+        // capture the environment key, so they see the final slots.
+        let mut pending = Vec::new();
         for (name, (lexical, mutable)) in names {
             let target = if lexical { f.env } else { f.var_env };
             if !self.environment(target)?.slots.contains_key(&name) {
-                self.define(
+                self.charge_entry()?;
+                self.charge_text(name.encode_utf16().count())?;
+                pending.push((
                     target,
                     name,
-                    if lexical {
-                        V::Uninitialized
-                    } else {
-                        V::Undefined
+                    Slot {
+                        value: if lexical {
+                            V::Uninitialized
+                        } else {
+                            V::Undefined
+                        },
+                        mutable,
+                        lexical,
+                        configurable: false,
                     },
-                    mutable,
-                    lexical,
-                )?;
+                ));
             }
         }
+        let target = if function { f.var_env } else { f.env };
+        let mut closures = Vec::new();
         for (name, id) in functions.into_iter().rev() {
-            let closure = self.closure(f, id, false)?;
+            if self
+                .environment(target)?
+                .slots
+                .get(&name)
+                .is_some_and(|s| !s.mutable)
+            {
+                return Err(Fault::error("TypeError: Read-only global"));
+            }
+            closures.push((name, self.closure(f, id, false)?));
+        }
+        for (env, name, slot) in pending {
+            self.env_mut(env)?.slots.insert(name, slot);
+        }
+        for (name, value) in closures {
             let slot = self
-                .env_mut(if function { f.var_env } else { f.env })?
+                .env_mut(target)?
                 .slots
                 .get_mut(&name)
                 .ok_or(Fault::Internal)?;
-            if !slot.mutable {
-                return Err(Fault::error("TypeError: Read-only global"));
-            }
-            slot.value = closure;
+            slot.value = value;
+            slot.configurable = false;
         }
         Ok(())
     }
@@ -135,7 +160,7 @@ impl Runtime {
         }
         if named {
             let name = binding(&f.unit, child(&f.unit, id, 0)?)?;
-            self.define(env, name, V::Object(key), false, true)?;
+            self.define(env, name, V::Object(key), false, false)?;
         }
         Ok(V::Object(key))
     }
@@ -187,7 +212,7 @@ impl Runtime {
                 let r = f.take()?;
                 let callee = self.read(r.clone())?;
                 if optional && callee.nullish() {
-                    return f.result(V::Undefined);
+                    return Err(Fault::ShortCircuit);
                 }
                 f.stack.push(r);
                 f.stack.push(callee);

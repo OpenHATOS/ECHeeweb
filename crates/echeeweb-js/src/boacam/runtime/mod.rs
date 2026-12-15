@@ -124,6 +124,7 @@ struct Slot {
     value: V,
     mutable: bool,
     lexical: bool,
+    configurable: bool,
 }
 struct Environment {
     outer: Option<Key>,
@@ -258,7 +259,14 @@ impl Runtime {
         {
             return Err(Exception::new(ExceptionKind::Engine, "Duplicate host name"));
         }
-        self.charge_text(name.len()).map_err(Fault::exception)?;
+        if self.stats.entries >= self.limits.entries {
+            return Err(Fault::Limit("binding and property slots").exception());
+        }
+        if name.encode_utf16().count()
+            > self.limits.text_units.saturating_sub(self.stats.text_units)
+        {
+            return Err(Fault::Limit("text units").exception());
+        }
         let key = self
             .alloc(Cell::Native(self.natives.len()))
             .map_err(Fault::exception)?;
@@ -323,14 +331,18 @@ impl Runtime {
         let roots = self.root_set(frames);
         self.stats.reclaimed += self.heap.collect(roots);
         self.stats.collections += 1;
-        self.next_collection = self
-            .heap
-            .len()
-            .saturating_mul(2)
-            .max(64)
-            .min(self.limits.live_cells);
+        // A full live heap needs another trace only when roots change.
+        self.next_collection = if self.heap.len() == self.limits.live_cells {
+            usize::MAX
+        } else {
+            self.heap
+                .len()
+                .saturating_mul(2)
+                .max(64)
+                .min(self.limits.live_cells)
+        };
     }
-    fn execute(&mut self, source: &str) -> Result<Completion, Exception> {
+    fn execute(&mut self, source: &str, retain: bool) -> Result<Completion, Exception> {
         self.started = Instant::now();
         self.calls = 0;
         self.interrupt().map_err(Fault::exception)?;
@@ -346,10 +358,7 @@ impl Runtime {
         let value = self.interpret(Rc::new(unit)).map_err(Fault::exception)?;
         self.interrupt().map_err(Fault::exception)?;
         let snapshot = value.snapshot();
-        let root = if matches!(snapshot, ScriptValue::Object | ScriptValue::String(_)) {
-            if self.roots.len() >= self.limits.roots {
-                return Err(Fault::Limit("root handles").exception());
-            }
+        let root = if retain && matches!(snapshot, ScriptValue::Object | ScriptValue::String(_)) {
             Some(self.roots.insert(value))
         } else {
             None
@@ -361,26 +370,11 @@ impl Runtime {
     }
 }
 
-// A host callback must not use a second realm to recurse on the native
-// stack and evade the frame and call limits of the first realm.
-thread_local! {
-    static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-struct ScriptScope;
-impl Drop for ScriptScope {
-    fn drop(&mut self) {
-        ACTIVE.set(false);
-    }
-}
 impl Engine for Runtime {
-    fn run(&mut self, source: &str, start: &mut dyn FnMut()) -> Run {
-        if ACTIVE.replace(true) {
-            return Run::Refused(Exception::new(
-                ExceptionKind::Reentrant,
-                "Nested script task",
-            ));
+    fn run(&mut self, source: &str, retain: bool, start: &mut dyn FnMut()) -> Run {
+        if retain && self.roots.len() >= self.limits.roots {
+            return Run::Refused(Fault::Limit("root handles").exception());
         }
-        let _scope = ScriptScope;
         if self.cancellation.cancelled() {
             return Run::Refused(Fault::Limit("cancelled").exception());
         }
@@ -388,7 +382,7 @@ impl Engine for Runtime {
             return Run::Refused(Fault::Limit("instructions").exception());
         }
         start();
-        let result = self.execute(source);
+        let result = self.execute(source, retain);
         self.collect(&[]);
         self.publish();
         Run::Ran(result)

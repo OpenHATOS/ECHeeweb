@@ -50,7 +50,7 @@ pub(super) struct Frame {
     pub iterations: usize,
     pub pending: Option<Js<V>>,
     pub last: V,
-    pub label: Option<Rc<str>>,
+    pub labels: Vec<Rc<str>>,
 }
 impl Trace for Frame {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
@@ -62,7 +62,11 @@ impl Trace for Frame {
             v.trace(visit);
         }
         for result in [&self.pending, &self.incoming].into_iter().flatten() {
-            if let Ok(v) | Err(Fault::Throw(v) | Fault::Return(v)) = result {
+            if let Ok(v)
+            | Err(
+                Fault::Throw(v) | Fault::Return(v) | Fault::Break(_, v) | Fault::Continue(_, v),
+            ) = result
+            {
                 v.trace(visit);
             }
         }
@@ -84,7 +88,36 @@ impl Frame {
             iterations: 0,
             pending: None,
             last: V::Empty,
-            label: None,
+            labels: Vec::new(),
+        }
+    }
+    // When a trace left the heap full, wait for an operation that can
+    // allocate. Collect before the step removes any roots from the stack.
+    fn allocation_point(&self) -> bool {
+        let Some(Op::Apply {
+            operation: Operation::Deferred(op),
+            ..
+        }) = self.unit.blocks()[self.id as usize]
+            .code
+            .get(self.pc)
+            .map(|i| &i.op)
+        else {
+            return false;
+        };
+        use Action::*;
+        match op {
+            Function {
+                declaration: false, ..
+            }
+            | Arrow { .. }
+            | Object
+            | Array
+            | Block
+            | FunctionBody => self.phase == 0,
+            Call { .. } => self.phase == 1 || self.phase == 2,
+            Try { catch: true, .. } => self.phase == 1,
+            For { init: true, .. } => matches!(self.phase, 0 | 1 | 3),
+            _ => false,
         }
     }
     pub fn strict(&self) -> bool {
@@ -129,13 +162,20 @@ impl Runtime {
             return Err(Fault::Limit("frames"));
         }
         let entry = Frame::new(unit, 0, self.lexical, self.global, V::Object(self.global));
+        if self.heap.len() == self.limits.live_cells {
+            self.collect(std::slice::from_ref(&entry));
+        }
         self.prepare(&entry, true)?;
         let mut frames = vec![entry];
         let mut operands = 0usize;
         loop {
             self.tick()?;
             self.stats.peak_frames = self.stats.peak_frames.max(frames.len());
-            if self.limits.stress_gc || self.heap.len() >= self.next_collection {
+            if self.limits.stress_gc
+                || self.heap.len() >= self.next_collection
+                || (self.heap.len() == self.limits.live_cells
+                    && frames.last().is_some_and(Frame::allocation_point))
+            {
                 self.collect(&frames);
             }
             let mut f = frames.pop().ok_or(Fault::Internal)?;
@@ -286,7 +326,7 @@ impl Runtime {
     ) -> Js<()> {
         if !self.environment(key)?.slots.contains_key(&name) {
             self.charge_entry()?;
-            self.charge_text(name.len())?;
+            self.charge_text(name.encode_utf16().count())?;
         }
         self.env_mut(key)?.slots.insert(
             name,
@@ -294,6 +334,7 @@ impl Runtime {
                 value,
                 mutable,
                 lexical,
+                configurable: false,
             },
         );
         Ok(())
@@ -315,6 +356,9 @@ impl Runtime {
         })
     }
     pub(super) fn read(&self, value: V) -> Js<V> {
+        if let V::StringLength(n) = value {
+            return Ok(V::Number(n as f64));
+        }
         let V::Ref { owner, name, .. } = value else {
             return Ok(value);
         };
@@ -358,13 +402,13 @@ impl Runtime {
             if *strict {
                 return Err(Fault::error("ReferenceError: Unknown name"));
             }
-            return self.define(self.global, name.clone(), value, true, false);
+            return self.global_property(name.clone(), value);
         };
         match self.heap.get_mut(key) {
             Some(Cell::Environment(e)) => {
                 let Some(slot) = e.slots.get_mut(name) else {
                     return if key == self.global {
-                        self.define(key, name.clone(), value, true, false)
+                        self.global_property(name.clone(), value)
                     } else {
                         Err(Fault::Internal)
                     };
@@ -387,11 +431,20 @@ impl Runtime {
             _ => Err(Fault::Internal),
         }
     }
+    fn global_property(&mut self, name: Rc<str>, value: V) -> Js<()> {
+        self.define(self.global, name.clone(), value, true, false)?;
+        self.env_mut(self.global)?
+            .slots
+            .get_mut(&name)
+            .ok_or(Fault::Internal)?
+            .configurable = true;
+        Ok(())
+    }
     pub(super) fn property(&mut self, key: Key, name: Rc<str>, value: V) -> Js<()> {
         if matches!(self.heap.get(key),Some(Cell::Object(map) | Cell::Function { properties:map,.. }) if !map.contains_key(&name))
         {
             self.charge_entry()?;
-            self.charge_text(name.len())?;
+            self.charge_text(name.encode_utf16().count())?;
         }
         let Some(
             Cell::Object(map)

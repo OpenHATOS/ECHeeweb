@@ -90,7 +90,7 @@ impl BoaEngine {
 }
 
 impl Engine for BoaEngine {
-    fn run(&mut self, source: &str, on_start: &mut dyn FnMut()) -> Run {
+    fn run(&mut self, source: &str, _retain: bool, on_start: &mut dyn FnMut()) -> Run {
         if ACTIVE_HOST.with_borrow(Option::is_some) {
             return Run::Refused(Exception::new(
                 ExceptionKind::Reentrant,

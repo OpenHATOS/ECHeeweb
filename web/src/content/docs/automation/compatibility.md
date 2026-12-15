@@ -610,6 +610,9 @@ stop.cancel();
 The collector traces the active frames, environments, callback arguments and live handles.
 Use `Response::Argument` or `Response::Throw` to preserve the identity of an argument.
 A snapshot of an object does not keep the object alive.
+A snapshot does not use a root slot in Boacam.
+If the root table is full, Boacam rejects a request for a handle before the script starts.
+A host callback cannot start another script on the same thread, even with a different backend.
 The collector runs after each script and at heap thresholds.
 Set `Limits::stress_gc` to collect before each interpreter step.
 

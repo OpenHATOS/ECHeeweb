@@ -21,10 +21,11 @@ pub(crate) enum Run {
 pub(crate) trait Engine {
     /// Run one classic script, without the host-job checkpoint.
     ///
+    /// Only a caller that requests retention needs a persistent root.
     /// The backend calls `on_start` once, after it accepts the script and
     /// before the first instruction runs. It does not call `on_start` when it
     /// returns [`Run::Refused`].
-    fn run(&mut self, source: &str, on_start: &mut dyn FnMut()) -> Run;
+    fn run(&mut self, source: &str, retain: bool, on_start: &mut dyn FnMut()) -> Run;
 
     /// Run the queued host jobs, such as promise reactions.
     fn checkpoint(&mut self) -> Result<(), Exception>;

@@ -5,6 +5,7 @@ pub(super) type Result<T> = std::result::Result<T, Fault>;
 pub(super) enum Value {
     Empty,
     Uninitialized,
+    StringLength(usize),
     Undefined,
     Null,
     Bool(bool),
@@ -22,13 +23,22 @@ pub(super) enum Value {
 pub(super) enum Fault {
     Throw(V),
     Return(V),
-    Break(Option<Rc<str>>),
-    Continue(Option<Rc<str>>),
+    Break(Option<Rc<str>>, V),
+    Continue(Option<Rc<str>>, V),
+    ShortCircuit,
     Limit(&'static str),
     Unsupported(&'static str),
     Internal,
 }
 impl Fault {
+    pub(super) fn update_empty(mut self, previous: &V) -> Self {
+        if let Self::Break(_, v) | Self::Continue(_, v) = &mut self
+            && *v == V::Empty
+        {
+            *v = previous.clone();
+        }
+        self
+    }
     pub(super) fn exception(self) -> Exception {
         match self {
             Self::Throw(v) => Exception::new(ExceptionKind::Thrown, v.display()),
@@ -69,6 +79,28 @@ impl V {
             Self::Null => ScriptValue::Null,
             _ => ScriptValue::Undefined,
         }
+    }
+    /// Keep ordinary identifier spellings. Escape both the sentinel and
+    /// isolated surrogates so an escaped code unit never aliases text.
+    pub(super) fn property_key(&self) -> Js<String> {
+        let Self::String(units) = self else {
+            if matches!(self, Self::Object(_)) {
+                return Err(Fault::Unsupported("object property key conversion"));
+            }
+            return Ok(self.display());
+        };
+        let mut out = String::new();
+        for c in char::decode_utf16(units.iter().copied()) {
+            match c {
+                Ok('\0') => out.push_str("\0\0"),
+                Ok(c) => out.push(c),
+                Err(e) => {
+                    use std::fmt::Write;
+                    let _ = write!(out, "\0{:04X}", e.unpaired_surrogate());
+                }
+            }
+        }
+        Ok(out)
     }
     pub(super) fn display(&self) -> String {
         match self {
@@ -112,7 +144,9 @@ impl V {
             Self::Undefined => f64::NAN,
             Self::String(_) => {
                 let s = self.display();
-                let text = s.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+                let text = s.trim_matches(|c: char| {
+                    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+                });
                 match text {
                     "" => 0.0,
                     "+Infinity" | "Infinity" => f64::INFINITY,
@@ -127,12 +161,7 @@ impl V {
                             b'b' | b'B' => 2,
                             _ => 8,
                         };
-                        text[2..]
-                            .chars()
-                            .try_fold(0.0, |n, c| {
-                                c.to_digit(radix).map(|v| n * radix as f64 + v as f64)
-                            })
-                            .unwrap_or(f64::NAN)
+                        radix_number(&text[2..], radix)
                     }
                     _ if text.contains(['i', 'I']) => f64::NAN,
                     _ => text.parse().unwrap_or(f64::NAN),
@@ -153,6 +182,42 @@ impl V {
         })
     }
 }
+/// For a power-of-two radix, retain the leading 53 bits plus the
+/// round bit and a sticky bit. Round only once, ties to even.
+fn radix_number(text: &str, radix: u32) -> f64 {
+    let mut bits = 0usize;
+    let mut significand = 0u64;
+    let mut round = false;
+    let mut sticky = false;
+    for digit in text.chars() {
+        let Some(digit) = digit.to_digit(radix) else {
+            return f64::NAN;
+        };
+        for shift in (0..radix.ilog2()).rev() {
+            let bit = (digit >> shift) & 1;
+            if bits == 0 && bit == 0 {
+                continue;
+            }
+            match bits {
+                0..53 => significand = (significand << 1) | u64::from(bit),
+                53 => round = bit != 0,
+                _ => sticky |= bit != 0,
+            }
+            bits += 1;
+        }
+    }
+    if bits <= 53 {
+        return significand as f64;
+    }
+    if bits > 1024 {
+        return f64::INFINITY;
+    }
+    if round && (sticky || significand & 1 != 0) {
+        significand += 1
+    }
+    (significand as f64) * 2.0_f64.powi((bits - 53) as i32)
+}
+
 fn int32(n: f64) -> i32 {
     (n.trunc() % 4294967296.0) as i64 as i32
 }

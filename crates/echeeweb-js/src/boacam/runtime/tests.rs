@@ -12,6 +12,42 @@ fn runtime(stress_gc: bool) -> Runtime {
 #[test]
 fn classic_scripts_match_expected_results_and_boa() {
     let cases = [
+        ("while(true){42;break}", Number(42.)),
+        ("label:{42;break label;}", Number(42.)),
+        ("let i=0;while(i++<1){42;continue}", Number(42.)),
+        ("let i=0;a:b:while(i++<1){continue a} i", Number(2.)),
+        ("let n=null;n?.x.y", Undefined),
+        ("let n=null,i=0;n?.x(i++);i", Number(0.)),
+        ("let n=null;n?.().x", Undefined),
+        ("try{(null?.x).y}catch(e){1}", Number(1.)),
+        (
+            r"let o={['\\uD800']:3,['\uD800']:1};o['\\uD800']",
+            Number(3.),
+        ),
+        ("delete 'x'.length", Boolean(false)),
+        ("'use strict';try{delete 'x'.length}catch(e){1}", Number(1.)),
+        ("delete this.missing", Boolean(true)),
+        (
+            "this.x=1;delete this.x && typeof x==='undefined'",
+            Boolean(true),
+        ),
+        ("var x=1;delete this.x", Boolean(false)),
+        ("var e=0;try{throw 1}catch(e){var e=2;}e", Number(0.)),
+        (
+            "let get;for(let i=(get=()=>i,0);i<1;){i=1}get()",
+            Number(0.),
+        ),
+        (
+            "(function f(){ f = 0; return typeof f; })()",
+            ScriptValue::String("function".into()),
+        ),
+        (
+            "(function f(){'use strict';try{f=0}catch(e){return 1}})()",
+            Number(1.),
+        ),
+        (r"let n=+'\u0085';n!==n", Boolean(true)),
+        (r"+'\ufeff42\ufeff'", Number(42.)),
+        ("({f(){return 3}}).f()", Number(3.)),
         (
             "var x=5; let y=4; this.x===5 && this.y===undefined",
             Boolean(true),
@@ -221,7 +257,6 @@ fn resource_limits_are_host_errors() {
             },
             "'abc'",
         ),
-        (Limits { roots: 0, ..base }, "({})"),
     ] {
         let mut r = Runtime::new(limits).unwrap().into_realm();
         assert_eq!(
@@ -295,13 +330,174 @@ fn exhausted_fuel_does_not_reset_between_scripts() {
     .unwrap();
     let monitor = rt.monitor();
     let mut started = 0;
-    assert!(matches!(rt.run("1", &mut || started += 1), Run::Ran(Ok(_))));
+    assert!(matches!(
+        rt.run("1", false, &mut || started += 1),
+        Run::Ran(Ok(_))
+    ));
     assert!(
-        matches!(rt.run("while(true){}",&mut||started+=1),Run::Ran(Err(e)) if e.kind()==ExceptionKind::Limit)
+        matches!(rt.run("while(true){}",false,&mut||started+=1),Run::Ran(Err(e)) if e.kind()==ExceptionKind::Limit)
     );
     assert!(
-        matches!(rt.run("1",&mut||started+=1),Run::Refused(e) if e.kind()==ExceptionKind::Limit)
+        matches!(rt.run("1",false,&mut||started+=1),Run::Refused(e) if e.kind()==ExceptionKind::Limit)
     );
     assert_eq!(started, 2);
     assert_eq!(monitor.stats().steps, 32);
+}
+
+#[test]
+fn setup_failure_does_not_publish_partial_globals() {
+    let mut r = Runtime::new(Limits {
+        live_cells: 3,
+        ..Limits::default()
+    })
+    .unwrap()
+    .into_realm();
+    assert_eq!(
+        r.evaluate_script("let x=3; function f(){}")
+            .unwrap_err()
+            .kind(),
+        ExceptionKind::Limit
+    );
+    assert_eq!(r.evaluate_script("let x=2;x").unwrap(), Number(2.));
+}
+
+#[test]
+fn configurable_globals_and_accessors() {
+    let mut r = runtime(true).into_realm();
+    r.evaluate_script("globalThis.x=1").unwrap();
+    assert_eq!(r.evaluate_script("let x=2; x+this.x").unwrap(), Number(3.));
+    for s in ["({get x(){return 1}}).x", "({set x(v){}})"] {
+        assert_eq!(
+            r.evaluate_script(s).unwrap_err().kind(),
+            ExceptionKind::Unsupported
+        );
+    }
+}
+
+#[test]
+fn heap_and_binding_limits_allow_nonallocating_loops() {
+    let rt = Runtime::new(Limits {
+        live_cells: 4,
+        ..Limits::default()
+    })
+    .unwrap();
+    let m = rt.monitor();
+    let mut r = rt.into_realm();
+    r.evaluate_script("function f(){}").unwrap();
+    let before = m.stats().collections;
+    r.evaluate_script("var i=0;while(i<100)i++").unwrap();
+    assert!(m.stats().collections - before <= 2);
+    let mut r = Runtime::new(Limits {
+        entries: 6,
+        ..Limits::default()
+    })
+    .unwrap()
+    .into_realm();
+    assert_eq!(
+        r.evaluate_script("let i=0;for(const x=0;i<1;i++){} i")
+            .unwrap(),
+        Number(1.)
+    );
+}
+
+#[test]
+fn register_charges_once_and_failure_is_atomic() {
+    let base = runtime(false).monitor().stats();
+    let mut rt = Runtime::new(Limits {
+        text_units: base.text_units + 1,
+        live_cells: 3,
+        ..Limits::default()
+    })
+    .unwrap();
+    assert!(
+        rt.register("xx", |_| Response::Primitive(Undefined))
+            .is_err()
+    );
+    rt.register("x", |_| Response::Primitive(Undefined))
+        .unwrap();
+    assert_eq!(rt.monitor().stats().text_units, base.text_units + 1);
+    let mut rt = Runtime::new(Limits {
+        entries: base.entries,
+        ..Limits::default()
+    })
+    .unwrap();
+    assert!(
+        rt.register("x", |_| Response::Primitive(Undefined))
+            .is_err()
+    );
+    assert_eq!(rt.heap.len(), base.live_cells);
+    assert_eq!(rt.stats.text_units, base.text_units);
+}
+
+#[test]
+fn snapshots_never_need_a_root_slot() {
+    let mut r = Runtime::new(Limits {
+        roots: 0,
+        ..Limits::default()
+    })
+    .unwrap()
+    .into_realm();
+    assert_eq!(
+        r.evaluate_script("let x=1;({})").unwrap(),
+        ScriptValue::Object
+    );
+    assert!(matches!(r.evaluate_rooted("x=2;({})"),Err(e) if e.kind()==ExceptionKind::Limit));
+    assert_eq!(r.evaluate_script("x").unwrap(), Number(1.));
+}
+
+// The current Boa fork disagrees with V8 on these two cases.
+#[test]
+fn lexical_header_tdz_and_exact_rounding() {
+    for stress in [false, true] {
+        for (source, expected) in [
+            (
+                "let j=7;try{for(let i=j,j=1;false;){} }catch(e){42}",
+                Number(42.),
+            ),
+            (
+                "+'0x200000000000010' === +'0x200000000000011'",
+                Boolean(false),
+            ),
+        ] {
+            assert_eq!(
+                runtime(stress)
+                    .into_realm()
+                    .evaluate_script(source)
+                    .unwrap(),
+                expected,
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn boacam_callback_cannot_start_boa() {
+    let mut rt = runtime(false);
+    let mut other = Realm::boa(Rc::new(crate::tests::EmptyDocument)).unwrap();
+    rt.register("nested", move |_| {
+        assert_eq!(
+            other.evaluate_script("1").unwrap_err().kind(),
+            ExceptionKind::Reentrant
+        );
+        Response::Primitive(Undefined)
+    })
+    .unwrap();
+    rt.into_realm().evaluate_script("nested()").unwrap();
+}
+
+#[test]
+fn full_heap_retries_collection_before_allocation() {
+    let mut r = Runtime::new(Limits {
+        live_cells: 3,
+        ..Limits::default()
+    })
+    .unwrap()
+    .into_realm();
+    let a = r.evaluate_rooted("({})").unwrap();
+    drop(a);
+    assert_eq!(
+        r.evaluate_script("let o={};o=null;({x:1}).x").unwrap(),
+        Number(1.)
+    );
 }
