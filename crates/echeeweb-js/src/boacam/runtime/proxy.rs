@@ -249,7 +249,17 @@ impl Runtime {
                     ..Property::fixed(V::String([unit].into()))
                 }));
             }
-            return Ok(self.object(k)?.fields.get(name).cloned());
+            let obj = self.object(k)?;
+            let mut property = obj.fields.get(name).cloned();
+            if let Some((env, param)) = obj.mapped_parameter(name) {
+                let slot = self
+                    .environment(*env)?
+                    .slots
+                    .get(param)
+                    .ok_or(Fault::Internal)?;
+                property.as_mut().ok_or(Fault::Internal)?.value = slot.value.clone();
+            }
+            return Ok(property);
         }
         self.with_proxy(k, "getOwnPropertyDescriptor", |rt, t, h, f| {
             if f.nullish() {

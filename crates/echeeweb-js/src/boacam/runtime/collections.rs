@@ -113,6 +113,12 @@ impl Trace for Kind {
                 visit(*target);
                 visit(*handler)
             }
+            Kind::Arguments(map) => {
+                // All mapped parameters belong to the same call.
+                if let Some((env, _)) = map.values().next() {
+                    visit(*env)
+                }
+            }
             Kind::Matches(Some(iter)) => visit(iter.matcher),
             Kind::Bound {
                 target,

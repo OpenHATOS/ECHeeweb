@@ -80,8 +80,17 @@ impl Runtime {
                 _ => {}
             }
         }
+        // A lexical arguments declaration shadows the implicit object.
+        // The parser rejects a lexical declaration that repeats a formal.
+        let shadows_arguments = function
+            && f.env != self.lexical
+            && names.get("arguments").is_some_and(|(lexical, _)| *lexical)
+            && self.environment(f.env)?.slots.contains_key("arguments");
         let env = self.environment(f.env)?;
         for (name, (lexical, _)) in &names {
+            if shadows_arguments && name.as_ref() == "arguments" {
+                continue;
+            }
             if f.env == self.lexical
                 && *lexical
                 && self
@@ -124,17 +133,26 @@ impl Runtime {
             } else {
                 !self.environment(target)?.slots.contains_key(&name)
             };
-            if missing {
-                self.charge_slot(&name)?;
+            let replace = shadows_arguments && name.as_ref() == "arguments";
+            if missing || replace {
+                if missing {
+                    self.charge_slot(&name)?;
+                }
+                let initial = if lexical {
+                    V::Uninitialized
+                } else if let Some(params) = f.parameter_env {
+                    self.environment(params)?
+                        .slots
+                        .get(&name)
+                        .map_or(V::Undefined, |slot| slot.value.clone())
+                } else {
+                    V::Undefined
+                };
                 pending.push((
                     target,
                     name,
                     Slot {
-                        value: if lexical {
-                            V::Uninitialized
-                        } else {
-                            V::Undefined
-                        },
+                        value: initial,
                         mutable,
                         lexical,
                     },
@@ -535,66 +553,172 @@ impl Runtime {
         // this frame has entered the VM.
         self.temporary.push(env);
         this.trace(&mut |k| self.temporary.push(k));
-        let mut pattern_parameters = false;
         let Some((Action::Parameters, count)) = action(&unit, params) else {
             return Err(Fault::Internal);
         };
+        let mut simple = true;
+        let mut defaults = false;
+        // Reserve all names before any initializer runs. Later parameters
+        // remain in the temporal dead zone while earlier ones initialize.
         for i in 0..count {
             self.tick()?;
             let param = child(&unit, params, i)?;
-            let (name, value) = match action(&unit, param) {
-                Some((Action::Parameter, 1)) => {
-                    let pattern = child(&unit, param, 0)?;
-                    let value = args.get(i).cloned().unwrap_or(V::Undefined);
-                    if matches!(action(&unit, pattern), Some((Action::ObjectPattern, _))) {
-                        pattern_parameters = true;
-                        self.bind_object(&unit, pattern, value, |rt, name, v| {
-                            rt.define(env, name, v, true, false)
-                        })?;
-                        continue;
-                    }
-                    (binding(&unit, pattern)?, value)
+            let pattern = child(&unit, param, 0)?;
+            let plain = matches!(action(&unit, param), Some((Action::Parameter, 1)))
+                && matches!(action(&unit, pattern), Some((Action::Bind(_), _)));
+            simple &= plain;
+            defaults |= matches!(action(&unit, param), Some((Action::Parameter, 2)));
+            if plain {
+                self.define(env, binding(&unit, pattern)?, V::Uninitialized, true, false)?;
+            } else {
+                for name in self.pattern_names(&unit, pattern)? {
+                    self.define(env, name, V::Uninitialized, true, false)?;
                 }
-                Some((Action::RestParameter, 1)) => {
-                    let rest = child(&unit, param, 0)?;
-                    let pattern = if matches!(action(&unit, rest), Some((Action::RestBinding, 1))) {
-                        child(&unit, rest, 0)?
-                    } else {
-                        rest
-                    };
-                    (
-                        binding(&unit, pattern)?,
-                        self.array_of(args.iter().skip(i).cloned())?,
-                    )
-                }
-                _ => return Err(Fault::Unsupported("default parameter")),
-            };
-            self.define(env, name, value, true, false)?;
+            }
         }
         if ordinary
-            && unit.arguments_used[unit.blocks()[body as usize].scope]
+            && (unit.arguments_used[unit.blocks()[body as usize].scope]
+                || unit.arguments_used[unit.blocks()[params as usize].scope])
             && !self.environment(env)?.slots.contains_key("arguments")
         {
-            let restricted = strict
-                || pattern_parameters
-                || (count > 0
-                    && matches!(
-                        action(&unit, child(&unit, params, count - 1)?),
-                        Some((Action::RestParameter, _))
-                    ));
-            let object = self.arguments_object(key, args, restricted)?;
+            let restricted = strict || !simple;
+            let mut mapped = HashMap::new();
+            if !restricted {
+                // Only the last formal with a given name can be mapped,
+                // even when the call omitted its corresponding argument.
+                let mut seen = std::collections::HashSet::new();
+                for i in (0..count).rev() {
+                    self.tick()?;
+                    let param = child(&unit, params, i)?;
+                    let name = binding(&unit, child(&unit, param, 0)?)?;
+                    if seen.insert(name.clone()) && i < args.len() {
+                        mapped.insert(i as u32, (env, name));
+                    }
+                }
+            }
+            let object = self.arguments_object(key, args, restricted, mapped)?;
             self.define(env, "arguments".into(), V::Object(object), !strict, false)?;
         }
-        let mut frame = Frame::new(unit, body, env, env, this);
+        let mut frame = Frame::new(unit.clone(), body, env, env, this);
         if let Some(new) = new_target {
             frame.new_target = V::Object(new)
+        }
+        for i in 0..count {
+            let param = child(&unit, params, i)?;
+            let mut target = child(&unit, param, 0)?;
+            let value = match action(&unit, param) {
+                Some((Action::RestParameter, 1)) => {
+                    if matches!(action(&unit, target), Some((Action::RestBinding, 1))) {
+                        target = child(&unit, target, 0)?;
+                    }
+                    self.array_of(args.iter().skip(i).cloned())?
+                }
+                Some((Action::Parameter, n)) => {
+                    let value = args.get(i).cloned().unwrap_or(V::Undefined);
+                    if n == 2 && value == V::Undefined {
+                        self.parameter_default(frame.frame(child(&unit, param, 1)?))?
+                    } else {
+                        value
+                    }
+                }
+                _ => return Err(Fault::Internal),
+            };
+            match action(&unit, target) {
+                Some((Action::ObjectPattern, _)) => {
+                    self.bind_object(&unit, target, value, |rt, name, v| {
+                        rt.define(env, name, v, true, false)
+                    })?
+                }
+                Some((Action::ArrayPattern, len)) => {
+                    self.array_parameter(&frame, target, len, value)?
+                }
+                _ => self.define(env, binding(&unit, target)?, value, true, false)?,
+            }
+        }
+        if defaults {
+            // A closure created by a default cannot see body declarations.
+            frame.parameter_env = Some(env);
+            frame.env = self.extend(env)?;
+            frame.var_env = frame.env;
         }
         Ok((frame, expression))
     }
 }
 
 impl Runtime {
-    fn arguments_object(&mut self, callee: Key, args: &[V], restricted: bool) -> Js<Key> {
+    fn parameter_default(&mut self, frame: Frame) -> Js<V> {
+        // A default can call the same function before its body starts.
+        if self.nested >= 12 || self.calls >= self.limits.calls {
+            return Err(Fault::Limit("nested callbacks"));
+        }
+        self.nested += 1;
+        let prior = self.calls;
+        self.calls += 1;
+        let result = self.run_frame(frame).and_then(|v| {
+            v.trace(&mut |key| self.temporary.push(key));
+            self.read(v)
+        });
+        self.calls = prior;
+        self.nested -= 1;
+        result
+    }
+
+    fn array_parameter(&mut self, frame: &Frame, pattern: u32, len: usize, value: V) -> Js<()> {
+        let iter = self.iterator(value)?;
+        let mut done = false;
+        let unit = &frame.unit;
+        for i in 0..len {
+            self.tick()?;
+            let target = child(unit, pattern, i)?;
+            if matches!(action(unit, target), Some((Action::RestBinding, 1))) {
+                let mut tail = Vec::new();
+                if !done {
+                    while let Some(v) = self.advance(&iter)? {
+                        self.tick()?;
+                        if tail.len() >= self.limits.operands {
+                            return Err(Fault::Limit("rest elements"));
+                        }
+                        v.trace(&mut |key| self.temporary.push(key));
+                        tail.push(v);
+                    }
+                }
+                let rest = self.array_of(tail)?;
+                return self.define(
+                    frame.env,
+                    binding(unit, child(unit, target, 0)?)?,
+                    rest,
+                    true,
+                    false,
+                );
+            }
+            let skip = matches!(action(unit, target), Some((Action::Hole, 0)));
+            let mut v = V::Undefined;
+            if !done {
+                let next = self
+                    .invoke(iter.1.clone(), iter.0.clone(), &[], false)?
+                    .key()?;
+                done = self.get(next, "done")?.truth();
+                if !done && !skip {
+                    v = self.get(next, "value")?;
+                }
+            }
+            if !skip {
+                self.define(frame.env, binding(unit, target)?, v, true, false)?;
+            }
+        }
+        if !done {
+            self.close_iterator(&iter)?;
+        }
+        Ok(())
+    }
+
+    fn arguments_object(
+        &mut self,
+        callee: Key,
+        args: &[V],
+        restricted: bool,
+        mapped: HashMap<u32, (Key, Rc<str>)>,
+    ) -> Js<Key> {
         let obj = self.plain()?;
         self.define_own(
             obj,
@@ -603,8 +727,14 @@ impl Runtime {
         )?;
         for (i, v) in args.iter().enumerate() {
             self.tick()?;
-            self.property(obj, i.to_string().into(), v.clone())?;
+            let value = if mapped.contains_key(&(i as u32)) {
+                V::Undefined
+            } else {
+                v.clone()
+            };
+            self.property(obj, i.to_string().into(), value)?;
         }
+        self.object_mut(obj)?.kind = ObjectKind::Arguments(mapped);
         let desc = if restricted {
             let throw = V::Object(self.intrinsic("%ThrowTypeError%")?);
             Property {
@@ -631,7 +761,15 @@ impl Runtime {
         let mut work = vec![pattern];
         let mut names = Vec::new();
         while let Some(id) = work.pop() {
-            if let Some((Action::ObjectPattern, count)) = action(unit, id) {
+            if let Some((Action::ArrayPattern | Action::RestBinding, count)) = action(unit, id) {
+                for i in (0..count).rev() {
+                    self.tick()?;
+                    let target = child(unit, id, i)?;
+                    if !matches!(action(unit, target), Some((Action::Hole, 0))) {
+                        work.push(target);
+                    }
+                }
+            } else if let Some((Action::ObjectPattern, count)) = action(unit, id) {
                 for i in (0..count).rev() {
                     self.tick()?;
                     let prop = child(unit, id, i)?;

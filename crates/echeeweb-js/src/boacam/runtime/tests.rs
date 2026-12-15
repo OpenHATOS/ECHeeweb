@@ -227,6 +227,7 @@ fn resource_limits_are_host_errors() {
             "try{while(true){}}catch(e){0}",
         ),
         (Limits { calls: 3, ..base }, "function f(){return f()} f()"),
+        (Limits { calls: 3, ..base }, "function f(x=f()){} f()"),
         (Limits { frames: 2, ..base }, "1+(2*3)"),
         (
             Limits {
@@ -2164,6 +2165,109 @@ fn typed_array_sources_and_object_bindings() {
                     .evaluate_script(source)
                     .unwrap_or_else(|e| panic!("{source} {e:?}")),
                 Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mapped_arguments() {
+    compare(&[
+        (
+            "function f(x){let arguments=42;return arguments}f(1)",
+            Number(42.),
+        ),
+        (
+            "function f(x){arguments[0]=2;let a=x;x=3;return a*10+arguments[0]}f(1)",
+            Number(23.),
+        ),
+        (
+            "function f(x,x){arguments[0]=9;return x*10+arguments[1]}f(1,2)",
+            Number(22.),
+        ),
+        ("function f(x,x){x=9;return arguments[0]}f(1)", Number(1.)),
+        (
+            "function f(x){delete arguments[0];arguments[0]=4;x=9;return arguments[0]}f(1)",
+            Number(4.),
+        ),
+        (
+            "function f(x){x=7;Object.freeze(arguments);x=9;return arguments[0]}f(1)",
+            Number(7.),
+        ),
+        (
+            "function f(x){Object.seal(arguments);x=9;return arguments[0]}f(1)",
+            Number(9.),
+        ),
+        (
+            "function f(x){Object.defineProperty(arguments,0,{get(){return 8}});x=7;return x*10+arguments[0]}f(1)",
+            Number(78.),
+        ),
+        (
+            "function f(x){let o={};Reflect.set(arguments,'0',42,o);return x+o[0]}f(2)",
+            Number(44.),
+        ),
+        (
+            "function f(x){let a=arguments;return {a,get(){return x},set(v){x=v}}}let o=f(1);o.set({n:3});let n=o.a[0].n;o.a[0]={n:4};n*10+o.get().n",
+            Number(34.),
+        ),
+        (
+            "function f(x){return Object.prototype.toString.call(arguments)==='[object Arguments]'}f(1)",
+            Boolean(true),
+        ),
+        (
+            "function f(x){x={n:42};return arguments}let a=f(1);let b={};a[0].n",
+            Number(42.),
+        ),
+    ]);
+}
+
+#[test]
+fn parameter_initialization() {
+    compare(&[
+        ("function f(a=2,b=a+3){return b}f()", Number(5.)),
+        (
+            "function f(a=b,b=2){}try{f()}catch(e){e instanceof ReferenceError}",
+            Boolean(true),
+        ),
+        (
+            "function f(a,b=arguments[0]){a=4;return arguments[0]+b}f(3)",
+            Number(6.),
+        ),
+        (
+            "function f(a,b=2,c){return b}f.length===1&&f(1,null)===null",
+            Boolean(true),
+        ),
+        (
+            "let x=42;function f(a=()=>x){let x=0;return a()}f()",
+            Number(42.),
+        ),
+        (
+            "function f(a,[b,,...c]){arguments[0]=8;return a+b+c[0]}f(1,[2,3,4])",
+            Number(7.),
+        ),
+        (
+            "function f([a]){return a}let closed=false;let it={[Symbol.iterator](){return this},next(){return {value:4,done:false}},return(){closed=true;return {}}};f(it)===4&&closed",
+            Boolean(true),
+        ),
+        ("function f({a}={a:7}){return a}f()", Number(7.)),
+        ("function f(a=arguments.length){return a}f()", Number(0.)),
+    ]);
+}
+
+#[test]
+fn default_parameter_var_environment() {
+    // V8 returns 1 in each case. The vendored Boa backend instead throws
+    // ReferenceError for these var declarations.
+    for stress in [false, true] {
+        for source in [
+            "function f(a=1,b=()=>a){var a=2;return b()}f()",
+            "function f(a=1){var a;return a}f()",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm.evaluate_script(source).unwrap(),
+                Number(1.),
                 "{source}"
             );
         }

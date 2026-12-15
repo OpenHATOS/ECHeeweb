@@ -580,12 +580,15 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_RUNTIME_REPORT="$PWD/interpreter.tsv" \
 The Rust tests compare script results with expected values and Boa.
 They also check callbacks, cancellation, resource limits and the lifetime of handles.
 The baseline workflow saves a separate `interpreter.tsv` file.
-The list in `xtask/src/compat_run/interpreter.rs` selects 25 synchronous scripts.
+The list in `xtask/src/compat_run/interpreter.rs` selects 132 synchronous scripts.
+The list includes 105 scripts for the arguments object and two tests of parameter scope.
+It includes all 43 mapped and five unmapped cases in the two Test262 subdirectories under `language/arguments-object`.
 Each run uses a new realm with the original `sta.js` and `assert.js` files.
-Each script runs in strict and non-strict mode with normal and stress collection.
+Each script runs with normal and stress collection.
+Flags restrict 63 scripts to one strictness mode. The other scripts run in both modes.
 The report gives the revision, result, path, modes, step count and collection count.
 Any harness error, unsupported operation or uncaught exception fails this check.
-These 100 runs cover part of the language. They give no evidence of browser compatibility.
+These 402 runs cover part of the language. They give no evidence of browser compatibility.
 
 ### Check the Boacam built-ins with Test262
 
@@ -669,13 +672,18 @@ A callback must return promptly. A callback can use `cancelled()` to check for a
 Cancellation remains in effect for that realm. A script cannot catch a limit error.
 These limits do not set a memory limit for the browser process.
 
-The interpreter supports ordinary and rest parameters, closures, data properties, loops, `switch` and exception handlers.
+The interpreter supports ordinary, default and rest parameters, closures, data properties, loops, `switch` and exception handlers.
 It supports synchronous `for…of`, `for…in` and object patterns with static property names in parameters and declarations.
 Use `Function.prototype.bind` to set a receiver and initial arguments.
 Global object properties support descriptors. Top-level `let` and `const` bindings stay separate.
 The object model and built-ins are incomplete.
 Ordinary functions expose `arguments`. Arrow functions use the enclosing binding.
-In non-strict functions, updates to parameters and `arguments` indices do not yet propagate to each other.
+In a non-strict function with simple parameters, an argument index and its parameter share a value.
+For repeated parameter names, only the last occurrence can share a value.
+Deletion, conversion to an accessor or removal of write access breaks this link.
+Strict functions and functions with default, rest or destructured parameters keep separate values.
+Default expressions can read earlier parameters. A closure in a default expression cannot see declarations in the function body.
+Array parameters support names, skipped elements and a final rest name. Nested array patterns and defaults inside patterns remain unsupported.
 Boacam can construct regular expressions and read their source and flags.
 The parser accepts at most 32 opening parentheses and brackets in total, including escaped characters.
 Use `exec`, `test`, `match`, `matchAll`, `search`, `replace`, `replaceAll` and `split` with supported patterns.
@@ -733,6 +741,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
 | String pattern methods | `regexp_match_and_search` | Custom symbol methods, empty matches, UTF-16 positions and restoration of `lastIndex` |
+| Mapped arguments | `mapped_arguments` | Writes in both directions, duplicate names, deletion, descriptors, receivers and escaped closures |
+| Parameter scope | `parameter_initialization`, `default_parameter_var_environment` | Default expressions, iterator close, parameter visibility and body declarations |
 | `arguments` | `function_arguments` | Indexed values, length, iteration, arrow functions, parameter shadowing and strict access restrictions |
 | RegExp replacement and split | `regexp_replace_and_split`, `regexp_dynamic_pattern_limits` | Capture templates, callback order, custom constructors, empty matches and quotas |
 | `Date` | `date_calendar_and_time_clip` | UTC calendar, boundary values, offsets, conversions and date changes |

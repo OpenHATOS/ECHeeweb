@@ -4,6 +4,9 @@ use super::*;
 #[derive(Debug)]
 pub(super) enum Kind {
     Ordinary,
+    // A mapped index has one source of truth: the parameter slot. Its
+    // property stores only the attributes until the mapping is removed.
+    Arguments(HashMap<u32, (Key, Rc<str>)>),
     Error,
     Date(f64),
     RawJson(Rc<[u16]>),
@@ -149,6 +152,12 @@ impl Object {
         };
         s.get(index(name)? as usize).copied()
     }
+    pub fn mapped_parameter(&self, name: &str) -> Option<&(Key, Rc<str>)> {
+        let Kind::Arguments(map) = &self.kind else {
+            return None;
+        };
+        map.get(&index(name)?)
+    }
     pub fn delete(&mut self, name: &str) -> bool {
         if self.string_unit(name).is_some() {
             return false;
@@ -157,6 +166,11 @@ impl Object {
             return false;
         }
         if self.fields.remove(name).is_some() {
+            if let Kind::Arguments(map) = &mut self.kind
+                && let Some(i) = index(name)
+            {
+                map.remove(&i);
+            }
             self.symbols.remove(name);
             self.order.retain(|n| &**n != name);
         }
@@ -411,6 +425,21 @@ impl Runtime {
         }
         if fresh {
             self.charge_slot(&name)?
+        }
+        if let Some((env, param)) = self.object(k)?.mapped_parameter(&name).cloned() {
+            if desc.access.is_none() {
+                let slot = self
+                    .env_mut(env)?
+                    .slots
+                    .get_mut(&param)
+                    .ok_or(Fault::Internal)?;
+                slot.value = desc.value.clone();
+            }
+            if desc.writable && desc.access.is_none() {
+                desc.value = V::Undefined;
+            } else if let Kind::Arguments(map) = &mut self.object_mut(k)?.kind {
+                map.remove(&index(&name).ok_or(Fault::Internal)?);
+            }
         }
         let symbol = self.symbols.resolve(&name);
         let obj = self.object_mut(k)?;

@@ -244,6 +244,7 @@ impl Runtime {
                         "Error"
                     } else {
                         match self.object(k)?.kind {
+                            ObjectKind::Arguments(_) => "Arguments",
                             ObjectKind::RegExp(_) => "RegExp",
                             ObjectKind::Date(_) => "Date",
                             ObjectKind::Boxed(V::String(_)) => "String",
