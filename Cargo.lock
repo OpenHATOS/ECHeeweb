@@ -1446,6 +1446,7 @@ dependencies = [
  "oxc_parser",
  "oxc_semantic",
  "oxc_span",
+ "ryu-js",
 ]
 
 [[package]]

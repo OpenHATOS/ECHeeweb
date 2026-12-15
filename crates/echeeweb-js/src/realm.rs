@@ -135,6 +135,18 @@ pub struct Realm {
     hook: Option<Rc<dyn DebugHook>>,
 }
 
+// A host callback must not use a second realm to recurse on the native
+// stack and evade the frame and call limits of the first realm.
+thread_local! {
+    static ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+struct ScriptScope;
+impl Drop for ScriptScope {
+    fn drop(&mut self) {
+        ACTIVE.set(false);
+    }
+}
+
 impl Realm {
     pub(crate) fn with_engine(engine: Box<dyn Engine>) -> Self {
         Self {
@@ -157,7 +169,7 @@ impl Realm {
     /// throws, its exception is returned, and an error of the checkpoint is
     /// discarded.
     pub fn evaluate_script(&mut self, source: &str) -> Result<ScriptValue, Exception> {
-        let completion = self.execute(source)?;
+        let completion = self.execute(source, false)?;
         if let Some(key) = completion.root {
             self.core.engine.borrow_mut().release(key);
         }
@@ -166,7 +178,7 @@ impl Realm {
 
     /// Run one classic script, and keep its result alive in a handle.
     pub fn evaluate_rooted(&mut self, source: &str) -> Result<Rooted, Exception> {
-        let completion = self.execute(source)?;
+        let completion = self.execute(source, true)?;
         Ok(Rooted {
             core: Rc::downgrade(&self.core),
             value: completion.value,
@@ -258,14 +270,20 @@ impl Realm {
     /// The checkpoint runs whether the script returns or throws, as in the
     /// HTML clean-up after running a script. The result of the script wins
     /// over the checkpoint, so that a microtask cannot change it.
-    fn execute(&mut self, source: &str) -> Result<Completion, Exception> {
+    fn execute(&mut self, source: &str, retain: bool) -> Result<Completion, Exception> {
+        if ACTIVE.get() {
+            return Err(Exception::new(
+                ExceptionKind::Reentrant,
+                "Nested script task",
+            ));
+        }
         self.drain();
-        let outcome = self.run_steps(source);
+        let outcome = self.run_steps(source, retain);
         self.drain();
         outcome
     }
 
-    fn run_steps(&mut self, source: &str) -> Result<Completion, Exception> {
+    fn run_steps(&mut self, source: &str, retain: bool) -> Result<Completion, Exception> {
         if source.len() > MAX_SCRIPT_BYTES {
             return Err(Exception::new(
                 ExceptionKind::InputTooLarge,
@@ -274,9 +292,13 @@ impl Realm {
         }
         let hook = self.hook.clone();
         let mut engine = self.core.engine.borrow_mut();
-        let run = engine.run(source, &mut || {
-            notify(&hook, DebugEvent::ScriptStart { source });
-        });
+        let run = {
+            ACTIVE.set(true);
+            let _scope = ScriptScope;
+            engine.run(source, retain, &mut || {
+                notify(&hook, DebugEvent::ScriptStart { source });
+            })
+        };
         let result = match run {
             Run::Refused(error) => return Err(error),
             Run::Ran(result) => result,
@@ -291,7 +313,11 @@ impl Realm {
             },
         );
         notify(&hook, DebugEvent::CheckpointStart);
-        let checkpoint = engine.checkpoint();
+        let checkpoint = {
+            ACTIVE.set(true);
+            let _scope = ScriptScope;
+            engine.checkpoint()
+        };
         notify(
             &hook,
             DebugEvent::CheckpointEnd {
@@ -349,7 +375,7 @@ mod tests {
     struct Fake(Shared);
 
     impl Engine for Fake {
-        fn run(&mut self, source: &str, on_start: &mut dyn FnMut()) -> Run {
+        fn run(&mut self, source: &str, _retain: bool, on_start: &mut dyn FnMut()) -> Run {
             let run = {
                 let mut state = self.0.borrow_mut();
                 state.sources.push(source.to_owned());

@@ -1,0 +1,389 @@
+use super::*;
+
+pub(super) type Result<T> = std::result::Result<T, Fault>;
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Value {
+    Empty,
+    Uninitialized,
+    StringLength(usize),
+    Undefined,
+    Null,
+    Bool(bool),
+    Number(f64),
+    String(Rc<[u16]>),
+    Object(Key),
+    Ref {
+        owner: Option<Key>,
+        member: bool,
+        name: Rc<str>,
+        strict: bool,
+    },
+}
+#[derive(Debug)]
+pub(super) enum Fault {
+    Throw(V),
+    Return(V),
+    Break(Option<Rc<str>>, V),
+    Continue(Option<Rc<str>>, V),
+    ShortCircuit,
+    Limit(&'static str),
+    Unsupported(&'static str),
+    Internal,
+}
+impl Fault {
+    pub(super) fn update_empty(mut self, previous: &V) -> Self {
+        if let Self::Break(_, v) | Self::Continue(_, v) = &mut self
+            && *v == V::Empty
+        {
+            *v = previous.clone();
+        }
+        self
+    }
+    pub(super) fn exception(self) -> Exception {
+        match self {
+            Self::Throw(v) => Exception::new(ExceptionKind::Thrown, v.display()),
+            Self::Limit(reason) => {
+                Exception::new(ExceptionKind::Limit, format!("Boacam limit: {reason}"))
+            }
+            Self::Unsupported(feature) => Exception::new(
+                ExceptionKind::Unsupported,
+                format!("Unsupported Boacam operation: {feature}"),
+            ),
+            _ => Exception::new(ExceptionKind::Engine, "Invalid Boacam execution state"),
+        }
+    }
+    pub(super) fn error(msg: &str) -> Self {
+        Self::Throw(V::text(msg))
+    }
+    pub(super) fn fatal(&self) -> bool {
+        matches!(self, Self::Unsupported(_) | Self::Internal | Self::Limit(_))
+    }
+}
+impl Trace for V {
+    fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        if let Self::Object(k) | Self::Ref { owner: Some(k), .. } = self {
+            visit(*k);
+        }
+    }
+}
+impl V {
+    pub(super) fn text(s: &str) -> Self {
+        Self::String(s.encode_utf16().collect())
+    }
+    pub(super) fn snapshot(&self) -> ScriptValue {
+        match self {
+            Self::Bool(b) => ScriptValue::Boolean(*b),
+            Self::Number(n) => ScriptValue::Number(*n),
+            Self::String(_) => ScriptValue::String(self.display()),
+            Self::Object(_) => ScriptValue::Object,
+            Self::Null => ScriptValue::Null,
+            _ => ScriptValue::Undefined,
+        }
+    }
+    /// Keep ordinary identifier spellings. Escape both the sentinel and
+    /// isolated surrogates so an escaped code unit never aliases text.
+    pub(super) fn property_key(&self) -> Js<String> {
+        let Self::String(units) = self else {
+            if matches!(self, Self::Object(_)) {
+                return Err(Fault::Unsupported("object property key conversion"));
+            }
+            return Ok(self.display());
+        };
+        let mut out = String::new();
+        for c in char::decode_utf16(units.iter().copied()) {
+            match c {
+                Ok('\0') => out.push_str("\0\0"),
+                Ok(c) => out.push(c),
+                Err(e) => {
+                    use std::fmt::Write;
+                    let _ = write!(out, "\0{:04X}", e.unpaired_surrogate());
+                }
+            }
+        }
+        Ok(out)
+    }
+    pub(super) fn display(&self) -> String {
+        match self {
+            Self::Number(n) => ryu_js::Buffer::new().format(*n).to_string(),
+            Self::String(units) => {
+                use std::fmt::Write;
+                let mut out = String::new();
+                for ch in char::decode_utf16(units.iter().copied()) {
+                    match ch {
+                        Ok(c) => out.push(c),
+                        Err(e) => {
+                            let _ = write!(out, "\\u{:04X}", e.unpaired_surrogate());
+                        }
+                    }
+                }
+                out
+            }
+            Self::Bool(b) => b.to_string(),
+            Self::Null => "null".into(),
+            Self::Object(_) => "[object Object]".into(),
+            _ => "undefined".into(),
+        }
+    }
+    pub(super) fn truth(&self) -> bool {
+        match self {
+            Self::Bool(b) => *b,
+            Self::Number(n) => *n != 0.0 && !n.is_nan(),
+            Self::String(s) => !s.is_empty(),
+            Self::Object(_) => true,
+            _ => false,
+        }
+    }
+    pub(super) fn nullish(&self) -> bool {
+        matches!(self, Self::Null | Self::Undefined)
+    }
+    pub(super) fn number(&self) -> Js<f64> {
+        Ok(match self {
+            Self::Number(n) => *n,
+            Self::Bool(b) => u8::from(*b) as f64,
+            Self::Null => 0.0,
+            Self::Undefined => f64::NAN,
+            Self::String(_) => {
+                let s = self.display();
+                let text = s.trim_matches(|c: char| {
+                    (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}'
+                });
+                match text {
+                    "" => 0.0,
+                    "+Infinity" | "Infinity" => f64::INFINITY,
+                    "-Infinity" => f64::NEG_INFINITY,
+                    _ if ["0x", "0X", "0b", "0B", "0o", "0O"]
+                        .iter()
+                        .any(|p| text.starts_with(*p))
+                        && text.len() > 2 =>
+                    {
+                        let radix = match text.as_bytes()[1] {
+                            b'x' | b'X' => 16,
+                            b'b' | b'B' => 2,
+                            _ => 8,
+                        };
+                        radix_number(&text[2..], radix)
+                    }
+                    _ if text.contains(['i', 'I']) => f64::NAN,
+                    _ => text.parse().unwrap_or(f64::NAN),
+                }
+            }
+            Self::Object(_) => return Err(Fault::Unsupported("object coercion")),
+            _ => return Err(Fault::Internal),
+        })
+    }
+    pub(super) fn unary(&self, op: &str) -> Js<V> {
+        Ok(match op {
+            "!" => V::Bool(!self.truth()),
+            "+" => V::Number(self.number()?),
+            "-" => V::Number(-self.number()?),
+            "~" => V::Number(!int32(self.number()?) as f64),
+            "void" => V::Undefined,
+            _ => return Err(Fault::Internal),
+        })
+    }
+}
+/// For a power-of-two radix, retain the leading 53 bits plus the
+/// round bit and a sticky bit. Round only once, ties to even.
+fn radix_number(text: &str, radix: u32) -> f64 {
+    let mut bits = 0usize;
+    let mut significand = 0u64;
+    let mut round = false;
+    let mut sticky = false;
+    for digit in text.chars() {
+        let Some(digit) = digit.to_digit(radix) else {
+            return f64::NAN;
+        };
+        for shift in (0..radix.ilog2()).rev() {
+            let bit = (digit >> shift) & 1;
+            if bits == 0 && bit == 0 {
+                continue;
+            }
+            match bits {
+                0..53 => significand = (significand << 1) | u64::from(bit),
+                53 => round = bit != 0,
+                _ => sticky |= bit != 0,
+            }
+            bits += 1;
+        }
+    }
+    if bits <= 53 {
+        return significand as f64;
+    }
+    if bits > 1024 {
+        return f64::INFINITY;
+    }
+    if round && (sticky || significand & 1 != 0) {
+        significand += 1
+    }
+    (significand as f64) * 2.0_f64.powi((bits - 53) as i32)
+}
+
+fn int32(n: f64) -> i32 {
+    (n.trunc() % 4294967296.0) as i64 as i32
+}
+
+impl Runtime {
+    pub(super) fn concat(&mut self, a: &V, b: &V) -> Js<V> {
+        let mut result = Vec::new();
+        for value in [a, b] {
+            if let V::String(units) = value {
+                self.charge_text(units.len())?;
+                result.extend_from_slice(units);
+            } else if matches!(value, V::Object(_)) {
+                return Err(Fault::Unsupported("object coercion"));
+            } else {
+                let text = value.display();
+                self.charge_text(text.len())?;
+                result.extend(text.encode_utf16());
+            }
+        }
+        Ok(V::String(result.into()))
+    }
+    pub(super) fn binary(&mut self, op: &str, a: &V, b: &V) -> Js<V> {
+        if matches!(op, "===" | "!==") {
+            return Ok(V::Bool((a == b) == (op == "===")));
+        }
+        if matches!(op, "==" | "!=") {
+            let equal = if a.nullish() || b.nullish() {
+                a.nullish() && b.nullish()
+            } else if std::mem::discriminant(a) == std::mem::discriminant(b) {
+                a == b
+            } else {
+                a.number()? == b.number()?
+            };
+            return Ok(V::Bool(equal == (op == "==")));
+        }
+        if op == "+" && (matches!(a, V::String(_)) || matches!(b, V::String(_))) {
+            return self.concat(a, b);
+        }
+        if let (V::String(x), V::String(y)) = (a, b) {
+            match op {
+                "<" => return Ok(V::Bool(x < y)),
+                ">" => return Ok(V::Bool(x > y)),
+                "<=" => return Ok(V::Bool(x <= y)),
+                ">=" => return Ok(V::Bool(x >= y)),
+                _ => {}
+            }
+        }
+        let (x, y) = (a.number()?, b.number()?);
+        let (i, j) = (int32(x), int32(y));
+        Ok(V::Number(match op {
+            "+" => x + y,
+            "-" => x - y,
+            "*" => x * y,
+            "/" => x / y,
+            "%" => x % y,
+            "**" if x.abs() == 1.0 && y.is_infinite() => f64::NAN,
+            "**" => x.powf(y),
+            "&" => (i & j) as f64,
+            "|" => (i | j) as f64,
+            "^" => (i ^ j) as f64,
+            "<<" => (i << (j & 31)) as f64,
+            ">>" => (i >> (j & 31)) as f64,
+            ">>>" => ((i as u32) >> (j & 31)) as f64,
+            "<" => return Ok(V::Bool(x < y)),
+            ">" => return Ok(V::Bool(x > y)),
+            "<=" => return Ok(V::Bool(x <= y)),
+            ">=" => return Ok(V::Bool(x >= y)),
+            _ => return Err(Fault::Unsupported("object operator")),
+        }))
+    }
+    pub(super) fn literal(&mut self, c: &Constant) -> Js<V> {
+        Ok(match c {
+            Constant::Undefined => V::Undefined,
+            Constant::Empty => V::Empty,
+            Constant::Null => V::Null,
+            Constant::Boolean(b) => V::Bool(*b),
+            Constant::Number(n) => V::Number(*n),
+            Constant::Property(s) | Constant::Label(s) => {
+                self.charge_text(s.len())?;
+                V::text(s)
+            }
+            Constant::String(units) | Constant::Template(units) => {
+                self.charge_text(units.len())?;
+                let raw = if matches!(c, Constant::String(_)) {
+                    &units[1..units.len() - 1]
+                } else {
+                    units.as_slice()
+                };
+                V::String(decode(raw)?.into())
+            }
+            _ => return Err(Fault::Unsupported("literal type")),
+        })
+    }
+}
+
+fn decode(raw: &[u16]) -> Js<Vec<u16>> {
+    let mut units = raw.iter().copied().peekable();
+    let mut out = Vec::with_capacity(raw.len());
+    while let Some(c) = units.next() {
+        if c != 92 {
+            if c == 13 {
+                units.next_if_eq(&10);
+                out.push(10);
+            } else {
+                out.push(c);
+            }
+            continue;
+        }
+        let escaped = units.next().ok_or(Fault::Internal)?;
+        match escaped {
+            10 | 0x2028 | 0x2029 => {}
+            13 => {
+                units.next_if_eq(&10);
+            }
+            98 => out.push(8),
+            102 => out.push(12),
+            110 => out.push(10),
+            114 => out.push(13),
+            116 => out.push(9),
+            118 => out.push(11),
+            48..=55 => {
+                let mut n = escaped - 48;
+                for _ in 0..if n < 4 { 2 } else { 1 } {
+                    if let Some(d) = units.next_if(|c| (48..=55).contains(c)) {
+                        n = n * 8 + d - 48;
+                    } else {
+                        break;
+                    }
+                }
+                out.push(n);
+            }
+            120 | 117 => {
+                let braced = escaped == 117 && units.next_if_eq(&123).is_some();
+                let mut n = 0u32;
+                let count = if braced {
+                    raw.len()
+                } else if escaped == 120 {
+                    2
+                } else {
+                    4
+                };
+                for _ in 0..count {
+                    let digit = units.next().ok_or(Fault::Internal)?;
+                    if digit == 125 && braced {
+                        break;
+                    }
+                    let d = char::from_u32(digit as u32)
+                        .and_then(|c| c.to_digit(16))
+                        .ok_or(Fault::Internal)?;
+                    n = n
+                        .checked_mul(16)
+                        .and_then(|n| n.checked_add(d))
+                        .ok_or(Fault::Internal)?;
+                }
+                if n <= 0xffff {
+                    out.push(n as u16);
+                } else {
+                    out.extend_from_slice(
+                        char::from_u32(n)
+                            .ok_or(Fault::Internal)?
+                            .encode_utf16(&mut [0; 2]),
+                    );
+                }
+            }
+            _ => out.push(escaped),
+        }
+    }
+    Ok(out)
+}

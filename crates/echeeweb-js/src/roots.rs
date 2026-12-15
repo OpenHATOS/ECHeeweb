@@ -76,6 +76,10 @@ impl<T> Slots<T> {
         }
     }
 
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.slots.iter().filter_map(|s| s.value.as_ref())
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.live
     }

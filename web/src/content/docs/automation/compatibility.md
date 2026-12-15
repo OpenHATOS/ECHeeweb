@@ -564,6 +564,82 @@ Run the unit tests for valid and invalid code with this command.
 cargo test --locked -p echeeweb-js boacam::
 ```
 
+### Check the Boacam interpreter
+
+The experimental Rust interpreter runs classic scripts in a separate realm.
+The browser continues to use Boa.
+To run the semantic tests, use the same Test262 checkout as for the frontend.
+Specify a new report file.
+
+```sh
+cargo test --locked -p echeeweb-js boacam::runtime
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_RUNTIME_REPORT="$PWD/interpreter.tsv" \
+  cargo test --locked -p xtask boacam_interpreter -- --ignored --nocapture
+```
+
+The Rust tests compare script results with expected values and Boa.
+They also check callbacks, cancellation, resource limits and the lifetime of handles.
+The baseline workflow saves a separate `interpreter.tsv` file.
+The list in `xtask/src/compat_run/interpreter.rs` selects 25 synchronous scripts.
+Each run uses a new realm with the original `sta.js` and `assert.js` files.
+Each script runs in strict and non-strict mode with normal and stress collection.
+The report gives the revision, result, path, modes, step count and collection count.
+Any harness error, unsupported operation or uncaught exception fails this check.
+These 100 runs cover part of the language. They give no evidence of browser compatibility.
+
+To use the interpreter from Rust, create a runtime before you create the realm.
+
+```rust
+use echeeweb_js::boacam::runtime::{Limits, Response, Runtime};
+
+let mut runtime = Runtime::new(Limits::default()).unwrap();
+let monitor = runtime.monitor();
+let stop = runtime.cancellation();
+runtime.register("keep", |callback| {
+    callback.collect();
+    Response::Argument(0)
+}).unwrap();
+let mut realm = runtime.into_realm();
+let handle = realm.evaluate_rooted("keep({answer: 42})").unwrap();
+assert_eq!(realm.rooted_count(), 1);
+drop(handle);
+assert!(monitor.stats().collections > 0);
+stop.cancel();
+```
+
+The collector traces the active frames, environments, callback arguments and live handles.
+Use `Response::Argument` or `Response::Throw` to preserve the identity of an argument.
+A snapshot of an object does not keep the object alive.
+A snapshot does not use a root slot in Boacam.
+If the root table is full, Boacam rejects a request for a handle before the script starts.
+A host callback cannot start another script on the same thread, even with a different backend.
+The collector runs after each script and at heap thresholds.
+Set `Limits::stress_gc` to collect before each interpreter step.
+
+| Resource | Default limit |
+| --- | --- |
+| Script size through the realm | 128 KiB |
+| Steps per realm | 1,000,000 |
+| Nested script calls | 64 |
+| Active block frames | 2,048 |
+| Operand values | 65,536 |
+| Iterations per loop | 10,000 |
+| Live heap cells | 16,384 |
+| Root handles | 4,096 |
+| Text units per realm | 4,194,304 |
+| Binding and property slots per realm | 131,072 |
+| Time per script | 10 seconds |
+
+The interpreter checks cancellation and time between steps and after a host callback.
+A callback must return promptly. A callback can use `cancelled()` to check for a stop request.
+Cancellation remains in effect for that realm. A script cannot catch a limit error.
+These limits do not set a memory limit for the browser process.
+
+The interpreter supports ordinary parameters, closures, data properties, loops and exception handlers.
+The object model and built-ins are incomplete.
+For example, destructuring, classes, BigInt, regular expressions, async calls and modules are unavailable.
+The interpreter does not send unsupported scripts to Boa.
+
 ### Check a local d8 build
 
 Use the V8 and depot_tools revisions in `xtask/compat/pins.toml` on x86-64 Linux.
