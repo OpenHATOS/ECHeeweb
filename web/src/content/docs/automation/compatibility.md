@@ -348,6 +348,21 @@ Set the repository variable `BOACAM_LIVE_ENABLED` to `true` to permit runs on th
 The workflow keeps only the redacted report and images for five days.
 It does not run on pull requests.
 
+### Check the contents link on loopback
+
+Use this test to isolate the Wikipedia contents step without a public request.
+
+```sh
+xvfb-run -a -s "-screen 0 1600x1100x24" \
+  python xtask/compat/browser/fragment.py --binary target/debug/echeeweb
+```
+
+The test clicks a link to a heading below the viewport in both modes.
+It checks for scroll movement, a visible heading and the URL fragment `#History`.
+The preview scrolls to the heading but does not report the fragment.
+The command returns a nonzero exit code for this difference.
+See [issue #93](https://github.com/OpenHATOS/ECHeeweb/issues/93).
+
 ## Offline checks and reference pins
 
 `xtask/compat/pins.toml` pins the release references and corpus revisions.
