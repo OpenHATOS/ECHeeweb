@@ -46,6 +46,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("String", "String.prototype", 1),
     ("RegExp", "RegExp.prototype", 2),
     ("Date", "Date.prototype", 7),
+    ("ShadowRealm", "ShadowRealm.prototype", 0),
     ("DisposableStack", "DisposableStack.prototype", 0),
     ("Number", "Number.prototype", 1),
     ("Boolean", "Boolean.prototype", 1),
@@ -682,6 +683,8 @@ const METHODS: &[(&str, usize)] = &[
     ("MapIterator.prototype.next", 0),
     ("SetIterator.prototype.next", 0),
     ("StringIterator.prototype.next", 0),
+    ("ShadowRealm.prototype.evaluate", 1),
+    ("ShadowRealm.prototype.importValue", 2),
     ("DisposableStack.prototype.adopt", 2),
     ("DisposableStack.prototype.defer", 1),
     ("DisposableStack.prototype.dispose", 0),
@@ -1160,6 +1163,7 @@ impl Runtime {
             "Temporal.PlainDateTime.prototype",
             "Temporal.ZonedDateTime.prototype",
             "Temporal.Instant.prototype",
+            "ShadowRealm.prototype",
             "DisposableStack.prototype",
             "ArrayBuffer.prototype",
             "SharedArrayBuffer.prototype",
@@ -1447,6 +1451,9 @@ impl Runtime {
         }
         if id == "AsyncIterator.prototype.identity" {
             return Ok(this);
+        }
+        if id.starts_with("ShadowRealm") {
+            return self.shadow_builtin(id, this, args, new_target);
         }
         if id == "Test262.createRealm" {
             return self.create_test_realm();

@@ -610,7 +610,7 @@ The reports do not identify the engine commit. Do not combine artifacts from dif
 
 Use `coverage.tsv` to compare runtime checks, parse-only checks and missing scripts by directory.
 Each script counts once, even if several reports include it.
-The audit excludes `_FIXTURE.js` files that supply input modules for other tests. The audit excludes direct Rust tests of Unicode tables.
+The audit excludes direct Rust tests of Unicode tables and `_FIXTURE.js` files that supply input modules for other tests.
 Use `missing.txt` for the list of scripts without a report.
 A missing script can require an unavailable host feature. The audit gives no approval for a difference.
 
@@ -636,6 +636,24 @@ The `realms.tsv` report covers 161 built-in scripts in 642 checks.
 The `realms-intl.tsv` report covers 11 locale scripts in 44 checks.
 These reports exclude `ShadowRealm`, promises, asynchronous disposal and `Array.fromAsync`.
 One more script calls `next()` on an async generator. It needs promise jobs.
+
+### Check ShadowRealm
+
+In the experimental interpreter, `new ShadowRealm()` creates a separate global environment.
+Use `evaluate(source)` to run a string in that environment.
+Primitive values can cross the boundary. Each function gets a new wrapper in the destination realm.
+The wrapper does not copy custom properties. Other objects cause a `TypeError`.
+Invalid syntax causes a `SyntaxError` in the caller. An exception from the inner script causes a `TypeError`.
+The runtime still stops at a resource limit. Do not use this feature for process isolation.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_SHADOW_REPORT="$PWD/shadow.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_shadow_realm -- --ignored --nocapture
+```
+
+The intrinsics job checks 58 of 64 scripts in 232 runs.
+Two more scripts call async functions. Four scripts need module imports and promise jobs.
+The interpreter checks the receiver and arguments of `importValue()`. It reports a valid import request as unsupported.
 
 ### Check the Boacam built-ins with Test262
 
@@ -1419,6 +1437,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Object.prototype.__proto__`, `Function.prototype` | `immutable_root_and_function_metadata`, `prototypes.tsv` | Prototype changes, restricted accessors and property order |
 | `Function.prototype.toString` | `function_source_spans_and_initial_names`, `function-source.tsv` | Original source, callable proxies and native functions |
 | `RegExp.escape`, `Math.sumPrecise` | `regexp_escape_preserves_utf16`, `exact_sum_rounds_after_cancellation`, `builtins.tsv` | Lone surrogates, syntax characters, cancellation, signed zero and iterator closure |
+| Calls between realms | `realms.tsv`, `realms-intl.tsv`, `cross_realm_globals_callbacks_and_errors_survive_collection` | Prototype selection, symbols, callbacks, error objects and global names |
+| `ShadowRealm` | `shadow.tsv`, `shadow_realm_keeps_globals_and_callers_private`, `shadow_realm_cannot_catch_resource_limits` | Function wrappers, object rejection, caller privacy and shared limits |
 | `eval` | `eval_realm_strictness_and_bindings`, `eval.tsv`, `eval-code.tsv` | Direct calls, indirect calls, strict mode and declaration conflicts |
 | Numeric parsers and URI functions | `numeric_prefix_parsers`, `uri_utf8_and_reserved_characters`, `numeric.tsv`, `uri.tsv` | Prefixes, radix conversion, UTF-8 and reserved characters |
 | `Function.prototype.bind` | `bound_calls_and_construction` | Receiver, arguments, name, length, construction and `new.target` |

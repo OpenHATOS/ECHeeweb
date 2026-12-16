@@ -31,8 +31,7 @@ impl Runtime {
     fn error_stack(&mut self) -> Js<Rc<[u16]>> {
         use std::fmt::Write;
         let mut stack = String::new();
-        for frame in self
-            .frames
+        for frame in self.frames[self.visible_from..]
             .iter()
             .rev()
             .filter(|frame| {

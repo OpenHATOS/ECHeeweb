@@ -44,6 +44,8 @@ impl Runtime {
         if caller == id {
             return call(self);
         }
+        // The caller remains live for GC but its frames are private to it.
+        let previous = std::mem::replace(&mut self.visible_from, self.frames.len());
         self.switch_realm(id);
         // Materialize errors before restoring the caller's error constructors.
         let result = match call(self) {
@@ -54,6 +56,7 @@ impl Runtime {
             result => result,
         };
         self.switch_realm(caller);
+        self.visible_from = previous;
         result
     }
 
@@ -130,11 +133,104 @@ impl Runtime {
         let text = self.units(source)?;
         self.charge_text(text.len())?;
         let input = Source::from_utf16(&text).map_err(|_| Fault::Limit("realm source"))?;
-        let unit = compile(&input, Goal::Script).map_err(|e| match e {
+        self.interpret(Rc::new(Self::compile_realm(&input)?))
+    }
+
+    fn compile_realm(input: &Source) -> Js<Bytecode> {
+        compile(input, Goal::Script).map_err(|e| match e {
             Error::Syntax { .. } => Fault::Native(NativeError::Syntax, "Invalid script"),
             Error::Limit { resource, .. } => Fault::Limit(resource),
             _ => Fault::Internal,
-        })?;
-        self.interpret(Rc::new(unit))
+        })
+    }
+}
+
+fn invalid() -> Fault {
+    Fault::Native(NativeError::Type, "Invalid ShadowRealm operation")
+}
+
+// Never expose a thrown value from the other side of the boundary.
+// VM failures and resource limits remain uncatchable.
+fn boundary(error: Fault) -> Fault {
+    match error {
+        Fault::Throw(_) | Fault::Native(..) => invalid(),
+        other => other,
+    }
+}
+
+impl Runtime {
+    pub(super) fn shadow_builtin(
+        &mut self,
+        id: &str,
+        this: V,
+        args: &[V],
+        new: Option<Key>,
+    ) -> Js<V> {
+        if id == "ShadowRealm" {
+            let proto = self.constructor_prototype(new.ok_or_else(invalid)?, id)?;
+            self.temporary.push(proto);
+            let inner = self.new_realm(1)?;
+            let obj = JsObject::new(Some(proto), ObjectKind::ShadowRealm(inner));
+            return self.alloc(Cell::Object(obj)).map(V::Object);
+        }
+        let ObjectKind::ShadowRealm(inner) = self.object(this.key()?)?.kind else {
+            return Err(invalid());
+        };
+        let input = builtin::arg(args, 0);
+        if id == "ShadowRealm.prototype.importValue" {
+            self.units(input)?;
+            if !matches!(args.get(1), Some(V::String(_))) {
+                return Err(invalid());
+            }
+            return Err(Fault::Unsupported("ShadowRealm module import"));
+        }
+        let V::String(text) = input else {
+            return Err(invalid());
+        };
+        self.charge_text(text.len())?;
+        // Syntax errors belong to the caller. An exception after parsing,
+        // including an explicit SyntaxError, crosses as a TypeError.
+        let source = Source::from_utf16(&text).map_err(|_| Fault::Limit("realm source"))?;
+        let unit = Self::compile_realm(&source)?;
+        let result = self
+            .in_realm(inner, |rt| rt.run_eval_unit(unit, 0, None))
+            .map_err(boundary)?;
+        self.wrap_value(result)
+    }
+
+    fn wrap_value(&mut self, value: V) -> Js<V> {
+        let target = match value {
+            V::Object(k) if self.callable(&value) => k,
+            V::Undefined
+            | V::Null
+            | V::Bool(_)
+            | V::Number(_)
+            | V::Big(_)
+            | V::String(_)
+            | V::Symbol(_) => return Ok(value),
+            _ => return Err(invalid()),
+        };
+        let proto = self.intrinsic("Function.prototype")?;
+        let obj = JsObject::new(Some(proto), ObjectKind::WrappedFunction(target));
+        let wrapper = self.alloc(Cell::Object(obj))?;
+        self.copy_function_metadata(wrapper, target, None)
+            .map_err(boundary)?;
+        Ok(V::Object(wrapper))
+    }
+
+    pub(super) fn call_wrapped(&mut self, target: Key, receiver: V, args: &[V]) -> Js<V> {
+        let inner = self.function_realm(target).map_err(boundary)?;
+        let result = self
+            .in_realm(inner, |rt| {
+                let args = args
+                    .iter()
+                    .cloned()
+                    .map(|v| rt.wrap_value(v))
+                    .collect::<Js<Vec<_>>>()?;
+                let this = rt.wrap_value(receiver)?;
+                rt.invoke(V::Object(target), this, &args, false)
+            })
+            .map_err(boundary)?;
+        self.wrap_value(result)
     }
 }

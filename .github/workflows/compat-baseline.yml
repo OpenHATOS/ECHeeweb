@@ -218,11 +218,14 @@ jobs:
       - name: Check cross-realm built-ins and locale objects
         if: matrix.suite == 'intrinsics'
         env:
+          BOACAM_SHADOW_REPORT: ${{ runner.temp }}/boacam-reports/shadow.tsv
           BOACAM_REALM_REPORT: ${{ runner.temp }}/boacam-reports/realms.tsv
           BOACAM_REALM_INTL_REPORT: ${{ runner.temp }}/boacam-reports/realms-intl.tsv
         run: |
           mkdir -p "$RUNNER_TEMP/boacam-reports"
           cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_cross_realm -- --ignored --nocapture --test-threads=1
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_shadow_realm -- --ignored --nocapture
+          test -s "$BOACAM_SHADOW_REPORT"
           test -s "$BOACAM_REALM_REPORT"
           test -s "$BOACAM_REALM_INTL_REPORT"
 

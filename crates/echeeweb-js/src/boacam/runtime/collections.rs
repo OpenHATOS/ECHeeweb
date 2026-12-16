@@ -146,7 +146,7 @@ impl Trace for Kind {
                 iter.trace(visit);
                 next.trace(visit);
             }
-            Kind::Revoker(Some(proxy)) => visit(*proxy),
+            Kind::WrappedFunction(target) | Kind::Revoker(Some(target)) => visit(*target),
             Kind::Collection(t) if !t.weak => {
                 for (key, value) in t.rows.iter().flatten() {
                     key.trace(visit);

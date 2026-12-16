@@ -3548,6 +3548,44 @@ fn boacam_function_objects() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_shadow_realm() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/ShadowRealm",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|name| name.strip_prefix("test/built-ins/"))
+        .filter(|name| name.ends_with(".js") && !name.ends_with("_FIXTURE.js"))
+        // Two identity tests call async functions (#90). The other four
+        // tests require module imports and promise jobs (#90 and #91).
+        .filter(|name| {
+            !matches!(
+                name.rsplit('/').next(),
+                Some(
+                    "wrapped-function-from-return-values-share-no-identity.js"
+                        | "wrapped-functions-share-no-properties-extended.js"
+                        | "import-value.js"
+                        | "throws-if-import-value-does-not-exist.js"
+                        | "throws-typeerror-import-syntax-error.js"
+                        | "throws-typeerror-import-throws.js"
+                )
+            )
+        })
+        .collect();
+    assert_eq!(cases.len(), 58);
+    run_suite("built-ins", &cases, "BOACAM_SHADOW_REPORT", 232)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_cross_realm() -> Result<(), String> {
     realm_suite("built-ins", 161, "BOACAM_REALM_REPORT", 642)
 }
@@ -4057,7 +4095,7 @@ fn run_suite(
     // order even when a later script finishes first.
     let cross_realm = matches!(
         report_var,
-        "BOACAM_REALM_REPORT" | "BOACAM_REALM_INTL_REPORT"
+        "BOACAM_REALM_REPORT" | "BOACAM_REALM_INTL_REPORT" | "BOACAM_SHADOW_REPORT"
     );
     let parallel = cross_realm
         || matches!(

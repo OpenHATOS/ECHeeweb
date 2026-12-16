@@ -69,7 +69,17 @@ impl Runtime {
                 (Err(error), _) => return Err(fault(error)),
             }
         };
+        self.run_eval_unit(unit, body, caller)
+    }
+
+    pub(super) fn run_eval_unit(
+        &mut self,
+        unit: Bytecode,
+        body: u32,
+        caller: Option<&Frame>,
+    ) -> Js<V> {
         self.interrupt()?;
+        let parent = caller.map_or(self.lexical, |f| f.env);
         let env = self.extend(parent)?;
         self.temporary.push(env);
         let mut entry = Frame::new(

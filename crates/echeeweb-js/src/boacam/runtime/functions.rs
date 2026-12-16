@@ -324,7 +324,7 @@ impl Runtime {
             return Err(Fault::Native(NativeError::Type, "Restricted caller"));
         }
         let mut active = false;
-        for frame in self.frames.iter().rev() {
+        for frame in self.frames[self.visible_from..].iter().rev() {
             if frame.eval_code || frame.id == 0 {
                 break;
             }
@@ -821,6 +821,10 @@ impl Runtime {
                 ..
             })) if !construct => self.compare_strings(state.clone(), args),
             Some(Cell::Object(JsObject {
+                kind: ObjectKind::WrappedFunction(target),
+                ..
+            })) if !construct => self.call_wrapped(*target, receiver, args),
+            Some(Cell::Object(JsObject {
                 kind: ObjectKind::Revoker(_),
                 ..
             })) if !construct => self.revoke(key),
@@ -1175,21 +1179,33 @@ impl Runtime {
             constructor,
         };
         let key = self.alloc(Cell::Object(JsObject::new(proto, kind)))?;
+        self.copy_function_metadata(key, target, Some(arguments.len()))?;
+        Ok(V::Object(key))
+    }
+
+    pub(super) fn copy_function_metadata(
+        &mut self,
+        key: Key,
+        target: Key,
+        bound: Option<usize>,
+    ) -> Js<()> {
         let length = if self.own(target, "length")?.is_some()
             && let V::Number(n) = self.get(target, "length")?
         {
-            (n.trunc() - arguments.len() as f64).max(0.)
+            (n.trunc() - bound.unwrap_or_default() as f64).max(0.)
         } else {
             0.
         };
         let name = self.get(target, "name")?;
-        let name = if matches!(name, V::String(_)) {
-            self.concat(&V::text("bound "), &name)?
+        let mut name = if matches!(name, V::String(_)) {
+            name
         } else {
-            V::text("bound ")
+            V::text("")
         };
-        self.function_metadata(key, length, name)?;
-        Ok(V::Object(key))
+        if bound.is_some() {
+            name = self.concat(&V::text("bound "), &name)?;
+        }
+        self.function_metadata(key, length, name)
     }
 }
 

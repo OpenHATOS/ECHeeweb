@@ -3768,3 +3768,62 @@ fn cross_realm_host_is_opt_in_and_charges_the_agent() {
     );
     assert_eq!(r.evaluate_script("({ok: true}).ok").unwrap(), Boolean(true));
 }
+
+#[test]
+fn shadow_realm_keeps_globals_and_callers_private() {
+    for stress in [false, true] {
+        let mut r = runtime(stress).into_realm();
+        r.evaluate_script(
+            r#"
+            let isolated = new ShadowRealm();
+            let callback = isolated.evaluate(`
+                globalThis.count = 40;
+                function check(fn) { return check.caller === null && fn(++count); }
+                check
+            `);
+            function outer() { return callback(function add(n) {
+                return add.caller === null && n + 1;
+            }); }
+        "#,
+        )
+        .unwrap();
+        assert_eq!(r.evaluate_script("outer()").unwrap(), Number(42.));
+        assert_eq!(
+            r.evaluate_script(
+                r#"
+            isolated.evaluate("count") === 41 && typeof count === "undefined" &&
+            isolated.evaluate("typeof $262") === "undefined" &&
+            isolated.evaluate("Symbol.for('shared')") === Symbol.for("shared")
+        "#
+            )
+            .unwrap(),
+            Boolean(true)
+        );
+        for src in ["throw new SyntaxError()", "throw 42", "globalThis", "({})"] {
+            let script = format!(
+                "try {{ isolated.evaluate('{src}') }} catch (e) {{ e instanceof TypeError }}"
+            );
+            assert_eq!(r.evaluate_script(&script).unwrap(), Boolean(true));
+        }
+        assert_eq!(
+            r.evaluate_script(
+                r#"
+            let pair = isolated.evaluate("function f(){return 7} f.x=3; () => f");
+            let a = pair(), b = pair();
+            a !== b && a() === 7 && a.x === undefined && !(a.hasOwnProperty("prototype"))
+        "#
+            )
+            .unwrap(),
+            Boolean(true)
+        );
+    }
+}
+
+#[test]
+fn shadow_realm_cannot_catch_resource_limits() {
+    let mut r = runtime(false).into_realm();
+    let e = r
+        .evaluate_script("try {new ShadowRealm().evaluate('while(true){}')} catch(e){42}")
+        .unwrap_err();
+    assert_eq!(e.kind(), ExceptionKind::Limit);
+}
