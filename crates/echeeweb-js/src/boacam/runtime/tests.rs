@@ -2749,3 +2749,28 @@ fn display_names_localization_and_fallback() {
         }
     }
 }
+
+#[test]
+fn localized_dates_preserve_offsets_fields_and_range_sources() {
+    for stress in [false, true] {
+        for source in [
+            "let d=new Intl.DateTimeFormat('en',{timeZone:'aMERica/New_York',hour:'numeric',minute:'numeric',hourCycle:'h23'});let f=d.format; f===d.format && f(Date.UTC(2024,2,10,6,59))==='01:59' && f(Date.UTC(2024,2,10,7))==='03:00'",
+            "let d=new Intl.DateTimeFormat('en',{hour:'numeric',hourCycle:'h24'});d.format(0)==='24' && d.formatRangeToParts(0,3600000).some(p=>p.type==='hour'&&p.value==='01'&&p.source==='endRange')",
+            "let d=new Intl.DateTimeFormat('en',{year:'numeric',month:'short',day:'numeric'});let parts=d.formatRangeToParts(0,86400000);parts.map(p=>p.value).join('')===d.formatRange(0,86400000)&&parts.filter(p=>p.type==='day').map(p=>p.source).join()==='startRange,endRange'&&parts.filter(p=>p.type==='year').every(p=>p.source==='shared')",
+            "new Date(0).toLocaleDateString('en-US',{timeZone:'-0330'})==='12/31/1969'",
+            "let d=new Intl.DateTimeFormat('en',{month:'narrow'});d.format(0)==='J'",
+            "let d=new Intl.DateTimeFormat('en',{dayPeriod:'long'});d.format(43200000)==='noon'&&d.format(43201000)==='in the afternoon'",
+            "let d=new Intl.DateTimeFormat('en',{year:'numeric',timeZone:'+23:59'});d.format(8640000000000000).includes('275760')",
+            "let d=new Intl.DateTimeFormat('en',{calendar:'islamicc'});d.resolvedOptions().calendar==='islamic-civil'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

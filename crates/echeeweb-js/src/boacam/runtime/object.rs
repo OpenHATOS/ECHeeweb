@@ -20,6 +20,8 @@ pub(super) enum Kind {
     DisplayNames(Rc<intl::DisplayNames>),
     ListFormat(Rc<intl::ListFormat>),
     PluralRules(Rc<intl::PluralState>),
+    DateTimeFormat(Rc<intl::DateTimeFormat>, Option<Key>),
+    FormatDate(Rc<intl::DateTimeFormat>),
     NumberFormat(Rc<intl::NumberFormat>, Option<Key>),
     FormatNumber(Rc<intl::NumberFormat>),
     RawJson(Rc<[u16]>),
@@ -259,7 +261,7 @@ impl Runtime {
         Ok(V::Object(k))
     }
     pub(super) fn callable(&self, value: &V) -> bool {
-        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::Compare(_)|Kind::FormatNumber(_)|Kind::Bound{..}|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
+        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::Compare(_)|Kind::FormatDate(_)|Kind::FormatNumber(_)|Kind::Bound{..}|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
     }
     fn property_owner(&mut self, k: Key, name: &str) -> Js<Option<Key>> {
         let mut cursor = Some(k);

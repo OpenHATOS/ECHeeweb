@@ -119,9 +119,9 @@ impl Trace for Kind {
                     visit(*env)
                 }
             }
-            Kind::Collator(_, Some(compare)) | Kind::NumberFormat(_, Some(compare)) => {
-                visit(*compare)
-            }
+            Kind::Collator(_, Some(compare))
+            | Kind::NumberFormat(_, Some(compare))
+            | Kind::DateTimeFormat(_, Some(compare)) => visit(*compare),
             Kind::Matches(Some(iter)) => visit(iter.matcher),
             Kind::Bound {
                 target,

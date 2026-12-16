@@ -15,6 +15,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
         0,
     ),
     ("Intl.PluralRules", "Intl.PluralRules.prototype", 0),
+    ("Intl.DateTimeFormat", "Intl.DateTimeFormat.prototype", 0),
     ("Intl.NumberFormat", "Intl.NumberFormat.prototype", 0),
     ("Intl.Locale", "Intl.Locale.prototype", 1),
     ("String", "String.prototype", 1),
@@ -83,11 +84,17 @@ const METHODS: &[(&str, usize)] = &[
     ("Intl.PluralRules.prototype.selectRange", 2),
     ("Intl.PluralRules.prototype.resolvedOptions", 0),
     ("Intl.PluralRules.supportedLocalesOf", 1),
+    ("Intl.DateTimeFormat.prototype.format", 0),
     ("Intl.NumberFormat.prototype.format", 0),
+    ("Intl.DateTimeFormat.prototype.formatToParts", 1),
     ("Intl.NumberFormat.prototype.formatToParts", 1),
+    ("Intl.DateTimeFormat.prototype.formatRange", 2),
     ("Intl.NumberFormat.prototype.formatRange", 2),
+    ("Intl.DateTimeFormat.prototype.formatRangeToParts", 2),
     ("Intl.NumberFormat.prototype.formatRangeToParts", 2),
+    ("Intl.DateTimeFormat.prototype.resolvedOptions", 0),
     ("Intl.NumberFormat.prototype.resolvedOptions", 0),
+    ("Intl.DateTimeFormat.supportedLocalesOf", 1),
     ("Intl.NumberFormat.supportedLocalesOf", 1),
     ("Number.prototype.toLocaleString", 0),
     ("BigInt.prototype.toLocaleString", 0),
@@ -176,6 +183,9 @@ const METHODS: &[(&str, usize)] = &[
     ("Date.now", 0),
     ("Date.UTC", 7),
     ("Date.parse", 1),
+    ("Date.prototype.toLocaleString", 0),
+    ("Date.prototype.toLocaleDateString", 0),
+    ("Date.prototype.toLocaleTimeString", 0),
     ("Date.prototype.getTime", 0),
     ("Date.prototype.valueOf", 0),
     ("Date.prototype.toISOString", 0),
@@ -654,6 +664,7 @@ impl Runtime {
             let target = self.intrinsic(base)?;
             let getter = matches!(name, "size" | "description")
                 || id == "Intl.Collator.prototype.compare"
+                || id == "Intl.DateTimeFormat.prototype.format"
                 || id == "Intl.NumberFormat.prototype.format"
                 || views::is_getter(name)
                 || base == "RegExp.prototype" && regexp::getter(name)
@@ -760,6 +771,7 @@ impl Runtime {
         if matches!(
             id,
             "Intl.Collator.supportedLocalesOf"
+                | "Intl.DateTimeFormat.supportedLocalesOf"
                 | "Intl.NumberFormat.supportedLocalesOf"
                 | "Intl.PluralRules.supportedLocalesOf"
                 | "Intl.Segmenter.supportedLocalesOf"
@@ -790,6 +802,9 @@ impl Runtime {
         }
         if id.starts_with("Intl.PluralRules") {
             return self.plural_builtin(id, this, args, new_target);
+        }
+        if id.starts_with("Intl.DateTimeFormat") || id.starts_with("Date.prototype.toLocale") {
+            return self.datetime_builtin(id, this, args, new_target);
         }
         if id.starts_with("Intl.NumberFormat")
             || matches!(

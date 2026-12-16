@@ -633,7 +633,7 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 755 scripts in both strictness modes with normal and stress collection, for 3,020 runs.
+The suite runs 949 scripts in both strictness modes with normal and stress collection, for 3,796 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
 It excludes tests that require subclasses, generators or a second realm.
@@ -641,16 +641,17 @@ The suite includes all 22 pinned scripts for `getTextInfo` and `getWeekInfo`.
 It also includes all 18 scripts for `getCalendars` and `getHourCycles` and eight of ten scripts for `getNumberingSystems`.
 The number format suite includes the other two scripts. They require `Intl.NumberFormat.supportedLocalesOf()`.
 All six time zone list scripts and all 13 collation list scripts run.
-The suite includes 62 of 65 `Intl.Collator` scripts and all ten `String.prototype.localeCompare` scripts.
+The suite includes 173 of 246 `Intl.DateTimeFormat` scripts, 12 `Date` scripts and the fallback symbol description.
+The other date format scripts require Temporal, a helper for Temporal, a generator, a subclass or a second realm.
+The suite includes 63 of 65 `Intl.Collator` scripts and all ten `String.prototype.localeCompare` scripts.
 Two collator scripts require a subclass or another realm.
-The third, `this-value-ignored.js`, also constructs `Intl.NumberFormat` and `Intl.DateTimeFormat`.
 The Rust tests check that a call to `Intl.Collator` ignores the receiver.
-The suite includes 22 of 25 `Intl.supportedValuesOf` scripts. Three need `DateTimeFormat`.
+The suite includes all 25 `Intl.supportedValuesOf` scripts.
 The currency name script checks all 17,576 three-letter codes. Its limits are 18 million instructions, 524,288 entries and 180 seconds.
-The suite includes 55 of 57 `Intl.DisplayNames` scripts. The other two need a second realm or `DateTimeFormat`.
+The suite includes 56 of 57 `Intl.DisplayNames` scripts. The other script needs a second realm.
 The Rust tests check invalid receivers directly.
-It includes 99 of 110 `Intl.DurationFormat` scripts. Five use a generator and four require `Temporal.Duration`.
-One needs the Temporal helper. The last checks `DateTimeFormat` before it checks the length of `DurationFormat.prototype.formatToParts`.
+It includes 100 of 110 `Intl.DurationFormat` scripts. Five use a generator and four require `Temporal.Duration`.
+One needs the Temporal helper.
 Rust tests also check positive duration parts, the length property and option order.
 The suite includes 79 of 81 `Intl.ListFormat` scripts and 78 of 80 `Intl.RelativeTimeFormat` scripts.
 For each formatter, the other two scripts require a subclass or another realm.
@@ -658,8 +659,8 @@ The suite includes 76 of 79 `Intl.Segmenter` scripts. One script needs a subclas
 Three multilingual scripts use up to six million instructions and 120 seconds per run.
 These are `containing/iswordlike.js`, `containing/word-iswordlike.js` and `segment-grapheme-iterable.js` under `Segmenter/prototype/segment`.
 The other interpreter limits stay at their defaults for these scripts.
-The suite includes 49 of 53 `Intl.PluralRules` scripts.
-The other four require subclass syntax, another realm, the Temporal helper or `Intl.DateTimeFormat`.
+The suite includes 50 of 53 `Intl.PluralRules` scripts.
+The other three require subclass syntax, another realm or the Temporal helper.
 Rust tests check constructor calls without `new` and the option read order directly.
 
 ### Check Boacam number formats with Test262
@@ -676,7 +677,7 @@ Each script runs in both strictness modes with normal and stress collection. The
 The tests cover options, locale selection, decimal, currency, unit and percent output, rounding, signs, exponents and parts.
 The selection includes 20 of 21 range tests and three tests for the optional legacy constructor behavior.
 The remaining range script uses a generator for comparisons. Rust tests check the part values, sources, prototypes and property attributes directly.
-The four other scripts require a second realm, subclass syntax, the Temporal helper or `Intl.DateTimeFormat`.
+The locale suite runs `NumberFormat/this-value-ignored.js`. The other three scripts require a second realm, subclass syntax or the Temporal helper.
 A Rust test uses a proxy to check the option read order without the Temporal helper.
 The exhaustive unit tests and the significant digit carry test use up to four million instructions each.
 The mixed rounding priority test uses up to 16 million instructions and 16 nested callbacks.
@@ -899,7 +900,18 @@ Use `Intl.supportedValuesOf('numberingSystem')` to list the 78 decimal digit set
 The other keys are `calendar`, `collation`, `currency`, `timeZone` and `unit`. Each call returns a new sorted array.
 The lists use 16 calendar identifiers, ten collations, 306 default locale currency codes and 45 simple units.
 The 445 time zone names come from the IANA country table, fixed offsets in `etcetera` and `UTC`.
-Calendar and time zone lists describe the data available to the interpreter. Date and time formatting remains incomplete.
+
+Use `new Intl.DateTimeFormat('en-US', {timeZone:'-03:30'}).format(0)` to get `12/31/1969`.
+The default time zone is UTC. For a named zone, use an identifier such as `America/New_York`.
+Jiff 1.1.1 uses the IANA 2026f data in `jiff-tzdb` 1.0.0. The interpreter does not read the system time zone.
+For dates before the Jiff time range, the interpreter uses the earliest offset.
+For later dates, it applies the zone rules for an equivalent year in the 400-year Gregorian cycle.
+ICU4X 2.4 and CLDR 49 supply calendar patterns and local names.
+Use `formatToParts` for individual fields. For a date range, use `formatRange` or `formatRangeToParts`.
+The source of a range part is `startRange`, `endRange` or `shared`.
+The same formatter supplies `Date.prototype.toLocaleString`, `toLocaleDateString` and `toLocaleTimeString`.
+The tests do not cover all combinations of calendar, field width, time zone name and range pattern.
+Temporal objects are not available.
 
 Use `new Intl.DisplayNames('fr', {type:'region'}).of('DE')` to get `Allemagne`.
 The other types are `language`, `script`, `currency`, `calendar` and `dateTimeField`.

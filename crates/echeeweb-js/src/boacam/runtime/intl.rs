@@ -5,6 +5,8 @@ use std::collections::HashSet;
 mod collator;
 pub(super) use collator::Collation;
 mod data;
+mod datetime;
+pub(super) use datetime::DateTimeFormat;
 mod display;
 pub(super) use display::DisplayNames;
 mod list;
@@ -474,25 +476,6 @@ impl Runtime {
     }
 
     pub(super) fn supported_values(&mut self, key: V) -> Js<V> {
-        // Calendar identifiers from the ECMA-402 calendar table, without aliases.
-        const CALENDARS: &[&str] = &[
-            "buddhist",
-            "chinese",
-            "coptic",
-            "dangi",
-            "ethioaa",
-            "ethiopic",
-            "gregory",
-            "hebrew",
-            "indian",
-            "islamic-civil",
-            "islamic-tbla",
-            "islamic-umalqura",
-            "iso8601",
-            "japanese",
-            "persian",
-            "roc",
-        ];
         let values = match self.text_value(key)?.display().as_str() {
             "calendar" => CALENDARS,
             "collation" => data::COLLATIONS,
@@ -516,3 +499,23 @@ impl Runtime {
         )
     }
 }
+
+// Calendar identifiers from the ECMA-402 calendar table, without aliases.
+const CALENDARS: &[&str] = &[
+    "buddhist",
+    "chinese",
+    "coptic",
+    "dangi",
+    "ethioaa",
+    "ethiopic",
+    "gregory",
+    "hebrew",
+    "indian",
+    "islamic-civil",
+    "islamic-tbla",
+    "islamic-umalqura",
+    "iso8601",
+    "japanese",
+    "persian",
+    "roc",
+];

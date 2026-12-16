@@ -20,13 +20,13 @@ const FIELDS: [&str; 7] = [
 ];
 type Parts = [f64; 7];
 
-fn now() -> f64 {
+pub(super) fn now() -> f64 {
     match SystemTime::now().duration_since(UNIX_EPOCH) {
         Ok(d) => d.as_millis() as f64,
         Err(e) => -(e.duration().as_millis() as f64),
     }
 }
-fn clip(x: f64) -> f64 {
+pub(super) fn clip(x: f64) -> f64 {
     if x.abs() <= 8.64e15 {
         x.trunc() + 0.
     } else {
@@ -55,7 +55,7 @@ fn make(parts: Parts) -> f64 {
     let start = month_start(year as i64, m.rem_euclid(12.) as usize);
     clip((start as f64 + d - 1.) * DAY as f64 + (h * 3600000. + min * 60000. + s * 1000. + ms))
 }
-fn parts(time: f64) -> Parts {
+pub(super) fn parts(time: f64) -> Parts {
     let t = time as i64;
     let days = t.div_euclid(DAY);
     let mut year = days.div_euclid(366) + 1970;

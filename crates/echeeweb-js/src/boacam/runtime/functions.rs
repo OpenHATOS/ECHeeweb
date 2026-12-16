@@ -465,6 +465,10 @@ impl Runtime {
                 ..
             })) => self.proxy_call(key, receiver, args, new_target),
             Some(Cell::Object(JsObject {
+                kind: ObjectKind::FormatDate(state),
+                ..
+            })) if !construct => self.format_date(state.clone(), builtin::arg(args, 0), false),
+            Some(Cell::Object(JsObject {
                 kind: ObjectKind::FormatNumber(state),
                 ..
             })) if !construct => self.format_number(state.clone(), builtin::arg(args, 0), false),
