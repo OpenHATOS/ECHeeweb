@@ -12,6 +12,7 @@ pub(super) enum Kind {
     Locale(Rc<str>),
     Collator(Rc<intl::Collation>, Option<Key>),
     Compare(Rc<intl::Collation>),
+    RelativeTimeFormat(Rc<intl::RelativeTime>),
     ListFormat(Rc<intl::ListFormat>),
     PluralRules(Rc<intl::PluralState>),
     NumberFormat(Rc<intl::NumberFormat>, Option<Key>),

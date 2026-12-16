@@ -182,7 +182,7 @@ impl Digits {
 }
 
 impl NumberFormat {
-    fn render(&self, value: Input) -> Js<Parts> {
+    pub(super) fn render(&self, value: Input) -> Js<Parts> {
         let [
             point,
             group,
@@ -448,14 +448,15 @@ impl Runtime {
     ) -> Js<V> {
         let primitive = self.primitive(value, "number")?;
         let list = state.render(input(primitive)?)?;
-        self.number_output(list, parts, None)
+        self.number_output(list, parts, None, None)
     }
 
-    fn number_output(
+    pub(super) fn number_output(
         &mut self,
         list: Parts,
         parts: bool,
         sources: Option<Vec<&'static str>>,
+        unit: Option<&str>,
     ) -> Js<V> {
         self.charge_text(list.iter().map(|(_, s)| s.encode_utf16().count()).sum())?;
         if !parts {
@@ -469,6 +470,11 @@ impl Runtime {
             let obj = self.plain()?;
             self.property(obj, "type".into(), V::text(kind))?;
             self.property(obj, "value".into(), V::text(&value))?;
+            if let Some(name) = unit
+                && kind != "literal"
+            {
+                self.property(obj, "unit".into(), V::text(name))?;
+            }
             if let Some(sources) = &sources {
                 let source = sources.get(index).ok_or(Fault::Internal)?;
                 self.property(obj, "source".into(), V::text(source))?;
@@ -525,7 +531,7 @@ impl Runtime {
             }
             list.extend(left);
             let sources = parts.then(|| vec!["shared"; list.len()]);
-            return self.number_output(list, parts, sources);
+            return self.number_output(list, parts, sources, None);
         }
         let (lp, ls) = affixes(&left);
         let (rp, rs) = affixes(&right);
@@ -560,6 +566,6 @@ impl Runtime {
             labels.resize(left.len() - suffix, "endRange");
             labels.resize(left.len(), "shared");
         }
-        self.number_output(left, parts, sources)
+        self.number_output(left, parts, sources, None)
     }
 }

@@ -3,6 +3,8 @@ use super::*;
 mod options;
 mod plural;
 pub(in super::super) use plural::PluralState;
+mod relative;
+pub(in super::super) use relative::RelativeTime;
 mod render;
 mod unit;
 

@@ -18,6 +18,14 @@ pub(super) fn prefix<T>(mut base: &str, lookup: impl Fn(&str) -> Option<T>) -> O
     }
 }
 
+pub(super) struct NumberLocale {
+    pub(super) base: &'static str,
+    pub(super) expanded: String,
+    locale: String,
+    system: String,
+    symbols: &'static [&'static str; 16],
+}
+
 impl Runtime {
     fn digit_value(&mut self, v: V, low: i16, high: i16, default: i16) -> Js<i16> {
         if v == V::Undefined {
@@ -137,15 +145,11 @@ impl Runtime {
     pub(super) fn number_format_options(&mut self, locales: V, input: V) -> Js<Rc<NumberFormat>> {
         let tags = self.canonical_locales(locales)?;
         let opt = self.intl_options(input)?;
-        let get = |rt: &mut Self, name: &str| match opt {
-            Some(key) => rt.get(key, name),
-            None => Ok(V::Undefined),
-        };
-        let text = |rt: &mut Self, name: &str, allowed: &[&str], default: &str| -> Js<String> {
-            Ok(rt
-                .intl_option(opt, name, allowed)?
-                .unwrap_or_else(|| default.into()))
-        };
+        let locale = self.number_locale(&tags, opt)?;
+        self.number_state(locale, opt)
+    }
+
+    pub(super) fn number_locale(&mut self, tags: &[String], opt: Option<Key>) -> Js<NumberLocale> {
         self.intl_option(opt, "localeMatcher", &["lookup", "best fit"])?;
         let nu = self.intl_option(opt, "numberingSystem", &[])?;
         if let Some(key) = &nu
@@ -200,6 +204,36 @@ impl Runtime {
             .or_else(|| symbols_for("latn"))
             .or_else(|| data::symbols("en:latn"))
             .ok_or(Fault::Internal)?;
+        Ok(NumberLocale {
+            base,
+            expanded,
+            locale,
+            system,
+            symbols,
+        })
+    }
+
+    pub(super) fn number_state(
+        &mut self,
+        resolved: NumberLocale,
+        opt: Option<Key>,
+    ) -> Js<Rc<NumberFormat>> {
+        let NumberLocale {
+            base,
+            expanded,
+            locale,
+            system,
+            symbols,
+        } = resolved;
+        let get = |rt: &mut Self, name: &str| match opt {
+            Some(key) => rt.get(key, name),
+            None => Ok(V::Undefined),
+        };
+        let text = |rt: &mut Self, name: &str, allowed: &[&str], default: &str| -> Js<String> {
+            Ok(rt
+                .intl_option(opt, name, allowed)?
+                .unwrap_or_else(|| default.into()))
+        };
         let style = text(
             self,
             "style",

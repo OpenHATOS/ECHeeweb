@@ -3,6 +3,7 @@ use super::data;
 use fixed_decimal::Decimal;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Discriminants index the six CLDR categories in relative_tables.
 pub(super) enum Category {
     Zero,
     One,

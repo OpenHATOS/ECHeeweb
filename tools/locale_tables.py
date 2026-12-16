@@ -14,6 +14,7 @@ import zipfile
 
 OUTPUT = Path(__file__).resolve().parents[1] / "crates/echeeweb-js/src/boacam/runtime/intl"
 ARCHIVES = {
+    "cldr-dates-full-49.0.0.tgz": "3e194fae3317cfceb1548a223f849407d4f97c827015c1280ddd981eca4214a6",
     "cldr-misc-full-49.0.0.tgz": "d0129e972402b1d6b32ab44c82c5a058c3f721bf61bf07b2b652c9444eba8821",
     "cldr-units-full-49.0.0.tgz": "682630b8d892ed5d7aacc072d56b4f7828a6ed919741f4d0bbac2396c39eef07",
     "core.zip": "78403d8d6fb1fed6e208bf9001bf5be00bb5abfd9f8110dae062bf49309d6a89",
@@ -407,6 +408,55 @@ def list_tables(directory):
     yield "}"
 
 
+def relative_tables(directory):
+    # Types are in the same order as the Rust relative time formatter.
+    strings = {"": 0}
+    patterns = {}
+    locales = {}
+    with archive(directory, "cldr-dates-full-49.0.0.tgz") as archive_data:
+        for member in archive_data:
+            if not member.name.endswith("/dateFields.json"):
+                continue
+            tag = member.name.split("/")[-2]
+            fields = json.load(archive_data.extractfile(member))["main"][tag]["dates"]["fields"]
+            indices = []
+            for unit in ("second", "minute", "hour", "day", "week", "month", "quarter", "year"):
+                for suffix in ("", "-short", "-narrow"):
+                    field = fields[unit + suffix]
+                    row = [field.get(f"relative-type-{n}", "") for n in range(-2, 4)]
+                    for direction in ("past", "future"):
+                        values = field["relativeTime-type-" + direction]
+                        other = values["relativeTimePattern-count-other"]
+                        for category in ("zero", "one", "two", "few", "many", "other"):
+                            row.append(values.get("relativeTimePattern-count-" + category, other))
+                    record = tuple(strings.setdefault(s, len(strings)) for s in row)
+                    indices.append(patterns.setdefault(record, len(patterns)))
+            locales.setdefault(tuple(indices), []).append(tag)
+    if max(len(patterns), len(strings)) > 65536:
+        raise ValueError("Relative time data exceeds u16")
+    yield "#[rustfmt::skip]"
+    yield "pub(super) static RELATIVE_TEXT: &[&str] = &["
+    for value in strings:
+        text = json.dumps(value, ensure_ascii=False)
+        text = "".join(f"\\u{{{ord(c):x}}}" if ord(c) > 127 and not c.isprintable() else c for c in text)
+        yield f"    {text},"
+    yield "];"
+    yield "#[rustfmt::skip]"
+    yield "pub(super) static RELATIVE_ROWS: &[[u16; 18]] = &["
+    for row in patterns:
+        yield f"    {json.dumps(row)},"
+    yield "];"
+    yield "#[rustfmt::skip]"
+    yield "pub(super) fn relative_indices(key: &str) -> Option<&'static [u16; 24]> {"
+    yield "    match key {"
+    for row, keys in sorted(locales.items()):
+        labels = " | ".join(map(json.dumps, sorted(keys)))
+        yield f"        {labels} => Some(&{json.dumps(row)}),"
+    yield "        _ => None,"
+    yield "    }"
+    yield "}"
+
+
 def generate(directory):
     with archive(directory, "cldr-core-49.0.0.tgz") as core:
         def supplemental(name):
@@ -470,6 +520,7 @@ def generate(directory):
         yield "    }"
         yield "}"
 
+    yield from relative_tables(directory)
     yield from list_tables(directory)
     yield from unit_tables(directory)
     with archive(directory, "cldr-numbers-full-49.0.0.tgz") as numbers:

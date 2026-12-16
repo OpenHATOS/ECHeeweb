@@ -2625,3 +2625,26 @@ fn list_patterns_and_iterator_close() {
         }
     }
 }
+
+#[test]
+fn relative_time_direction_digits_and_coercion() {
+    for stress in [false, true] {
+        for source in [
+            "let f=new Intl.RelativeTimeFormat('en');f.format(-0,'days')==='0 days ago'&&f.format(0,'days')==='in 0 days'",
+            "let f=new Intl.RelativeTimeFormat('en',{numeric:'auto'});f.format(-1,'day')==='yesterday'&&f.format(-1.0001,'days')==='1 day ago'",
+            "let f=new Intl.RelativeTimeFormat('en');let p=f.formatToParts(1234.5,'weeks');p.map(x=>x.value).join('')==='in 1,234.5 weeks'&&p.every(x=>x.type==='literal'?!('unit' in x):x.unit==='week')",
+            "let f=new Intl.RelativeTimeFormat('ar');let p=f.formatToParts(1,'year');p.length===1&&p[0].type==='literal'&&p[0].value==='خلال سنة واحدة'",
+            "let reads=[];new Intl.RelativeTimeFormat('en',new Proxy({},{get(t,k){reads.push(k)}}));reads.join()==='localeMatcher,numberingSystem,style,numeric'",
+            "let f=new Intl.RelativeTimeFormat('en');let order='';try{f.format({valueOf(){order+='n';return Infinity}},{toString(){order+='u';throw 42}})}catch(e){order==='nu'&&e===42}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

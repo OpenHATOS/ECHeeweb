@@ -6,6 +6,11 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
     ("Intl.Collator", "Intl.Collator.prototype", 0),
     ("Intl.ListFormat", "Intl.ListFormat.prototype", 0),
+    (
+        "Intl.RelativeTimeFormat",
+        "Intl.RelativeTimeFormat.prototype",
+        0,
+    ),
     ("Intl.PluralRules", "Intl.PluralRules.prototype", 0),
     ("Intl.NumberFormat", "Intl.NumberFormat.prototype", 0),
     ("Intl.Locale", "Intl.Locale.prototype", 1),
@@ -52,9 +57,13 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
 const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
 const METHODS: &[(&str, usize)] = &[
     ("Intl.ListFormat.prototype.format", 1),
+    ("Intl.RelativeTimeFormat.prototype.format", 2),
     ("Intl.ListFormat.prototype.formatToParts", 1),
+    ("Intl.RelativeTimeFormat.prototype.formatToParts", 2),
     ("Intl.ListFormat.prototype.resolvedOptions", 0),
+    ("Intl.RelativeTimeFormat.prototype.resolvedOptions", 0),
     ("Intl.ListFormat.supportedLocalesOf", 1),
+    ("Intl.RelativeTimeFormat.supportedLocalesOf", 1),
     ("Intl.PluralRules.prototype.select", 1),
     ("Intl.PluralRules.prototype.selectRange", 2),
     ("Intl.PluralRules.prototype.resolvedOptions", 0),
@@ -731,8 +740,12 @@ impl Runtime {
                 | "Intl.NumberFormat.supportedLocalesOf"
                 | "Intl.PluralRules.supportedLocalesOf"
                 | "Intl.ListFormat.supportedLocalesOf"
+                | "Intl.RelativeTimeFormat.supportedLocalesOf"
         ) {
             return self.supported_locales(args);
+        }
+        if id.starts_with("Intl.RelativeTimeFormat") {
+            return self.relative_builtin(id, this, args, new_target);
         }
         if id.starts_with("Intl.ListFormat") {
             return self.list_builtin(id, this, args, new_target);

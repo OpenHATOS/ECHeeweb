@@ -9,7 +9,7 @@ mod list;
 pub(super) use list::ListFormat;
 mod number;
 mod rules;
-pub(super) use number::{NumberFormat, PluralState};
+pub(super) use number::{NumberFormat, PluralState, RelativeTime};
 mod tag;
 
 impl Runtime {
