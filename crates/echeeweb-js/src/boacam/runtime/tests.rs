@@ -2600,3 +2600,28 @@ fn plural_selection_and_option_order() {
         }
     }
 }
+
+#[test]
+fn list_patterns_and_iterator_close() {
+    for stress in [false, true] {
+        for source in [
+            "let f=new Intl.ListFormat('es');f.format(['a','Ibiza'])==='a e Ibiza'&&f.format(['a','hielo'])==='a y hielo'",
+            "new Intl.ListFormat('es',{type:'disjunction'}).format(['a','8'])==='a u 8'",
+            "new Intl.ListFormat('he').format(['א','b'])==='א ו-b'",
+            "let f=new Intl.ListFormat('mi',{type:'disjunction'});f.format(['a','b'])==='a, b rānei'&&f.formatToParts(['a','b','c'])[5].value===' rānei'",
+            r"let f=new Intl.ListFormat('en');f.format(['\ud800','\udfff'])==='\ud800 and \udfff'&&f.formatToParts(['\udfff'])[0].value==='\udfff'",
+            "let reads=[];new Intl.ListFormat('en',new Proxy({},{get(t,k){reads.push(k)}}));reads.join()==='localeMatcher,type,style'",
+            "let closed=0;let iter={[Symbol.iterator](){return this},next(){return {value:1}},return(){closed++;throw 42}};try{new Intl.ListFormat().format(iter)}catch(e){closed===1&&e instanceof TypeError}",
+            "let closed=0;let iter={[Symbol.iterator](){return this},next(){throw 42},return(){closed++}};try{new Intl.ListFormat().formatToParts(iter)}catch(e){closed===0&&e===42}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

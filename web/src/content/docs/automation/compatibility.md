@@ -633,7 +633,7 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 346 scripts in both strictness modes with normal and stress collection, for 1,384 runs.
+The suite runs 425 scripts in both strictness modes with normal and stress collection, for 1,700 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
 It excludes tests that require subclasses, generators or a second realm.
@@ -645,6 +645,7 @@ The suite includes 62 of 65 `Intl.Collator` scripts and all ten `String.prototyp
 Two collator scripts require a subclass or another realm.
 The third, `this-value-ignored.js`, also constructs `Intl.NumberFormat` and `Intl.DateTimeFormat`.
 The Rust tests check that a call to `Intl.Collator` ignores the receiver.
+The suite includes 79 of 81 `Intl.ListFormat` scripts. The other two require a subclass or another realm.
 The suite includes 49 of 53 `Intl.PluralRules` scripts.
 The other four require subclass syntax, another realm, the Temporal helper or `Intl.DateTimeFormat`.
 Rust tests check constructor calls without `new` and the option read order directly.
@@ -806,6 +807,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
+| `Intl.ListFormat` | `list_patterns_and_iterator_close` | Spanish and Hebrew separators, Māori suffixes, UTF-16 strings, option order and iterator errors |
 | `Intl.PluralRules` | `plural_selection_and_option_order`, `cldr_plural_examples` | Cardinal and ordinal categories, ranges, visible digits, compact exponents and CLDR examples |
 | `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values`, `compact_notation_scales_and_carries`, `number_range_conversion_parts_and_legacy_receivers`, `localized_currency_names` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
 | `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
@@ -870,6 +872,14 @@ Use `resolvedOptions()` to inspect the locale, usage, sensitivity, punctuation, 
 ICU4X 2.4.0 supplies sort data. For German search, Boacam uses the phonebook rules that CLDR specifies.
 Other search requests use the locale sort data. The compiled ICU4X data lacks dedicated search rules.
 
+Use `new Intl.ListFormat('en').format(['a', 'b', 'c'])` to get `a, b, and c`.
+Use `formatToParts()` to separate each element from the literal text.
+The formatter accepts an iterable of strings and preserves each UTF-16 code unit.
+If an element has a different type, the formatter closes the iterator and throws a `TypeError`.
+CLDR 49 supplies long, short and narrow patterns for conjunctions, disjunctions and units.
+Boacam checks the first characters of the next word for some Spanish and Hebrew separators.
+These checks do not cover all pronunciations.
+
 Use `new Intl.PluralRules('en', {type:'ordinal'}).select(22)` to get `two`.
 The default type is `cardinal`. For example, `new Intl.PluralRules('gv').select(20)` returns `few` for Manx.
 Use `selectRange(start, end)` to choose a category for an interval.
@@ -921,12 +931,12 @@ The locale tests do not establish full `Intl` conformance.
 
 Boacam uses local CLDR 49.0.0 and IANA 2026f tables for these lists.
 To reproduce the tables, run these commands from the repository root with Python 3, npm, curl and rustfmt.
-The npm and curl commands download the data archives. The generator checks all five SHA-256 hashes.
+The npm and curl commands download the data archives. The generator checks all six SHA-256 hashes.
 It verifies prefix lookup for all 657 number data files before it writes the Rust source.
 
 ```sh
 archive_dir=$(mktemp -d)
-npm pack --ignore-scripts --pack-destination "$archive_dir" cldr-core@49.0.0 cldr-numbers-full@49.0.0 cldr-units-full@49.0.0
+npm pack --ignore-scripts --pack-destination "$archive_dir" cldr-core@49.0.0 cldr-numbers-full@49.0.0 cldr-units-full@49.0.0 cldr-misc-full@49.0.0
 curl -fSL https://unicode.org/Public/cldr/49/core.zip -o "$archive_dir/core.zip"
 curl -fSL https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz -o "$archive_dir/tzdata2026f.tar.gz"
 python3 tools/locale_tables.py "$archive_dir"

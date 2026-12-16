@@ -14,6 +14,7 @@ import zipfile
 
 OUTPUT = Path(__file__).resolve().parents[1] / "crates/echeeweb-js/src/boacam/runtime/intl"
 ARCHIVES = {
+    "cldr-misc-full-49.0.0.tgz": "d0129e972402b1d6b32ab44c82c5a058c3f721bf61bf07b2b652c9444eba8821",
     "cldr-units-full-49.0.0.tgz": "682630b8d892ed5d7aacc072d56b4f7828a6ed919741f4d0bbac2396c39eef07",
     "core.zip": "78403d8d6fb1fed6e208bf9001bf5be00bb5abfd9f8110dae062bf49309d6a89",
     "cldr-core-49.0.0.tgz": "085b1c7d83f00692505c79d575c21eea89534466eb3e70b455688851a45c87bc",
@@ -356,6 +357,56 @@ def plural_tables(supplemental):
     yield "];"
 
 
+def list_tables(directory):
+    groups = {}
+    patterns = {}
+    with archive(directory, "cldr-misc-full-49.0.0.tgz") as source:
+        for member in source:
+            if not member.name.endswith("/listPatterns.json"):
+                continue
+            tag = member.name.split("/")[-2]
+            data = json.load(source.extractfile(member))["main"][tag]["listPatterns"]
+            indices = []
+            for kind in ("standard", "or", "unit"):
+                for width in ("long", "short", "narrow"):
+                    suffix = "" if width == "long" else "-" + width
+                    items = data["listPattern-type-" + kind + suffix]
+                    row = []
+                    for field in ("start", "middle", "end", "2"):
+                        pattern = items[field]
+                        if not pattern.startswith("{0}") or pattern.count("{1}") != 1:
+                            raise ValueError(pattern)
+                        separator, after = pattern[3:].split("{1}")
+                        if after and field in ("start", "middle"):
+                            raise ValueError(pattern)
+                        row.append(separator)
+                        if field in ("end", "2"):
+                            row.append(after)
+                    indices.append(patterns.setdefault(tuple(row), len(patterns)))
+            groups.setdefault(tuple(indices), []).append(tag)
+    if len(patterns) > 65536:
+        raise ValueError("List pattern index exceeds u16")
+    yield "#[rustfmt::skip]"
+    yield "pub(super) static LIST_PATTERNS: &[[&str; 6]] = &["
+    for row in patterns:
+        text = json.dumps(row, ensure_ascii=False)
+        text = "".join(f"\\u{{{ord(c):x}}}" if ord(c) > 127 and not c.isprintable() else c for c in text)
+        yield f"    {text},"
+    yield "];"
+    yield "#[rustfmt::skip]"
+    yield "pub(super) fn list_indices(key: &str) -> Option<&'static [u16; 9]> {"
+    yield "    match key {"
+    for row, keys in sorted(groups.items()):
+        keys.sort()
+        labels = "\n        | ".join(
+            " | ".join(map(json.dumps, keys[i:i+4])) for i in range(0, len(keys), 4)
+        )
+        yield f"        {labels} => Some(&{json.dumps(row)}),"
+    yield "        _ => None,"
+    yield "    }"
+    yield "}"
+
+
 def generate(directory):
     with archive(directory, "cldr-core-49.0.0.tgz") as core:
         def supplemental(name):
@@ -419,6 +470,7 @@ def generate(directory):
         yield "    }"
         yield "}"
 
+    yield from list_tables(directory)
     yield from unit_tables(directory)
     with archive(directory, "cldr-numbers-full-49.0.0.tgz") as numbers:
         entries = {}
