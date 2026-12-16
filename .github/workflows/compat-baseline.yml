@@ -323,7 +323,7 @@ jobs:
           BOACAM_PLAIN_DATE_REPORT: ${{ runner.temp }}/boacam-reports/plain-date.tsv
         run: |
           mkdir -p "$RUNNER_TEMP/boacam-reports"
-          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_plain_date boacam_plain_time boacam_time_intl boacam_now
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_plain_date_operations boacam_plain_time boacam_time_intl boacam_now
           test -s "$BOACAM_PLAIN_TIME_REPORT"
           test -s "$BOACAM_TIME_INTL_REPORT"
           test -s "$BOACAM_NOW_REPORT"
@@ -358,7 +358,7 @@ jobs:
           BOACAM_DATE_REPORT: ${{ runner.temp }}/boacam-reports/date.tsv
         run: |
           mkdir -p "$RUNNER_TEMP/boacam-reports"
-          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_date boacam_instant boacam_duration
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_date_operations boacam_instant boacam_duration
           test -s "$BOACAM_DURATION_REPORT"
           test -s "$BOACAM_INSTANT_REPORT"
           test -s "$BOACAM_DATE_REPORT"

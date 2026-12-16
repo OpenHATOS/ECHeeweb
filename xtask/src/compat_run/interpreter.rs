@@ -3013,7 +3013,7 @@ fn boacam_plain_datetime() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
-fn boacam_plain_date() -> Result<(), String> {
+fn boacam_plain_date_operations() -> Result<(), String> {
     temporal_suite("PlainDate", "BOACAM_PLAIN_DATE_REPORT", 656)
 }
 
@@ -3086,7 +3086,7 @@ fn temporal_cases(root: &str, types: &[&str], report: &str, count: usize) -> Res
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
-fn boacam_date() -> Result<(), String> {
+fn boacam_date_operations() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
         &repo,

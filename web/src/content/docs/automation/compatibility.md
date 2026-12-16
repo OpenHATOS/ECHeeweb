@@ -850,13 +850,13 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_EVAL_REPORT="$PWD/eval-code.tsv" BOACAM
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PRIMITIVE_REPORT="$PWD/primitive.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_DATE_REPORT="$PWD/date.tsv" \
-  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_date -- --ignored --nocapture
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_date_operations -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_INSTANT_REPORT="$PWD/instant.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_instant -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_DURATION_REPORT="$PWD/duration.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_duration -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_DATE_REPORT="$PWD/plain-date.tsv" \
-  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_date -- --ignored --nocapture
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_date_operations -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PARTIAL_DATE_REPORT="$PWD/partial-date.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_partial_date -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_DATETIME_REPORT="$PWD/plain-datetime.tsv" \
