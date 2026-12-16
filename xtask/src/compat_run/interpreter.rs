@@ -4904,9 +4904,7 @@ fn run_suite(
                 if cross_realm {
                     runtime.install_test262_realms().unwrap();
                 }
-                if agents {
-                    runtime.install_test262_agents().unwrap();
-                }
+                let worker_failure = agents.then(|| runtime.install_test262_agents().unwrap());
                 if meta
                     .includes
                     .iter()
@@ -4961,6 +4959,15 @@ fn run_suite(
                         status = phase;
                         break;
                     }
+                }
+                // Join workers before accepting a successful main script.
+                drop(realm);
+                if status == "pass"
+                    && let Some(reason) = worker_failure.as_ref().and_then(|cell| cell.get())
+                {
+                    eprintln!("{path} worker strict={strict} stress={stress_gc}: {reason}");
+                    failures += 1;
+                    status = "worker";
                 }
                 // evaluate_script already performed the checkpoint for this turn.
                 if status == "pass"

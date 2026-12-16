@@ -497,7 +497,6 @@ impl Runtime {
                 self.temporary.push(key);
                 let outcome = self.invoke_admitted(callback, V::Undefined, &[held], None);
                 self.temporary.clear();
-                self.kept.clear();
                 if let Err(e) = outcome {
                     if e.fatal() {
                         result = Err(e)

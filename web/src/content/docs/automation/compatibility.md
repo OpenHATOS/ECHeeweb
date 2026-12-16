@@ -755,6 +755,7 @@ The generator processes requests in sequence.
 
 Each agent has one queue for promise jobs. All realms of that agent share the queue.
 At the checkpoint after a script, Boacam runs the jobs in sequence. This includes jobs that other jobs add.
+A `WeakRef` keeps its target alive from creation or a successful `deref()` through the last promise reaction in that checkpoint.
 The monitor counts jobs and rejections without a handler at the checkpoint.
 It also counts these rejections when a script adds the first handler after the checkpoint.
 Use `cargo test --locked -p echeeweb-js --lib async_tests` to check the sequence and the release of references.
@@ -1711,6 +1712,7 @@ Otherwise, the result contains a promise.
 The interpreter checks for notifications and timeouts at job checkpoints.
 The `Atomics.notify` method selects waiters by byte offset and returns the number of notifications.
 When the test host stops, it cancels the workers and waits for each thread to stop.
+A worker error or panic fails the test even if the script did not read the error report.
 
 Use `ArrayBuffer.prototype.sliceToImmutable()` to copy a range without a call to a custom constructor.
 Use `transferToImmutable()` to detach the source and create a fixed buffer.

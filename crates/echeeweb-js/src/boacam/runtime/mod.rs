@@ -555,7 +555,6 @@ impl Engine for Runtime {
         self.frames.clear();
         self.temporary.clear();
         self.active_operands = 0;
-        self.kept.clear();
         self.collect(&[]);
         self.symbols.prune(&self.heap);
         self.registries.retain(|k| self.heap.get(*k).is_some());

@@ -650,7 +650,7 @@ fn shared_workers_keep_their_own_heap_and_cancel_on_drop() {
     })
     .unwrap();
     rt.install_test262_realms().unwrap();
-    rt.install_test262_agents().unwrap();
+    let failure = rt.install_test262_agents().unwrap();
     let mut r = rt.into_realm();
     assert_eq!(
         text(
@@ -677,4 +677,43 @@ fn shared_workers_keep_their_own_heap_and_cancel_on_drop() {
     );
     // The worker can be inside an infinite wait. Drop must cancel and join it.
     drop(r);
+    assert_eq!(failure.get(), None);
+}
+
+#[test]
+fn weak_targets_survive_all_reactions_in_the_current_turn() {
+    for stress_gc in [false, true] {
+        let mut rt = Runtime::new(Limits {
+            stress_gc,
+            ..Limits::default()
+        })
+        .unwrap();
+        rt.register("gc", |cb| {
+            cb.collect();
+            Response::Primitive(ScriptValue::Undefined)
+        })
+        .unwrap();
+        let mut r = rt.into_realm();
+        run(
+            &mut r,
+            r#"
+            const first = new WeakRef({tag:42});
+            const log = [];
+            let second;
+            Promise.resolve().then(() => {
+                gc();
+                log.push(first.deref()?.tag);
+                second = new WeakRef({tag:41});
+            }).then(() => {
+                gc();
+                log.push(second.deref()?.tag);
+            });
+        "#,
+        );
+        assert_eq!(text(&mut r, "log.join()"), "42,41");
+        assert_eq!(
+            run(&mut r, "gc(); !first.deref() && !second.deref()"),
+            Boolean(true)
+        );
+    }
 }

@@ -3,6 +3,7 @@
 //! backing blocks and cancellation signals can cross a thread boundary.
 use super::*;
 use builtin::arg;
+use std::cell::OnceCell;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::thread::{self, JoinHandle};
 use views::Broadcast;
@@ -12,7 +13,7 @@ const QUANTUM: Duration = Duration::from_millis(2);
 struct Worker {
     sender: SyncSender<Broadcast>,
     cancel: Cancellation,
-    handle: JoinHandle<()>,
+    handle: JoinHandle<Result<(), String>>,
 }
 
 enum Report {
@@ -24,6 +25,7 @@ enum Role {
     Coordinator {
         workers: Vec<Worker>,
         reports: Receiver<Report>,
+        failure: Rc<OnceCell<String>>,
     },
     Worker {
         inbox: Receiver<Broadcast>,
@@ -45,13 +47,21 @@ impl Trace for Host {
 }
 impl Drop for Host {
     fn drop(&mut self) {
-        if let Role::Coordinator { workers, .. } = &mut self.role {
+        if let Role::Coordinator {
+            workers, failure, ..
+        } = &mut self.role
+        {
             for worker in workers.iter() {
                 worker.cancel.cancel();
             }
             for worker in workers.drain(..) {
                 drop(worker.sender);
-                let _ = worker.handle.join();
+                let error = match worker.handle.join() {
+                    Ok(Ok(())) => continue,
+                    Ok(Err(error)) => error,
+                    Err(_) => "Test262 worker panicked".into(),
+                };
+                let _ = failure.set(error);
             }
         }
     }
@@ -60,7 +70,10 @@ impl Drop for Host {
 impl Runtime {
     /// Install the agent API for a Test262 script in a dedicated test thread.
     /// The browser never exposes the API or the host timer.
-    pub fn install_test262_agents(&mut self) -> Result<(), Exception> {
+    /// After realm drop, the returned cell contains the first worker failure,
+    /// even if the script never polled the report queue or the queue was full.
+    pub fn install_test262_agents(&mut self) -> Result<Rc<OnceCell<String>>, Exception> {
+        let failure = Rc::new(OnceCell::new());
         let (out, reports) = mpsc::sync_channel(1024);
         self.install_agent(Host {
             origin: Instant::now(),
@@ -68,10 +81,12 @@ impl Runtime {
             role: Role::Coordinator {
                 workers: vec![],
                 reports,
+                failure: failure.clone(),
             },
             timers: vec![],
         })
-        .map_err(Fault::exception)
+        .map_err(Fault::exception)?;
+        Ok(failure)
     }
 
     fn install_agent(&mut self, host: Host) -> Js<()> {
@@ -158,11 +173,18 @@ impl Runtime {
                     }
                     Ok::<_, Exception>(())
                 };
-                if let Err(error) = run()
-                    && !token.cancelled()
-                {
-                    let _ = out.try_send(Report::Error(format!("{error:?}")));
+                if let Err(error) = run() {
+                    if token.cancelled()
+                        && (error == Fault::Limit("cancelled").exception()
+                            || error == Fault::Limit("test agent shutdown").exception())
+                    {
+                        return Ok(());
+                    }
+                    let message = format!("{error:?}");
+                    let _ = out.try_send(Report::Error(message.clone()));
+                    return Err(message);
                 }
+                Ok(())
             })
             .map_err(|_| Fault::Limit("worker thread"))?;
         let Role::Coordinator { workers, .. } = &mut self.agent_mut()?.role else {
@@ -295,4 +317,22 @@ impl Runtime {
         }
         Ok(())
     }
+}
+
+#[test]
+fn unpolled_worker_failure_survives_teardown() {
+    let mut rt = Runtime::test262_worker(Limits::default()).unwrap();
+    rt.install_test262_realms().unwrap();
+    let failure = rt.install_test262_agents().unwrap();
+    rt.start_worker("throw 'late failure'".into()).unwrap();
+    let Role::Coordinator { workers, .. } = &rt.agent().unwrap().role else {
+        unreachable!()
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !workers[0].handle.is_finished() {
+        assert!(Instant::now() < deadline);
+        thread::sleep(QUANTUM);
+    }
+    drop(rt);
+    assert!(failure.get().unwrap().contains("late failure"));
 }
