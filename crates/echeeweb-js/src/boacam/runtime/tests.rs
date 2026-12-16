@@ -4177,3 +4177,23 @@ fn private_extensibility_proposal_is_explicit_and_checks_method_group_once() {
         );
     }
 }
+
+#[test]
+fn locale_scripts_magnitudes_and_primary_time_zones() {
+    for src in [
+        "new Intl.PluralRules('pa-PK').select(0)==='other'",
+        "new Intl.DateTimeFormat('ff-Adlm-GH').resolvedOptions().numberingSystem==='adlm'",
+        "let f=l=>new Intl.DateTimeFormat(l,{weekday:'short'}).format(0); f('zh-HK')===f('zh-Hant-HK')&&f('pa-PK')===f('pa-Arab-PK')",
+        "let f=t=>new Intl.DateTimeFormat('en',{timeZone:t}).resolvedOptions().timeZone;f('asia/calcutta')==='Asia/Kolkata'&&f('Etc/GMT')==='UTC'&&f('Atlantic/Jan_Mayen')==='Arctic/Longyearbyen'&&f('Europe/Bratislava')==='Europe/Bratislava'&&f('+03')==='+03:00'",
+        "let zones=Intl.supportedValuesOf('timeZone');['Factory','CST6CDT','EST5EDT','MST7MDT','PST8PDT'].every(n=>zones.includes(n))",
+        "let f=new Intl.NumberFormat('sw',{notation:'compact',compactDisplay:'long'});f.format(1000)==='elfu 1'&&f.format(100000)==='elfu 100'",
+        "let f=new Intl.NumberFormat('ne-u-nu-latn',{notation:'compact',compactDisplay:'long'});f.format(1e6)==='10 लाख'&&f.format(1e7)==='1 करोड'",
+        "let f=new Intl.NumberFormat('bn-u-nu-latn',{notation:'compact',useGrouping:false});f.format(1e10).startsWith('1000')&&f.format(1e11).startsWith('10000')",
+    ] {
+        assert_eq!(
+            runtime(true).into_realm().evaluate_script(src).unwrap(),
+            Boolean(true),
+            "{src}"
+        );
+    }
+}

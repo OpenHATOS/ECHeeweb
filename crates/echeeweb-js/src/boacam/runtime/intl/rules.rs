@@ -88,17 +88,8 @@ impl Rules {
         } else {
             data::cardinal
         };
-        let mut base = locale;
-        let mut tests = None;
-        let mut ranges = None;
-        loop {
-            tests = tests.or_else(|| lookup(base));
-            ranges = ranges.or_else(|| data::plural_ranges(base));
-            let Some((parent, _)) = base.rsplit_once('-') else {
-                break;
-            };
-            base = parent;
-        }
+        let tests = super::regional(locale, lookup);
+        let ranges = super::regional(locale, data::plural_ranges);
         Self {
             tests: tests.unwrap_or(&[Rule(Category::Other, &[])]),
             ranges: ranges.unwrap_or_default(),

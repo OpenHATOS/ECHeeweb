@@ -45,6 +45,12 @@ fn resolve(
 }
 
 impl Runtime {
+    /// Opt in to the canonical-tz proposal that preserves named links in
+    /// resolvedOptions. The default follows ECMA-402 CreateDateTimeFormat.
+    pub fn enable_zone_link_preservation_proposal(&mut self) {
+        self.preserve_zone_links = true;
+    }
+
     fn date_keyword(&mut self, opt: Option<Key>, name: &str) -> Js<Option<String>> {
         let value = self.intl_option(opt, name, &[])?;
         if let Some(s) = &value
@@ -88,9 +94,7 @@ impl Runtime {
             .or_else(|| data::hours(region))
             .and_then(|v| v.first().copied())
             .unwrap_or("h23");
-        let default_nu = data::numbers(base)
-            .or_else(|| data::numbers(&id.to_string()))
-            .or_else(|| data::numbers(id.language.as_str()))
+        let default_nu = regional(base, data::numbers)
             .and_then(|v| v.first().copied())
             .unwrap_or("latn");
         let (calendar, keep_ca) = resolve(extension(&requested, "ca"), ca, default_ca, |s| {
@@ -227,7 +231,14 @@ impl Runtime {
             ("locale", state.locale.as_str()),
             ("calendar", &state.calendar),
             ("numberingSystem", &state.numbering),
-            ("timeZone", state.zone.name()),
+            (
+                "timeZone",
+                if self.preserve_zone_links {
+                    state.zone.name()
+                } else {
+                    state.zone.primary_name()
+                },
+            ),
         ] {
             self.property(obj, k.into(), V::text(v))?;
         }

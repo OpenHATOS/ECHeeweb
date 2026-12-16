@@ -270,6 +270,19 @@ def compact_tables(formats):
         for power in range(3, max(rows) + 1):
             row = rows[power]
             categories = (*CATEGORIES, "1")
+            # CLDR 49 corrections. Retain the crore unit (10^7) for
+            # Bengali and the lakh (10^5) / crore boundary for Nepali.
+            language, _, width = key.split(":")
+            if language in ("bn", "bn-IN") and width == "short" and power in (10, 11):
+                row = {cat: text.replace("0", "0" * (power - 6))
+                       for cat, text in rows[7].items()}
+            if language in ("ne", "ne-IN") and width == "long" and power in (6, 7, 8):
+                unit = "लाख" if power == 6 else "करोड"
+                digits = 2 if power == 6 else power - 6
+                row = {cat: "0" * digits + " " + unit for cat in row}
+            # A negative subpattern repeats the same placeholders. The
+            # renderer handles signs separately from the compact affix.
+            row = {cat: text.partition(";")[0] for cat, text in row.items()}
             pattern = row["other"]
             shift = 0 if pattern == "0" else power + 1 - pattern.count("0")
             values = "|".join(row.get(cat, "") for cat in categories).rstrip("|")
@@ -790,13 +803,44 @@ def generate(directory):
             if line and not line.startswith("#"):
                 region, _, zone, *_ = line.split("\t")
                 zones.setdefault(region, []).append(zone)
-        yield "// IANA tzdata 2026f zone.tab (public domain)."
+        yield "// IANA tzdata 2026f (public domain), ECMA-402 section 6.5."
         primary = {name for values in zones.values() for name in values}
+        links = {}
+        files = ("africa", "antarctica", "asia", "australasia", "europe",
+                 "northamerica", "southamerica", "etcetera", "factory", "backward")
+        for name in files:
+            for line in tz.extractfile(name).read().decode().splitlines():
+                parts = line.split("#", 1)[0].split()
+                if parts and parts[0] == "Zone":
+                    primary.add(parts[1])
+                elif parts and parts[0] == "Link":
+                    links[parts[2]] = parts[1]
+        # Use the country-specific target where the default build merged
+        # several countries with identical post-1970 transitions.
+        for line in tz.extractfile("backzone").read().decode().splitlines():
+            parts = line.split("#", 1)[0].split()
+            if parts and parts[0] == "Link" and parts[1] in primary:
+                links[parts[2]] = parts[1]
+        links["Atlantic/Jan_Mayen"] = "Arctic/Longyearbyen"
         primary.add("UTC")
-        for line in tz.extractfile("etcetera").read().decode().splitlines():
-            if line.startswith("Zone") and line.split()[1].startswith(("Etc/GMT+", "Etc/GMT-")):
-                primary.add(line.split()[1])
+        for name in ("Etc/UTC", "Etc/GMT", "GMT"):
+            primary.discard(name)
+            links[name] = "UTC"
         yield from supported("TIME_ZONES", primary)
+        yield "pub(super) fn primary_zone(name: &'static str) -> &'static str {"
+        yield "    match name {"
+        for name in sorted(links.keys() - primary):
+            target = links[name]
+            seen = {name}
+            while target not in primary:
+                if target in seen:
+                    raise ValueError(f"Circular time zone link {name}")
+                seen.add(target)
+                target = links[target]
+            yield f'        "{name}" => "{target}",'
+        yield "        _ => name,"
+        yield "    }"
+        yield "}"
         yield from table("zones", {k: sorted(v) for k, v in zones.items()})
 
 
@@ -804,5 +848,5 @@ if __name__ == "__main__":
     target = OUTPUT / "data.rs"
     data = "\n".join(generate(Path(sys.argv[1]))) + "\n"
     formatted = subprocess.run(["rustfmt", "--edition", "2024"], input=data,
-                               capture_output=True, text=True, check=True)
-    target.write_text(formatted.stdout)
+                               capture_output=True, encoding="utf-8", check=True)
+    target.write_text(formatted.stdout, encoding="utf-8")

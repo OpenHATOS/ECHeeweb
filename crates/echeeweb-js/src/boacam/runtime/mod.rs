@@ -256,6 +256,7 @@ pub struct Runtime {
     kept: std::collections::HashSet<Key>,
     registries: Vec<Key>,
     private_extensibility: bool,
+    preserve_zone_links: bool,
     symbols: symbols::Symbols,
 }
 impl Runtime {
@@ -306,6 +307,7 @@ impl Runtime {
             kept: Default::default(),
             registries: Vec::new(),
             private_extensibility: false,
+            preserve_zone_links: false,
             symbols: Default::default(),
         };
         engine.initialize_realm().map_err(Fault::exception)?;

@@ -411,6 +411,26 @@ impl Runtime {
     }
 }
 
+// CLDR often stores regional data under language-script-region. Try
+// the exact tag first, then retain the likely script as we drop the region.
+fn regional<T>(base: &str, lookup: impl Fn(&str) -> Option<T>) -> Option<T> {
+    if let Some(data) = lookup(base) {
+        return Some(data);
+    }
+    let mut id = base.parse::<icu_locale_core::LanguageIdentifier>().ok()?;
+    if id.region.is_some() && id.script.is_none() {
+        maximize(&mut id).ok()?;
+    }
+    let expanded = id.to_string();
+    let mut key = expanded.as_str();
+    loop {
+        if let Some(data) = lookup(key) {
+            return Some(data);
+        }
+        key = key.rsplit_once('-')?.0;
+    }
+}
+
 fn lookup(tag: &str) -> Option<&'static str> {
     let end = tag
         .split('-')

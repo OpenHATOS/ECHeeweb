@@ -4565,6 +4565,11 @@ fn run_suite(
                 {
                     runtime.enable_private_extensibility_proposal();
                     "\tproposal=nonextensible-applies-to-private"
+                } else if meta.features.iter().any(|f| f == "canonical-tz")
+                    && path.starts_with("DateTimeFormat/")
+                {
+                    runtime.enable_zone_link_preservation_proposal();
+                    "\tproposal=canonical-tz"
                 } else {
                     ""
                 };

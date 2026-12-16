@@ -1508,7 +1508,11 @@ Other search requests use the locale sort data. The compiled ICU4X data lacks de
 Use `Intl.supportedValuesOf('numberingSystem')` to list the 78 decimal digit sets.
 The other keys are `calendar`, `collation`, `currency`, `timeZone` and `unit`. Each call returns a new sorted array.
 The lists use 16 calendar identifiers, ten collations, 306 default locale currency codes and 45 simple units.
-The 445 time zone names come from the IANA country table, fixed offsets in `etcetera` and `UTC`.
+The 450 primary time zone names include IANA zones, country links from `zone.tab` and `UTC`.
+`DateTimeFormat.resolvedOptions()` returns the [primary identifier](https://tc39.es/ecma402/#sec-createdatetimeformat).
+For example, `Asia/Calcutta` resolves to `Asia/Kolkata`. Temporal preserves the supplied link.
+The runner enables link preservation for DateTimeFormat scripts tagged `canonical-tz`.
+Rows with `proposal=canonical-tz` check that proposal separately from the default behavior.
 
 Use `new Intl.DateTimeFormat('en-US', {timeZone:'-03:30'}).format(0)` to get `12/31/1969`.
 The default time zone is UTC. For a named zone, use an identifier such as `America/New_York`.

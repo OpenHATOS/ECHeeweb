@@ -1,5 +1,5 @@
 //! Resolve IANA 2026f names without consulting host files or environment.
-//! Named links keep their own spelling for resolvedOptions().
+//! Keep transition data separate from the primary identifier.
 use super::*;
 use jiff::{Timestamp, tz::TimeZone};
 
@@ -43,6 +43,13 @@ impl Zone {
             name,
             TimeZone::tzif(name, bytes).map_err(|_| Fault::Internal)?,
         ))
+    }
+
+    pub(super) fn primary_name(&self) -> &str {
+        match self {
+            Self::Named(name, _) => data::primary_zone(name),
+            Self::Fixed(name, _) => name,
+        }
     }
 
     pub(super) fn name(&self) -> &str {

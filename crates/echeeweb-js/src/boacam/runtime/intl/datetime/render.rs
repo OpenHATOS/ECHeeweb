@@ -180,7 +180,7 @@ impl DateTimeFormat {
     }
 
     fn labels(&self) -> Option<(&'static [&'static str; 26], bool, bool)> {
-        data::date_labels(self.base).or_else(|| data::date_labels(self.base.split('-').next()?))
+        regional(self.base, data::date_labels)
     }
 
     // ICU4X currently repeats both dates for this field bag. Share the
