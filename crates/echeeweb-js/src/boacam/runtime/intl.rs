@@ -5,6 +5,9 @@ use std::collections::HashSet;
 mod collator;
 pub(super) use collator::Collation;
 mod data;
+pub(super) fn primary_zone(name: &'static str) -> &'static str {
+    data::primary_zone(name)
+}
 mod datetime;
 pub(super) use datetime::DateTimeFormat;
 mod display;

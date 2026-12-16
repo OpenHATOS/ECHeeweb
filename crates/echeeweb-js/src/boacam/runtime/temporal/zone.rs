@@ -4,7 +4,7 @@ use jiff::{
     tz::{AmbiguousOffset, Offset, TimeZone},
 };
 use timezone_provider::{
-    CompiledNormalizer, TimeZoneProviderError as Error,
+    TimeZoneProviderError as Error,
     epoch_nanoseconds::EpochNanoseconds,
     provider::{
         CandidateEpochNanoseconds as Candidates, EpochNanosecondsAndOffset, GapEntryOffsets,
@@ -19,19 +19,28 @@ pub(in super::super) fn provider() -> impl timezone_provider::provider::TimeZone
 
 #[derive(Default)]
 struct Normalizer;
+// Use the same database for names and offsets. An independent name
+// index can omit valid entries (for example Factory in tzdata 2026f).
+fn identifier(index: usize) -> Result<&'static str> {
+    jiff_tzdb::available()
+        .nth(index)
+        .ok_or(Error::Range("Unknown zone"))
+}
+
 impl TimeZoneNormalizer for Normalizer {
     fn normalized(&self, name: &[u8]) -> Result<NormalizedId> {
-        CompiledNormalizer.normalized(name)
+        Resolver.get_id(name).map(|id| NormalizedId(id.0))
     }
     fn identifier(&self, id: NormalizedId) -> Result<&str> {
-        CompiledNormalizer.identifier(id)
+        identifier(id.0)
     }
     fn canonicalized(&self, id: NormalizedId) -> Result<NormalizedId> {
-        // IANA 2026d restored these four standalone zones. The compiled
-        // link table predates the change and maps them to US cities.
-        match self.identifier(id)? {
-            "EST5EDT" | "CST6CDT" | "MST7MDT" | "PST8PDT" => Ok(id),
-            _ => CompiledNormalizer.canonicalized(id),
+        let name = identifier(id.0)?;
+        let primary = super::super::intl::primary_zone(name);
+        if name == primary {
+            Ok(id)
+        } else {
+            self.normalized(primary.as_bytes())
         }
     }
 }
@@ -39,10 +48,7 @@ impl TimeZoneNormalizer for Normalizer {
 #[derive(Default)]
 struct Resolver;
 fn zone(id: ResolvedId) -> Result<TimeZone> {
-    let (name, data) = jiff_tzdb::available()
-        .nth(id.0)
-        .and_then(jiff_tzdb::get)
-        .ok_or(Error::Range("Unknown zone"))?;
+    let (name, data) = jiff_tzdb::get(identifier(id.0)?).ok_or(Error::Range("Unknown zone"))?;
     TimeZone::tzif(name, data).map_err(|_| Error::Range("Invalid zone"))
 }
 // Future POSIX rules repeat after a full Gregorian cycle. Keep the shift

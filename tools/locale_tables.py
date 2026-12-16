@@ -820,9 +820,11 @@ def generate(directory):
         # Use the country-specific target where the default build merged
         # several countries with identical post-1970 transitions.
         for line in tz.extractfile("backzone").read().decode().splitlines():
+            line = line.removeprefix("#PACKRATLIST zone.tab ")
             parts = line.split("#", 1)[0].split()
             if parts and parts[0] == "Link" and parts[1] in primary:
                 links[parts[2]] = parts[1]
+        # ECMA-402 section 6.5 uses the Svalbard identifier for Jan Mayen.
         links["Atlantic/Jan_Mayen"] = "Arctic/Longyearbyen"
         primary.add("UTC")
         for name in ("Etc/UTC", "Etc/GMT", "GMT"):

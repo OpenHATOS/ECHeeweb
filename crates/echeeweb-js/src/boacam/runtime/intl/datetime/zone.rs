@@ -119,4 +119,28 @@ mod tests {
             assert!(ny.offset_seconds(t).is_ok());
         }
     }
+
+    #[test]
+    fn temporal_accepts_every_advertised_zone() {
+        use timezone_provider::provider::TimeZoneProvider;
+        let provider = crate::boacam::runtime::temporal::zone::provider();
+        for &name in data::TIME_ZONES {
+            let id = provider
+                .get(name.to_ascii_lowercase().as_bytes())
+                .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert_eq!(provider.identifier(id).unwrap(), name);
+            assert_eq!(provider.canonicalized(id).unwrap(), id, "{name}");
+        }
+    }
+
+    #[test]
+    fn country_links_resolve_to_primary_identifiers() {
+        for (name, primary) in [
+            ("Africa/Timbuktu", "Africa/Bamako"),
+            ("America/Coral_Harbour", "America/Atikokan"),
+            ("Atlantic/Jan_Mayen", "Arctic/Longyearbyen"),
+        ] {
+            assert_eq!(Zone::parse(name).unwrap().primary_name(), primary);
+        }
+    }
 }

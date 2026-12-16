@@ -38363,12 +38363,12 @@ pub(super) const TIME_ZONES: &[&str] = &[
 pub(super) fn primary_zone(name: &'static str) -> &'static str {
     match name {
         "Africa/Asmera" => "Africa/Asmara",
-        "Africa/Timbuktu" => "Africa/Abidjan",
+        "Africa/Timbuktu" => "Africa/Bamako",
         "America/Argentina/ComodRivadavia" => "America/Argentina/Catamarca",
         "America/Atka" => "America/Adak",
         "America/Buenos_Aires" => "America/Argentina/Buenos_Aires",
         "America/Catamarca" => "America/Argentina/Catamarca",
-        "America/Coral_Harbour" => "America/Panama",
+        "America/Coral_Harbour" => "America/Atikokan",
         "America/Cordoba" => "America/Argentina/Cordoba",
         "America/Ensenada" => "America/Tijuana",
         "America/Fort_Wayne" => "America/Indiana/Indianapolis",
