@@ -4091,3 +4091,24 @@ fn class_evaluation_resumes_at_heritage_and_each_key() {
         }
     }
 }
+
+#[test]
+fn named_defaults_for_in_initializers_and_eval_hashbangs() {
+    for stress in [false, true] {
+        for src in [
+            "function f(x=function(){},y=()=>0,z=class {static n=this.name}){return x.name+y.name+z.n} f()==='xyz'",
+            "function f(x=function g(){}){return x.name} f()==='g'&&f(function h(){})==='h'",
+            "let a=0;for(var x=++a in (a*=2,{})){} x===1&&a===2",
+            "function* g(){for(var x=yield 1 in {}){}return x}let i=g();i.next().value===1&&i.next(42).value===42",
+            r#"function f(){'use strict';return eval('#!/bin/js\n42')} f()===42"#,
+            r#"function f(){'use strict';return eval('#!x\u2028var y=1')} f()===undefined&&typeof y==='undefined'"#,
+            r#"function f(){'use strict';return eval('#!x')} f()===undefined"#,
+        ] {
+            assert_eq!(
+                runtime(stress).into_realm().evaluate_script(src).unwrap(),
+                Boolean(true),
+                "{src}"
+            );
+        }
+    }
+}

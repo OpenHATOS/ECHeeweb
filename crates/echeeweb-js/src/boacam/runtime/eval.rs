@@ -53,7 +53,17 @@ impl Runtime {
             return Err(Fault::Limit("eval source"));
         }
         self.charge_text(size)?;
-        text.extend_from_slice(&units);
+        // A hashbang comment is valid only at offset zero. Omit its
+        // contents before adding a strict directive or a method wrapper.
+        let start = if units.starts_with(&[35, 33]) {
+            units
+                .iter()
+                .position(|u| matches!(*u, 10 | 13 | 0x2028 | 0x2029))
+                .unwrap_or(units.len())
+        } else {
+            0
+        };
+        text.extend_from_slice(&units[start..]);
         let parent = caller.map_or(self.lexical, |f| f.env);
         let context = self.eval_context(parent)?;
         let (unit, body) = if matches!(context, Some(Context::Field)) {

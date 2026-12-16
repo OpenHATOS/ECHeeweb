@@ -746,8 +746,22 @@ impl Runtime {
         } else {
             None
         };
+        if f.phase == 5 {
+            f.take()?;
+            return f.eval(1, 1);
+        }
         if f.phase == 0 {
             f.last = V::Undefined;
+            // Annex B permits an initializer on a sloppy var for-in head.
+            if !of
+                && declaration.is_some_and(|(kind, _)| kind.is_var())
+                && matches!(
+                    action(&f.unit, child(&f.unit, left, 0)?),
+                    Some((Action::Declarator, 2))
+                )
+            {
+                return f.eval(0, 5);
+            }
             if let Some((kind, pattern)) = declaration
                 && !kind.is_var()
             {

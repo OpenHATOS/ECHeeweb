@@ -1050,7 +1050,13 @@ impl Runtime {
                 Some((Action::Parameter, n)) => {
                     let value = args.get(i).cloned().unwrap_or(V::Undefined);
                     if n == 2 && value == V::Undefined {
-                        self.pattern_expression(frame.frame(child(&unit, param, 1)?), true)?
+                        let expr = child(&unit, param, 1)?;
+                        let init = self.initializer_frame(&frame, expr, target)?;
+                        let value = self.pattern_expression(init, true)?;
+                        if matches!(action(&unit, target), Some((Action::Bind(_), _))) {
+                            self.name_initializer(&unit, expr, target, &value)?;
+                        }
+                        value
                     } else {
                         value
                     }
