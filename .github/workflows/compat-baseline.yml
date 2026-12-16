@@ -365,15 +365,17 @@ jobs:
           cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_numeric_parsers -- --ignored --nocapture
           test -s "$BOACAM_NUMERIC_REPORT"
 
-      - name: Check typed arrays, immutable buffers and Uint8Array codecs
+      - name: Check DataView, typed arrays, immutable buffers and Uint8Array codecs
         if: matrix.suite == 'buffers'
         env:
+          BOACAM_DATAVIEW_REPORT: ${{ runner.temp }}/boacam-reports/dataview.tsv
           BOACAM_TYPED_REPORT: ${{ runner.temp }}/boacam-reports/typed.tsv
           BOACAM_IMMUTABLE_REPORT: ${{ runner.temp }}/boacam-reports/immutable.tsv
           BOACAM_CODEC_REPORT: ${{ runner.temp }}/boacam-reports/codec.tsv
         run: |
           mkdir -p "$RUNNER_TEMP/boacam-reports"
-          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_typed boacam_immutable boacam_codec
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_dataview boacam_typed boacam_immutable boacam_codec
+          test -s "$BOACAM_DATAVIEW_REPORT"
           test -s "$BOACAM_TYPED_REPORT"
           test -s "$BOACAM_IMMUTABLE_REPORT"
           test -s "$BOACAM_CODEC_REPORT"

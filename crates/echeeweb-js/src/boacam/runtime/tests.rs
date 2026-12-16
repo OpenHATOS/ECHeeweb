@@ -3627,3 +3627,27 @@ fn array_species_and_sparse_observation_order() {
         }
     }
 }
+
+#[test]
+fn data_view_metadata_tracks_bounds() {
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        let source = r#"
+            let b = new ArrayBuffer(4, {maxByteLength:8});
+            let v = new DataView(b,1,2);
+            let log = [Object.prototype.toString.call(v)];
+            function inspect() {
+                log.push(v.byteOffset,v.byteLength);
+                try {log.push(v.getUint8(0))} catch(e) {log.push(e.name)}
+            }
+            b.resize(2); inspect();
+            b.resize(4); inspect();
+            b.transfer(); inspect();
+            log.join();
+        "#;
+        assert_eq!(
+            realm.evaluate_script(source).unwrap(),
+            ScriptValue::String("[object DataView],0,0,TypeError,1,2,0,0,0,TypeError".into())
+        );
+    }
+}

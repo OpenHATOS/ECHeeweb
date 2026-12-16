@@ -300,9 +300,6 @@ impl Runtime {
                     return Ok(V::Object(v.buffer));
                 }
                 let size = v.span(self.storage(v.buffer)?);
-                if v.element.is_none() && size.is_none() {
-                    return Err(incompatible());
-                }
                 let bytes = size.unwrap_or(0);
                 Ok(V::Number(match name {
                     "length" => bytes / v.width(),

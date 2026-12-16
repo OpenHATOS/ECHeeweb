@@ -3465,6 +3465,29 @@ fn boacam_array_operations() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_dataview() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/DataView",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js") && !p.starts_with("DataView/proto-from-ctor-realm"))
+        .collect();
+    assert_eq!(cases.len(), 558);
+    run_suite("built-ins", &cases, "BOACAM_DATAVIEW_REPORT", 2232)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_string() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3907,6 +3930,7 @@ fn run_suite(
             | "BOACAM_STRING_REPORT"
             | "BOACAM_OBJECT_REPORT"
             | "BOACAM_DATETIME_INTL_REPORT"
+            | "BOACAM_DATAVIEW_REPORT"
             | "BOACAM_TYPED_REPORT"
             | "BOACAM_ITERATOR_REPORT"
             | "BOACAM_NUMERIC_REPORT"

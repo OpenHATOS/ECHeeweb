@@ -714,9 +714,14 @@ It checks all 173 scripts for `encodeURI`, `decodeURI`, `encodeURIComponent` and
 It runs 692 checks. Two scripts test each of the 1,048,576 supplementary Unicode code points.
 The test runner gives these two scripts a larger time and instruction budget.
 
-The buffer job saves three reports in a separate artifact for 30 days.
+The buffer job saves four reports in a separate artifact for 30 days.
 Each suite runs scripts with normal and stress collection.
 The runner uses up to six threads. Each script variant has its own realm.
+The `dataview.tsv` report covers 558 of 560 `DataView` scripts in 2,232 checks. Two scripts need a second realm.
+For a detached or out-of-bounds view, `byteLength` and `byteOffset` return zero.
+Reads and writes on that view throw a `TypeError`.
+If the buffer grows to include the view again, both properties return their current values.
+
 The `typed.tsv` report covers all 1,411 scripts in `test/built-ins/TypedArray/prototype`.
 Sixteen scripts specify one strictness mode. The suite runs 5,612 checks.
 The runner loads `resizableArrayBufferUtils.js` and `byteConversionValues.js` for scripts that specify these helpers.
@@ -789,6 +794,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_uri -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMERIC_REPORT="$PWD/numeric.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_numeric_parsers -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_DATAVIEW_REPORT="$PWD/dataview.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_dataview -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_TYPED_REPORT="$PWD/typed.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_typed -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_IMMUTABLE_REPORT="$PWD/immutable.tsv" \
@@ -1366,7 +1373,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Symbol`, `Map`, `Set` | `keyed_collections_and_iteration`, `live_set_cursor_survives_clear` | Symbol keys, equality and changes during iteration |
 | `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry` | `weak_keys_and_finalizers_across_jobs` | Key lifetime, cycles, callback timing and cancellation |
 | `BigInt` | `bigint_semantics` | Arithmetic, conversions, signed and unsigned truncation, errors |
-| `ArrayBuffer`, `DataView`, typed arrays | `typed_arrays_and_data_views` | Byte order, alignment, shared storage, copies, overlap and bounds |
+| `ArrayBuffer`, `DataView`, typed arrays | `typed_arrays_and_data_views`, `data_view_metadata_tracks_bounds`, `dataview.tsv` | Byte order, alignment, shared storage, copies, overlap and bounds |
 | `Atomics` | `atomic_operations_revalidate_after_callbacks_and_wrap_at_element_width` | Changes to buffers during conversion, integer overflow, offsets, nested updates and immediate wait results |
 | Typed array constructors and `fill` | `typed_array_sources_and_object_bindings` | Custom iterators, input types, buffer size changes, object patterns and numeric conversion |
 | Typed array indices | `typed_index_descriptors` | Property flags, key order, invalid indices, inherited writes and changes to buffer size |
