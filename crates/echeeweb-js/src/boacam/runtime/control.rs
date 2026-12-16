@@ -209,7 +209,7 @@ impl Runtime {
     }
 
     fn declare(&mut self, f: &mut Frame, kind: Kind, n: usize) -> Js<Move> {
-        if !matches!(kind, Kind::Let | Kind::Const | Kind::Var) {
+        if kind.is_await_using() {
             return Err(Fault::Unsupported("resource declaration"));
         }
         let env = if kind.is_var() { f.var_env } else { f.env };
@@ -225,7 +225,7 @@ impl Runtime {
                             env,
                             name.clone(),
                             V::Uninitialized,
-                            !kind.is_const(),
+                            !kind.is_const() && !kind.is_using(),
                             !kind.is_var(),
                         )?;
                     }
@@ -240,6 +240,16 @@ impl Runtime {
                 } else {
                     V::Undefined
                 };
+                if init && matches!(action(&f.unit, pattern), Some((Action::Bind(_), _))) {
+                    self.name_initializer(&f.unit, child(&f.unit, decl, 1)?, pattern, &value)?;
+                }
+                if kind == Kind::Using {
+                    // Direct declarations are children of the lexical scope
+                    // (block, function body or for initializer).
+                    let owner = self.frames.last_mut().ok_or(Fault::Internal)?;
+                    let resources = owner.resources.get_or_insert_default().clone();
+                    self.register_resource(&resources, value.clone())?;
+                }
                 let initialize = |rt: &mut Self, name: Rc<str>, value: V| {
                     if kind.is_var() {
                         let reference = rt.resolve(f.env, &name, f.strict())?;
@@ -364,7 +374,7 @@ impl Runtime {
         let lexical = init
             && matches!(
                 action(&f.unit, f.arg(0)?),
-                Some((Action::Declare(Kind::Let | Kind::Const), _))
+                Some((Action::Declare(Kind::Let | Kind::Const | Kind::Using), _))
             );
         let per_iteration = lexical
             && matches!(
@@ -383,7 +393,13 @@ impl Runtime {
                     self.tick()?;
                     let decl = child(&f.unit, header, i)?;
                     for name in self.pattern_names(&f.unit, child(&f.unit, decl, 0)?)? {
-                        self.define(f.env, name, V::Uninitialized, !kind.is_const(), true)?;
+                        self.define(
+                            f.env,
+                            name,
+                            V::Uninitialized,
+                            !kind.is_const() && !kind.is_using(),
+                            true,
+                        )?;
                     }
                 }
             }
@@ -608,6 +624,9 @@ impl Runtime {
         let left = f.arg(0)?;
         let declaration = if let Some((Action::Declare(kind), 1)) = action(&f.unit, left) {
             let decl = child(&f.unit, left, 0)?;
+            if kind.is_await_using() {
+                return Err(Fault::Unsupported("async resource declaration"));
+            }
             Some((*kind, child(&f.unit, decl, 0)?))
         } else {
             None
@@ -619,7 +638,13 @@ impl Runtime {
             {
                 f.env = self.extend(f.env)?;
                 for name in self.pattern_names(&f.unit, pattern)? {
-                    self.define(f.env, name, V::Uninitialized, !kind.is_const(), true)?;
+                    self.define(
+                        f.env,
+                        name,
+                        V::Uninitialized,
+                        !kind.is_const() && !kind.is_using(),
+                        true,
+                    )?;
                 }
             }
             return f.eval(1, 1);
@@ -648,7 +673,13 @@ impl Runtime {
             }
             return self.loop_body(f, 2);
         } else {
-            match f.take().map_err(|e| e.update_empty(&f.last)) {
+            let completion = f.take();
+            let completion = if let Some(resources) = f.resources.take() {
+                self.dispose_resources(resources, completion)
+            } else {
+                completion
+            };
+            match completion.map_err(|e| e.update_empty(&f.last)) {
                 Err(Fault::Continue(label, v))
                     if label.as_ref().is_none_or(|l| f.labels.contains(l)) =>
                 {
@@ -673,15 +704,34 @@ impl Runtime {
                 f.env = self.extend(outer)?;
                 self.temporary.push(f.env);
                 for name in self.pattern_names(&f.unit, pattern)? {
-                    self.define(f.env, name, V::Uninitialized, !kind.is_const(), true)?;
+                    self.define(
+                        f.env,
+                        name,
+                        V::Uninitialized,
+                        !kind.is_const() && !kind.is_using(),
+                        true,
+                    )?;
                 }
+            }
+            if kind == Kind::Using {
+                let list = disposable::Resources::default();
+                if let Err(e) = self.register_resource(&list, v.clone()) {
+                    return self.exit_iteration(f, of, e);
+                }
+                f.resources = Some(list);
             }
             let result = self.bind_pattern(f, pattern, v, |rt, name, value| {
                 if kind.is_var() {
                     let reference = rt.resolve(f.env, &name, f.strict())?;
                     rt.write(&reference, value)
                 } else {
-                    rt.define(f.env, name, value, !kind.is_const(), true)
+                    rt.define(
+                        f.env,
+                        name,
+                        value,
+                        !kind.is_const() && !kind.is_using(),
+                        true,
+                    )
                 }
             });
             if let Err(e) = result {

@@ -40,12 +40,43 @@ impl Runtime {
         self.alloc(Cell::Object(object)).map(V::Object)
     }
 
-    fn dispose_resources(&mut self, resources: Resources) -> Js<V> {
-        // The stack is already marked disposed. Protect all pending callbacks
-        // and their captured values while nested invocations collect garbage.
+    pub(super) fn register_resource(&mut self, resources: &Resources, value: V) -> Js<()> {
+        if value.nullish() {
+            return Ok(());
+        }
+        let symbol = self.symbols.well_known("dispose")?;
+        let method = self.get(value.key()?, &symbol.symbol_name())?;
+        if !self.callable(&method) {
+            return Err(Fault::Native(
+                NativeError::Type,
+                "Expected a callable Symbol.dispose method",
+            ));
+        }
+        self.charge_slot("")?;
+        resources.0.borrow_mut().push(Resource {
+            method,
+            receiver: value,
+            argument: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn dispose_resources(&mut self, resources: Resources, completion: Js<V>) -> Js<V> {
+        // A host interruption must never run additional script.
+        if completion.as_ref().is_err_and(|e| e.fatal()) {
+            return completion;
+        }
+        // The owner has detached the list. Keep its values alive across JS.
         resources.trace(&mut |k| self.temporary.push(k));
         let pending = std::mem::take(&mut *resources.0.borrow_mut());
-        let mut failure = None;
+        let mut result = completion;
+        if let Ok(v)
+        | Err(
+            Fault::Throw(v) | Fault::Return(v) | Fault::Continue(_, v) | Fault::Break(_, v),
+        ) = &result
+        {
+            v.trace(&mut |k| self.temporary.push(k));
+        }
         for resource in pending.into_iter().rev() {
             let error = match self.invoke(
                 resource.method,
@@ -54,20 +85,29 @@ impl Runtime {
                 false,
             ) {
                 Ok(_) => continue,
-                Err(Fault::Throw(value)) => value,
-                Err(Fault::Native(kind, message)) => self.native_error(kind, message)?,
+                Err(error @ (Fault::Throw(_) | Fault::Native(..))) => error,
                 Err(fatal) => return Err(fatal),
             };
-            failure = Some(if let Some(previous) = failure {
-                self.error_builtin("SuppressedError", V::Undefined, &[error, previous], None)?
-            } else {
-                error
-            });
+            let previous = match result {
+                Err(Fault::Throw(v)) => v,
+                Err(Fault::Native(kind, message)) => self.native_error(kind, message)?,
+                _ => {
+                    // Preserve the original exception until a second throw.
+                    result = Err(error);
+                    continue;
+                }
+            };
+            let current = match error {
+                Fault::Throw(v) => v,
+                Fault::Native(kind, message) => self.native_error(kind, message)?,
+                _ => return Err(Fault::Internal),
+            };
+            let failure =
+                self.error_builtin("SuppressedError", V::Undefined, &[current, previous], None)?;
+            failure.trace(&mut |k| self.temporary.push(k));
+            result = Err(Fault::Throw(failure));
         }
-        match failure {
-            Some(error) => Err(Fault::Throw(error)),
-            None => Ok(V::Undefined),
-        }
+        result
     }
 
     pub(super) fn disposable_builtin(
@@ -99,7 +139,7 @@ impl Runtime {
             let Some(resources) = state.take() else {
                 return Ok(V::Undefined);
             };
-            return self.dispose_resources(resources);
+            return self.dispose_resources(resources, Ok(V::Undefined));
         }
         let resources = state.clone().ok_or(Fault::Native(
             NativeError::Reference,
@@ -113,11 +153,9 @@ impl Runtime {
         }
         let value = arg(args, 0);
         let (callback, receiver, argument, result) = match method {
-            "use" if value.nullish() => return Ok(value),
             "use" => {
-                let symbol = self.symbols.well_known("dispose")?;
-                let callback = self.get(value.key()?, &symbol.symbol_name())?;
-                (callback, value.clone(), None, value)
+                self.register_resource(&resources, value.clone())?;
+                return Ok(value);
             }
             "adopt" => (arg(args, 1), V::Undefined, Some(value.clone()), value),
             "defer" => (value, V::Undefined, None, V::Undefined),

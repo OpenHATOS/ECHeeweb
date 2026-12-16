@@ -580,15 +580,17 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_RUNTIME_REPORT="$PWD/interpreter.tsv" \
 The Rust tests compare script results with expected values and Boa.
 They also check callbacks, cancellation, resource limits and the lifetime of handles.
 The baseline workflow saves a separate `interpreter.tsv` file.
-The list in `xtask/src/compat_run/interpreter.rs` selects 132 synchronous scripts.
+The list in `xtask/src/compat_run/interpreter.rs` selects 201 scripts.
 The list includes 105 scripts for the arguments object and two tests of parameter scope.
 It includes all 43 mapped and five unmapped cases in the two Test262 subdirectories under `language/arguments-object`.
-Each run uses a new realm with the original `sta.js` and `assert.js` files.
-Each script runs with normal and stress collection.
-Flags restrict 63 scripts to one strictness mode. The other scripts run in both modes.
+The list also includes 69 scripts for synchronous `using` declarations and loop headers.
+The interpreter runs 171 scripts with normal and stress collection. Flags restrict 64 of these scripts to one strictness mode.
+Each of the 556 runs uses a new realm with the original `sta.js` and `assert.js` files.
 The report gives the revision, result, path, modes, step count and collection count.
 Any harness error, unsupported operation or uncaught exception fails this check.
-These 402 runs cover part of the language. They give no evidence of browser compatibility.
+The compiler checks 30 more scripts for syntax errors. Two of these scripts specify one strictness mode.
+The 58 rows with `phase=parse` require a syntax error and do not run the script.
+These 614 checks cover part of the language. They give no evidence of browser compatibility.
 
 ### Check the Boacam built-ins with Test262
 
@@ -809,7 +811,25 @@ If a callback throws, the stack calls the remaining callbacks in reverse order.
 A single exception keeps its identity. Each subsequent exception becomes the `error` of a new `SuppressedError`.
 The `suppressed` property holds the previous exception.
 The iterator disposal method calls `return` if available and discards the result.
-The interpreter does not yet support `using` declarations or `AsyncDisposableStack`.
+
+Use a `using` declaration in a block or function for automatic disposal.
+
+```js
+const events = [];
+{
+  using stack = new DisposableStack();
+  stack.defer(() => events.push("closed"));
+  events.push("open");
+}
+events.join(","); // "open,closed"
+```
+
+Each binding is read-only. A value of `null` or `undefined` needs no disposal method.
+The interpreter saves the method when it initializes the binding.
+A return or an exception also causes disposal. A host interruption stops script execution immediately.
+In `for (using x of items)`, each iteration disposes its own resource before the next iteration.
+A resource in the initializer of a three-part `for` statement lasts until the loop ends.
+The interpreter does not yet support `await using` or `AsyncDisposableStack`.
 
 #### JSON
 
@@ -863,6 +883,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values`, `compact_notation_scales_and_carries`, `number_range_conversion_parts_and_legacy_receivers`, `localized_currency_names` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
 | `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
+| `using` declarations | `using_declarations_unwind_on_scope_exit` | Block and function exits, loop order, exceptions and read-only bindings |
 | `DisposableStack` and iterator disposal | `disposable_stack_roots_reentry_and_suppression` | Callback order, nested disposal, moves, receivers and errors |
 | `Intl.DateTimeFormat` and `Date` locale methods | `localized_dates_preserve_offsets_fields_and_range_sources`, `timezone_identifiers_and_transitions` | Zone names, offsets, clock changes, field widths and range sources |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |

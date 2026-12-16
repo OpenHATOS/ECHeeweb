@@ -53,10 +53,14 @@ pub(super) struct Frame {
     pub pending: Option<Js<V>>,
     pub last: V,
     pub labels: Vec<Rc<str>>,
+    pub resources: Option<disposable::Resources>,
     pub enumeration: Option<Box<control::Enumeration>>,
 }
 impl Trace for Frame {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        if let Some(resources) = &self.resources {
+            resources.trace(visit);
+        }
         visit(self.env);
         visit(self.var_env);
         self.receiver.trace(visit);
@@ -95,6 +99,7 @@ impl Frame {
             pending: None,
             last: V::Empty,
             labels: Vec::new(),
+            resources: None,
             enumeration: None,
         }
     }
@@ -209,7 +214,21 @@ impl Runtime {
             let start = self.temporary.len();
             f.trace(&mut |key| self.temporary.push(key));
             self.active_operands = operands + f.stack.len();
-            let result = self.step(&mut f);
+            let mut result = self.step(&mut f);
+            // A declaration registers on the enclosing scope frame. Unwind
+            // before delivering either a value or an abrupt completion.
+            if matches!(result, Ok(Move::Done(_)) | Err(_))
+                && let Some(resources) = f.resources.take()
+            {
+                let completion = match result {
+                    Ok(Move::Done(value)) => Ok(value),
+                    Err(error) => Err(error),
+                    _ => return Err(Fault::Internal),
+                };
+                result = self
+                    .dispose_resources(resources, completion)
+                    .map(Move::Done);
+            }
             self.temporary.truncate(start);
             operands += f.stack.len();
             if operands > self.limits.operands {

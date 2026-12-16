@@ -2802,3 +2802,33 @@ fn disposable_stack_roots_reentry_and_suppression() {
         }
     }
 }
+
+#[test]
+fn using_declarations_unwind_on_scope_exit() {
+    for stress in [false, true] {
+        for source in [
+            "let a=[];function f(){using r={[Symbol.dispose](){a.push(2)}};a.push(1);return {v:3}}a.push(f().v);a.join()==='1,2,3'",
+            "let x={},y={};try{using r={[Symbol.dispose](){throw x}};throw y}catch(e){e instanceof SuppressedError&&e.error===x&&e.suppressed===y}",
+            "let e={},a=[];try{using r={[Symbol.dispose](){a.push(1)}},s={get [Symbol.dispose](){throw e}}}catch(x){a.length===1&&x===e}",
+            "let a=[];for(using r={[Symbol.dispose](){a.push('end')}};a.length<3;){a.push(a.length);if(a.length===1)continue;break}a.join()==='0,1,end'",
+            "let a=[];function r(n){return {[Symbol.dispose](){a.push(n)}}}for(using x of [r(1),r(2)]){a.push(0);continue}a.join()==='0,1,0,2'",
+            "let a=[];let iter={[Symbol.iterator](){return this},next(){return {value:{[Symbol.dispose](){a.push(1)}}}},return(){a.push(2);return {}}};for(using x of iter){break}a.join()==='1,2'",
+            "let a=[];let iter={[Symbol.iterator](){return this},next(){return {value:1}},return(){a.push(1);return {}}};try{for(using x of iter){a.push(0)}}catch(e){e instanceof TypeError&&a.join()==='1'}",
+            "let a=[];try{using x={[Symbol.dispose](){a.push(1)}};x=null}catch(e){a.push(e instanceof TypeError)}a.join()==='1,true'",
+            "try{x;using x=null}catch(e){e instanceof ReferenceError}",
+            "try{using x=x}catch(e){e instanceof ReferenceError}",
+            "let a=[];try{using r={[Symbol.dispose](){a.push(1)}};null.foo}catch(e){a.push(e instanceof TypeError)}finally{a.push(3)}a.join()==='1,true,3'",
+            "let n=0;{using x=new DisposableStack();x.defer(()=>n++)}n===1",
+            "let a=[];{using x={[Symbol.dispose](){a.push(1)}};for(let i=0;i<2;i++){}a.push(2)}a.join()==='2,1'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

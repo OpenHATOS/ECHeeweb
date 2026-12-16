@@ -48,7 +48,10 @@ impl Runtime {
                         self.tick()?;
                         let decl = child(unit, id, i)?;
                         for name in self.pattern_names(unit, child(unit, decl, 0)?)? {
-                            names.insert(name, (!kind.is_var(), !kind.is_const()));
+                            names.insert(
+                                name,
+                                (!kind.is_var(), !kind.is_const() && !kind.is_using()),
+                            );
                         }
                     }
                 }
@@ -201,6 +204,36 @@ impl Runtime {
                 .get_mut(&name)
                 .ok_or(Fault::Internal)?;
             slot.value = value;
+        }
+        Ok(())
+    }
+
+    // NamedEvaluation applies to an anonymous function expression inside
+    // parentheses, but not to the result of a sequence or a call.
+    pub(super) fn name_initializer(
+        &mut self,
+        unit: &Bytecode,
+        mut expr: u32,
+        pattern: u32,
+        value: &V,
+    ) -> Js<()> {
+        while let Some(Op::Forward(id)) = unit.blocks()[expr as usize].code.first().map(|i| &i.op) {
+            self.tick()?;
+            expr = *id;
+        }
+        if matches!(
+            action(unit, expr),
+            Some((Action::Function { .. }, 2) | (Action::Arrow { .. }, _))
+        ) {
+            let name = binding(unit, pattern)?;
+            self.define_own(
+                value.key()?,
+                "name".into(),
+                Property {
+                    configurable: true,
+                    ..Property::fixed(V::text(&name))
+                },
+            )?;
         }
         Ok(())
     }
