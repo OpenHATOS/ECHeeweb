@@ -675,6 +675,11 @@ The `temporal` job saves the `plain-date.tsv` report. It covers 656 scripts unde
 The large arithmetic tests for `since` and `until` allow 90 seconds each when the collector runs at each allocation.
 The interpreter keeps its usual instruction and heap limits.
 
+The same job checks all 493 `Temporal.PlainTime` scripts in 1,972 checks in `plain-time.tsv`.
+It saves the 48 checks for 12 locale scripts in `time-intl.tsv`.
+The `now.tsv` report has 284 checks for the 66 `Temporal.Now` scripts and five scripts for the `Temporal` object.
+The `now-intl.tsv` report adds 12 checks for three time zone scripts.
+
 The `utility.tsv` report covers 917 of 957 scripts in 3,642 checks.
 It includes all 327 scripts for `Math` and all 153 for `Reflect`.
 It also covers 164 of 166 scripts for `JSON` and 273 of 311 for `Proxy`.
@@ -731,6 +736,12 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_DURATION_REPORT="$PWD/duration.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_duration -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_DATE_REPORT="$PWD/plain-date.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_date -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_TIME_REPORT="$PWD/plain-time.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_time -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_TIME_INTL_REPORT="$PWD/time-intl.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_time_intl -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_NOW_REPORT="$PWD/now.tsv" BOACAM_NOW_INTL_REPORT="$PWD/now-intl.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_now -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_UTILITY_REPORT="$PWD/utility.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_utility -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
@@ -813,7 +824,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 
 The locales job saves `intl.tsv`, `number.tsv` and `locale-method.tsv` for 30 days.
 The three reports cover 1,279 different scripts under `test/intl402`.
-Of the other 2,142 scripts, 2,131 need Temporal and 11 need another realm.
+The temporal job adds 15 locale scripts for `PlainTime` and `Now`.
+Of the other 2,127 scripts, 2,116 need Temporal and 11 need another realm.
 
 The `locale-method.tsv` report adds 288 checks for 72 scripts.
 It covers all 22 scripts at the top level and locale methods on arrays, typed arrays, strings, numbers and BigInts.
@@ -1033,6 +1045,12 @@ Pass `{overflow: "reject"}` as the second argument to `add` to get a `RangeError
 Use `date.toZonedDateTime({timeZone: "America/New_York", plainTime: "02:30"})` to apply a time zone.
 On March 10, 2024, this returns 03:30 because the clock skips one hour.
 
+Use `Temporal.PlainTime` for a time without a date.
+For example, `Temporal.PlainTime.from("23:59:59.999999999").add({nanoseconds: 1}).toString()` returns `00:00:00`.
+Use `Temporal.Now.instant()` for the current instant. It uses the same millisecond clock as `Date.now()`.
+The default time zone is UTC. Use `Temporal.Now.zonedDateTimeISO("Asia/Tokyo")` to select a different zone.
+A formatter uses its time zone for an instant. A plain date or time keeps its original fields.
+
 The other Temporal types have partial support. The interpreter does not yet support all calendar operations.
 
 #### Iterator methods and patterns
@@ -1175,6 +1193,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Math` | `math_numbers_and_conversions`, `utility.tsv` | Signed zero, powers, rounding, integer multiplication and conversion order |
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
+| `Temporal.PlainTime`, `Temporal.Now` | `temporal_instants_and_calendar_fields`, `plain-time.tsv`, `now.tsv`, `time-intl.tsv`, `now-intl.tsv` | Clock precision, midnight, time zones and locale options |
 | `Temporal.PlainDate` | `temporal_instants_and_calendar_fields`, `plain-date.tsv` | Date arithmetic, calendars, format and conversion to a zoned time |
 | `Temporal.Duration` | `temporal_instants_and_calendar_fields`, `duration.tsv` | Field changes, calendar units, time zones and rounding |
 | `Date`, `Temporal.Instant` | `temporal_instants_and_calendar_fields`, `date.tsv`, `instant.tsv` | Time limits, epoch conversion, rounding and time zones |

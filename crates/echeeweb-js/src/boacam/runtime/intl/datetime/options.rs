@@ -149,6 +149,9 @@ impl Runtime {
         self.intl_option(opt, "formatMatcher", &["basic", "best fit"])?;
         let date_style = self.intl_option(opt, "dateStyle", STYLES)?;
         let time_style = self.intl_option(opt, "timeStyle", STYLES)?;
+        let default_components = fields
+            .keys()
+            .all(|key| matches!(*key, "era" | "timeZoneName"));
         if date_style.is_some() || time_style.is_some() {
             if !fields.is_empty()
                 || (mode == Mode::Date && time_style.is_some())
@@ -199,6 +202,7 @@ impl Runtime {
             cycle,
             zone,
             fields,
+            default_components,
             date_style,
             time_style,
         })

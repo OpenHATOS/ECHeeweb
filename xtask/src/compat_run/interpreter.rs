@@ -2942,6 +2942,36 @@ fn boacam_duration() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_now() -> Result<(), String> {
+    temporal_cases(
+        "built-ins",
+        &[
+            "Now",
+            "getOwnPropertyNames.js",
+            "keys.js",
+            "prop-desc.js",
+            "toStringTag",
+        ],
+        "BOACAM_NOW_REPORT",
+        71,
+    )?;
+    temporal_cases("intl402", &["Now"], "BOACAM_NOW_INTL_REPORT", 3)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_time_intl() -> Result<(), String> {
+    temporal_cases("intl402", &["PlainTime"], "BOACAM_TIME_INTL_REPORT", 12)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_plain_time() -> Result<(), String> {
+    temporal_suite("PlainTime", "BOACAM_PLAIN_TIME_REPORT", 493)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_plain_date() -> Result<(), String> {
     temporal_suite("PlainDate", "BOACAM_PLAIN_DATE_REPORT", 656)
 }

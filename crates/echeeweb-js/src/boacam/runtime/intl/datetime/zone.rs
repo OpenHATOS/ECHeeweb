@@ -3,7 +3,7 @@
 use super::*;
 use jiff::{Timestamp, tz::TimeZone};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum Zone {
     Named(&'static str, TimeZone),
     Fixed(String, i32),

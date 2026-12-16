@@ -220,13 +220,21 @@ jobs:
           cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
           test -s "$BOACAM_PRIMITIVE_REPORT"
 
-      - name: Check Temporal.PlainDate
+      - name: Check Temporal.PlainDate, Temporal.PlainTime and Temporal.Now
         if: matrix.suite == 'temporal'
         env:
+          BOACAM_PLAIN_TIME_REPORT: ${{ runner.temp }}/boacam-reports/plain-time.tsv
+          BOACAM_TIME_INTL_REPORT: ${{ runner.temp }}/boacam-reports/time-intl.tsv
+          BOACAM_NOW_REPORT: ${{ runner.temp }}/boacam-reports/now.tsv
+          BOACAM_NOW_INTL_REPORT: ${{ runner.temp }}/boacam-reports/now-intl.tsv
           BOACAM_PLAIN_DATE_REPORT: ${{ runner.temp }}/boacam-reports/plain-date.tsv
         run: |
           mkdir -p "$RUNNER_TEMP/boacam-reports"
-          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_date -- --ignored --nocapture
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_plain_date boacam_plain_time boacam_time_intl boacam_now
+          test -s "$BOACAM_PLAIN_TIME_REPORT"
+          test -s "$BOACAM_TIME_INTL_REPORT"
+          test -s "$BOACAM_NOW_REPORT"
+          test -s "$BOACAM_NOW_INTL_REPORT"
           test -s "$BOACAM_PLAIN_DATE_REPORT"
 
       - name: Check Date, Temporal.Instant and Temporal.Duration

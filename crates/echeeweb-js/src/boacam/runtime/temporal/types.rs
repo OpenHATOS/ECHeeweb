@@ -94,6 +94,14 @@ impl Runtime {
                 ObjectKind::ZonedDateTime(Rc::new(date)),
             );
         }
+        if id == "Temporal.PlainTime.compare" {
+            let a = self.clock_argument(arg(args, 0), V::Undefined)?;
+            let b = self.clock_argument(arg(args, 1), V::Undefined)?;
+            return Ok(V::Number(a.cmp(&b) as i8 as f64));
+        }
+        if let Some(field) = id.strip_prefix("Temporal.PlainTime.prototype.") {
+            return self.plain_time_method(this.key()?, field, args);
+        }
         if id == "Temporal.PlainDate.compare" {
             let a = self.plain_date_argument(arg(args, 0), V::Undefined)?;
             let b = self.plain_date_argument(arg(args, 1), V::Undefined)?;

@@ -234,6 +234,24 @@ const METHODS: &[(&str, usize)] = &[
     ("Temporal.PlainYearMonth.prototype.inLeapYear", 0),
     ("Temporal.PlainYearMonth.from", 1),
     ("Temporal.PlainMonthDay.from", 1),
+    ("Temporal.Now.instant", 0),
+    ("Temporal.Now.plainDateTimeISO", 0),
+    ("Temporal.Now.plainDateISO", 0),
+    ("Temporal.Now.plainTimeISO", 0),
+    ("Temporal.Now.timeZoneId", 0),
+    ("Temporal.Now.zonedDateTimeISO", 0),
+    ("Temporal.PlainTime.compare", 2),
+    ("Temporal.PlainTime.prototype.add", 1),
+    ("Temporal.PlainTime.prototype.subtract", 1),
+    ("Temporal.PlainTime.prototype.equals", 1),
+    ("Temporal.PlainTime.prototype.since", 1),
+    ("Temporal.PlainTime.prototype.until", 1),
+    ("Temporal.PlainTime.prototype.with", 1),
+    ("Temporal.PlainTime.prototype.round", 1),
+    ("Temporal.PlainTime.prototype.toJSON", 0),
+    ("Temporal.PlainTime.prototype.toString", 0),
+    ("Temporal.PlainTime.prototype.toLocaleString", 0),
+    ("Temporal.PlainTime.prototype.valueOf", 0),
     ("Temporal.PlainTime.from", 1),
     ("Temporal.PlainDateTime.from", 1),
     ("Temporal.ZonedDateTime.prototype.equals", 1),
@@ -258,6 +276,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Temporal.PlainDate.prototype.toZonedDateTime", 1),
     ("Temporal.PlainDate.prototype.toJSON", 0),
     ("Temporal.PlainDate.prototype.toString", 0),
+    ("Temporal.PlainDateTime.prototype.toLocaleString", 0),
     ("Temporal.PlainDate.prototype.toLocaleString", 0),
     ("Temporal.PlainDate.prototype.valueOf", 0),
     ("Temporal.PlainDate.prototype.toPlainDateTime", 0),
@@ -904,6 +923,13 @@ impl Runtime {
             let k = self.install_cell(name, JsObject::new(Some(root), ObjectKind::Ordinary))?;
             self.install_global(name, k)?;
         }
+        let now = self.install_cell(
+            "Temporal.Now",
+            JsObject::new(Some(root), ObjectKind::Ordinary),
+        )?;
+        let temporal = self.intrinsic("Temporal")?;
+        self.object_mut(temporal)?
+            .insert("Now".into(), Property::hidden(V::Object(now)));
         self.install_cell(
             "Segments.prototype",
             JsObject::new(Some(root), ObjectKind::Ordinary),
@@ -1048,6 +1074,7 @@ impl Runtime {
             "Atomics",
             "Intl",
             "Temporal",
+            "Temporal.Now",
             "Temporal.Duration.prototype",
             "Temporal.PlainTime.prototype",
             "Temporal.PlainMonthDay.prototype",
@@ -1119,6 +1146,7 @@ impl Runtime {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
             let getter = (base.starts_with("Temporal.")
+                && base.ends_with(".prototype")
                 && matches!(
                     name,
                     "year"
@@ -1329,7 +1357,9 @@ impl Runtime {
         if matches!(
             id,
             "Temporal.Instant.prototype.toLocaleString"
+                | "Temporal.PlainTime.prototype.toLocaleString"
                 | "Temporal.PlainDate.prototype.toLocaleString"
+                | "Temporal.PlainDateTime.prototype.toLocaleString"
         ) {
             return self.datetime_builtin(id, this, args, new_target);
         }

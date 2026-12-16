@@ -14,7 +14,7 @@ enum Mode {
 }
 type Fields = std::collections::BTreeMap<&'static str, String>;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(in super::super) struct DateTimeFormat {
     base: &'static str,
     locale: String,
@@ -23,6 +23,7 @@ pub(in super::super) struct DateTimeFormat {
     cycle: String,
     zone: Zone,
     fields: Fields,
+    default_components: bool,
     date_style: Option<String>,
     time_style: Option<String>,
 }
@@ -49,6 +50,73 @@ impl Runtime {
         value: V,
         parts: bool,
     ) -> Js<V> {
+        // The same bound formatter can receive a legacy Date, a wall clock
+        // value and an Instant in succession. Never mutate the stored options.
+        if let V::Object(k) = value {
+            let temporal = match &self.object(k)?.kind {
+                ObjectKind::Instant(t) => Some((t.epoch_milliseconds(), None, Mode::Both)),
+                ObjectKind::PlainDate(d) => Some((
+                    (d.epoch_ns_for_utc().as_i128() / 1_000_000) as i64,
+                    Some(d.calendar().identifier()),
+                    Mode::Date,
+                )),
+                ObjectKind::PlainDateTime(d) => Some((
+                    d.epoch_ns_for_utc().as_i128().div_euclid(1_000_000) as i64,
+                    Some(d.calendar().identifier()),
+                    Mode::Both,
+                )),
+                ObjectKind::PlainTime(t) => Some((
+                    t.epoch_ns_for_utc().as_i128().div_euclid(1_000_000) as i64,
+                    Some("iso8601"),
+                    Mode::Time,
+                )),
+                _ => None,
+            };
+            if let Some((ms, calendar, mode)) = temporal {
+                let mut local = (*state).clone();
+                if let Some(cal) = calendar {
+                    if cal != "iso8601" && cal != local.calendar {
+                        return Err(invalid());
+                    }
+                    local.zone = Zone::parse("UTC")?;
+                    local.fields.remove("timeZoneName");
+                }
+                if mode == Mode::Time {
+                    local.fields.retain(|k, _| {
+                        matches!(
+                            *k,
+                            "hour" | "minute" | "second" | "fractionalSecondDigits" | "dayPeriod"
+                        )
+                    });
+                    local.date_style = None;
+                }
+                if mode == Mode::Date {
+                    local
+                        .fields
+                        .retain(|k, _| matches!(*k, "weekday" | "era" | "year" | "month" | "day"));
+                    local.time_style = None;
+                } else if local.date_style.is_none()
+                    && local.time_style.is_none()
+                    && local.default_components
+                {
+                    let hour = if local.cycle.starts_with("h2") {
+                        "2-digit"
+                    } else {
+                        "numeric"
+                    };
+                    local.fields.insert("hour", hour.into());
+                    local.fields.insert("minute", "2-digit".into());
+                    local.fields.insert("second", "2-digit".into());
+                }
+                if local.fields.is_empty()
+                    && local.date_style.is_none()
+                    && local.time_style.is_none()
+                {
+                    return Err(incompatible_date());
+                }
+                return self.date_output(local.render(ms, None)?, parts, false);
+            }
+        }
         let n = if value == V::Undefined {
             date::now()
         } else {
@@ -64,29 +132,25 @@ impl Runtime {
         args: &[V],
         new: Option<Key>,
     ) -> Js<V> {
-        if id == "Temporal.PlainDate.prototype.toLocaleString" {
-            let ObjectKind::PlainDate(date) = &self.object(this.key()?)?.kind else {
-                return Err(incompatible_date());
+        if id.starts_with("Temporal.") {
+            let mode = match (id, &self.object(this.key()?)?.kind) {
+                ("Temporal.PlainTime.prototype.toLocaleString", ObjectKind::PlainTime(_)) => {
+                    Mode::Time
+                }
+                ("Temporal.PlainDate.prototype.toLocaleString", ObjectKind::PlainDate(_)) => {
+                    Mode::Date
+                }
+                (
+                    "Temporal.PlainDateTime.prototype.toLocaleString",
+                    ObjectKind::PlainDateTime(_),
+                )
+                | ("Temporal.Instant.prototype.toLocaleString", ObjectKind::Instant(_)) => {
+                    Mode::Both
+                }
+                _ => return Err(incompatible_date()),
             };
-            let ms = (date.epoch_ns_for_utc().as_i128() / 1_000_000) as i64;
-            let calendar = date.calendar().identifier();
-            let mut state = self.date_options(args, Mode::Date)?;
-            if calendar != "iso8601" && calendar != state.calendar {
-                return Err(invalid());
-            }
-            state.zone = Zone::parse("UTC")?;
-            return self.date_output(state.render(ms, None)?, false, false);
-        }
-        if id == "Temporal.Instant.prototype.toLocaleString" {
-            let ObjectKind::Instant(instant) = self.object(this.key()?)?.kind else {
-                return Err(incompatible_date());
-            };
-            let state = self.date_options(args, Mode::Both)?;
-            return self.date_output(
-                state.render(instant.epoch_milliseconds(), None)?,
-                false,
-                false,
-            );
+            let state = self.date_options(args, mode)?;
+            return self.format_date(Rc::new(state), this, false);
         }
         if id.starts_with("Date.prototype.") {
             let ObjectKind::Date(n) = self.object(this.key()?)?.kind else {

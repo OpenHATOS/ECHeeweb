@@ -2824,6 +2824,7 @@ fn localized_dates_preserve_offsets_fields_and_range_sources() {
             "let d=new Intl.DateTimeFormat('en',{month:'narrow'});d.format(0)==='J'",
             "let d=new Intl.DateTimeFormat('en',{dayPeriod:'long'});d.format(43200000)==='noon'&&d.format(43201000)==='in the afternoon'",
             "let d=new Intl.DateTimeFormat('en',{year:'numeric',timeZone:'+23:59'});d.format(8640000000000000).includes('275760')",
+            "let f=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York'});let i=new Temporal.Instant(0n);let s=f.format(i);f.format(new Temporal.PlainDate(1970,1,1))==='1/1/1970'&&f.format(i)===s&&f.format(0)==='12/31/1969'&&f.formatToParts(i).some(p=>p.type==='hour')",
             "let d=new Intl.DateTimeFormat('en',{calendar:'islamicc'});d.resolvedOptions().calendar==='islamic-civil'",
         ] {
             let mut realm = runtime(stress).into_realm();
@@ -3403,6 +3404,10 @@ fn temporal_instants_and_calendar_fields() {
             "let d=new Temporal.PlainDate(2024,2,29);d.with({year:2023}).equals('2023-02-28')&&d.toPlainMonthDay().day===29&&d.toPlainYearMonth().daysInMonth===29",
             "let d=new Temporal.PlainDate(2024,2,29);d.toLocaleString('en-US',{timeZone:'Pacific/Kiritimati'})==='2/29/2024'",
             "let d=new Temporal.PlainDateTime(2024,2,29,13);d.monthCode==='M02'&&d.daysInMonth===29&&d.inLeapYear&&d.hour===13",
+            "let n=Temporal.Now;n.timeZoneId()==='UTC'&&n.instant().epochNanoseconds%1000000n===0n&&n.plainTimeISO() instanceof Temporal.PlainTime&&n.zonedDateTimeISO('Asia/Tokyo').timeZoneId==='Asia/Tokyo'",
+            "let t=Temporal.PlainTime.from('23:59:59.999999999');t.add({nanoseconds:1}).toString()==='00:00:00'&&t.round('minute').hour===0",
+            "let t=Temporal.PlainTime.from('1200');t.with({minute:30}).since(t).minutes===30&&Temporal.PlainTime.compare(t,'13:00')===-1",
+            "let t=new Temporal.PlainTime(9);let rejected=false;try{t.with({minute:-1},{overflow:'reject'})}catch(e){rejected=e instanceof RangeError}rejected&&t.with({minute:-1}).minute===0",
             "let t=new Temporal.PlainTime(23,59,58,999,998,997);t.minute===59&&t.nanosecond===997",
             "let i=new Temporal.Instant(0n);let d=i.until(i.add({seconds:1,milliseconds:500}));d.toString()==='PT1.5S'&&d.total('milliseconds')===1500",
             "let d=Temporal.Duration.from({minutes:3});let f=new Intl.DurationFormat('en');let s=d.toLocaleString('en');Object.defineProperty(d,'minutes',{get(){throw 1}});s===f.format(d)&&s===f.format({minutes:3})",

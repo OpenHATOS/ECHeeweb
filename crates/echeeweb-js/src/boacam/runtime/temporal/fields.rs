@@ -74,6 +74,22 @@ impl Runtime {
             .transpose()
     }
 
+    pub(super) fn check_temporal_patch(&mut self, k: Key) -> Js<()> {
+        if matches!(
+            self.object(k)?.kind,
+            ObjectKind::PlainDate(_)
+                | ObjectKind::PlainDateTime(_)
+                | ObjectKind::PlainMonthDay(_)
+                | ObjectKind::PlainTime(_)
+                | ObjectKind::PlainYearMonth(_)
+                | ObjectKind::ZonedDateTime(_)
+        ) || self.get(k, "calendar")? != V::Undefined
+            || self.get(k, "timeZone")? != V::Undefined
+        {
+            return Err(wrong_type());
+        }
+        Ok(())
+    }
     pub(super) fn date_fields(
         &mut self,
         k: Key,
@@ -83,19 +99,7 @@ impl Runtime {
         let mut bag = PartialZonedDateTime::new();
         let partial = patch.is_some();
         bag.calendar = if let Some(calendar) = patch {
-            if matches!(
-                self.object(k)?.kind,
-                ObjectKind::PlainDate(_)
-                    | ObjectKind::PlainDateTime(_)
-                    | ObjectKind::PlainMonthDay(_)
-                    | ObjectKind::PlainTime(_)
-                    | ObjectKind::PlainYearMonth(_)
-                    | ObjectKind::ZonedDateTime(_)
-            ) || self.get(k, "calendar")? != V::Undefined
-                || self.get(k, "timeZone")? != V::Undefined
-            {
-                return Err(wrong_type());
-            }
+            self.check_temporal_patch(k)?;
             calendar
         } else {
             self.bag_calendar(k)?

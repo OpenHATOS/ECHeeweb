@@ -2,7 +2,11 @@
 use super::fields::temporal_error;
 use super::types::wrong_type;
 use super::*;
-use temporal_rs::{PlainTime, options::DisplayCalendar, partial::PartialTime};
+use temporal_rs::{
+    PlainTime,
+    options::{DisplayCalendar, Overflow},
+    partial::PartialTime,
+};
 
 impl Runtime {
     fn optional_clock(&mut self, value: V) -> Js<Option<PlainTime>> {
@@ -24,17 +28,8 @@ impl Runtime {
                 ObjectKind::PlainDateTime(v) => v.to_plain_time(),
                 ObjectKind::ZonedDateTime(v) => v.to_plain_time(),
                 _ => {
-                    let mut t = PartialTime::new();
-                    let byte = |n: i32| n.clamp(0, 255) as u8;
-                    let short = |n: i32| n.clamp(0, 65535) as u16;
-                    t.hour = self.bag_number(k, "hour")?.map(byte);
-                    t.microsecond = self.bag_number(k, "microsecond")?.map(short);
-                    t.millisecond = self.bag_number(k, "millisecond")?.map(short);
-                    t.minute = self.bag_number(k, "minute")?.map(byte);
-                    t.nanosecond = self.bag_number(k, "nanosecond")?.map(short);
-                    t.second = self.bag_number(k, "second")?.map(byte);
-                    return PlainTime::from_partial(t, self.overflow_option(options)?)
-                        .map_err(temporal_error);
+                    let (fields, overflow) = self.time_fields(k, options)?;
+                    return PlainTime::from_partial(fields, overflow).map_err(temporal_error);
                 }
             },
             _ => return Err(wrong_type()),
@@ -165,6 +160,97 @@ impl Runtime {
             "Temporal.PlainDate",
             None,
             ObjectKind::PlainDate(Rc::new(result)),
+        )
+    }
+}
+
+impl Runtime {
+    fn time_fields(&mut self, k: Key, options: V) -> Js<(PartialTime, Option<Overflow>)> {
+        // Keep signed values until all getters and the overflow option run.
+        let mut fields = [None; 6];
+        for (i, name) in [
+            (0, "hour"),
+            (4, "microsecond"),
+            (3, "millisecond"),
+            (1, "minute"),
+            (5, "nanosecond"),
+            (2, "second"),
+        ] {
+            fields[i] = self.bag_number(k, name)?;
+        }
+        if fields.iter().all(Option::is_none) {
+            return Err(wrong_type());
+        }
+        let overflow = self.overflow_option(options)?;
+        if overflow == Some(Overflow::Reject) && fields.iter().flatten().any(|n| *n < 0) {
+            return Err(range());
+        }
+        let byte = |n: i32| n.clamp(0, 255) as u8;
+        let short = |n: i32| n.clamp(0, 65535) as u16;
+        let mut t = PartialTime::new();
+        t.hour = fields[0].map(byte);
+        t.minute = fields[1].map(byte);
+        t.second = fields[2].map(byte);
+        t.millisecond = fields[3].map(short);
+        t.microsecond = fields[4].map(short);
+        t.nanosecond = fields[5].map(short);
+        Ok((t, overflow))
+    }
+
+    pub(super) fn plain_time_method(&mut self, k: Key, field: &str, args: &[V]) -> Js<V> {
+        let ObjectKind::PlainTime(time) = &self.object(k)?.kind else {
+            return Err(wrong_type());
+        };
+        let time = **time;
+        let first = arg(args, 0);
+        let result = match field {
+            "valueOf" => return Err(wrong_type()),
+            "toJSON" | "toString" => {
+                let options = if field == "toJSON" || first == V::Undefined {
+                    None
+                } else {
+                    Some(first.key()?)
+                };
+                let text = time
+                    .to_ixdtf_string(self.temporal_string_options(options)?)
+                    .map_err(temporal_error)?;
+                self.charge_text(text.len())?;
+                return Ok(V::text(&text));
+            }
+            "equals" | "since" | "until" => {
+                let other = self.clock_argument(first, V::Undefined)?;
+                if field == "equals" {
+                    return Ok(V::Bool(time == other));
+                }
+                let options = self.temporal_difference_options(arg(args, 1))?;
+                let duration = if field == "since" {
+                    time.since(&other, options)
+                } else {
+                    time.until(&other, options)
+                }
+                .map_err(temporal_error)?;
+                return self.temporal_object(
+                    "Temporal.Duration",
+                    None,
+                    ObjectKind::Duration(Rc::new(duration)),
+                );
+            }
+            "add" => time.add(&self.duration_argument(first)?),
+            "subtract" => time.subtract(&self.duration_argument(first)?),
+            "round" => time.round(self.instant_rounding(first)?),
+            "with" => {
+                let key = first.key()?;
+                self.check_temporal_patch(key)?;
+                let (patch, overflow) = self.time_fields(key, arg(args, 1))?;
+                time.with(patch, overflow)
+            }
+            _ => return self.temporal_field("Temporal.PlainTime", field, k),
+        }
+        .map_err(temporal_error)?;
+        self.temporal_object(
+            "Temporal.PlainTime",
+            None,
+            ObjectKind::PlainTime(Rc::new(result)),
         )
     }
 }

@@ -48,6 +48,9 @@ impl Runtime {
         args: &[V],
         target: Option<Key>,
     ) -> Js<V> {
+        if let Some(method) = id.strip_prefix("Temporal.Now.") {
+            return self.temporal_now(method, arg(args, 0));
+        }
         if id.starts_with("Temporal.") && !id.starts_with("Temporal.Instant") {
             return self.temporal_type(id, this, args, target);
         }
@@ -343,4 +346,50 @@ fn validate_calendar(text: &str) -> Js<()> {
         return Err(range());
     }
     Ok(())
+}
+
+impl Runtime {
+    // Keep the clock resolution and default time zone identical to Date.
+    fn temporal_now(&mut self, method: &str, input: V) -> Js<V> {
+        if method == "timeZoneId" {
+            return Ok(V::text("UTC"));
+        }
+        let read_clock =
+            || Instant::from_epoch_milliseconds(date::now() as i64).map_err(|_| range());
+        if method == "instant" {
+            return self.temporal_object(
+                "Temporal.Instant",
+                None,
+                ObjectKind::Instant(read_clock()?),
+            );
+        }
+        let timezone = self.temporal_zone(if input == V::Undefined {
+            V::text("UTC")
+        } else {
+            input
+        })?;
+        let zoned = read_clock()?
+            .to_zoned_date_time_iso_with_provider(timezone, &zone::provider())
+            .map_err(fields::temporal_error)?;
+        let (class, kind) = match method {
+            "plainDateTimeISO" => (
+                "Temporal.PlainDateTime",
+                ObjectKind::PlainDateTime(Rc::new(zoned.to_plain_date_time())),
+            ),
+            "plainDateISO" => (
+                "Temporal.PlainDate",
+                ObjectKind::PlainDate(Rc::new(zoned.to_plain_date())),
+            ),
+            "plainTimeISO" => (
+                "Temporal.PlainTime",
+                ObjectKind::PlainTime(Rc::new(zoned.to_plain_time())),
+            ),
+            "zonedDateTimeISO" => (
+                "Temporal.ZonedDateTime",
+                ObjectKind::ZonedDateTime(Rc::new(zoned)),
+            ),
+            _ => return Err(Fault::Internal),
+        };
+        self.temporal_object(class, None, kind)
+    }
 }
