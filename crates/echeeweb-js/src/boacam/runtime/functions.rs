@@ -225,7 +225,10 @@ impl Runtime {
             action(unit, expr),
             Some((Action::Function { .. }, 2) | (Action::Arrow { .. }, _))
         ) {
-            let name = binding(unit, pattern)?;
+            let name = match unit.blocks()[pattern as usize].code[0].op {
+                Op::Resolve(slot) => unit.names()[slot as usize].spelling.as_str().into(),
+                _ => binding(unit, pattern)?,
+            };
             self.define_own(
                 value.key()?,
                 "name".into(),
@@ -665,7 +668,7 @@ impl Runtime {
                 Some((Action::Parameter, n)) => {
                     let value = args.get(i).cloned().unwrap_or(V::Undefined);
                     if n == 2 && value == V::Undefined {
-                        self.parameter_default(frame.frame(child(&unit, param, 1)?))?
+                        self.pattern_expression(frame.frame(child(&unit, param, 1)?), true)?
                     } else {
                         value
                     }
@@ -687,173 +690,6 @@ impl Runtime {
 }
 
 impl Runtime {
-    fn parameter_default(&mut self, frame: Frame) -> Js<V> {
-        // A default can call the same function before its body starts.
-        if self.nested >= self.limits.nested_callbacks.min(16) || self.calls >= self.limits.calls {
-            return Err(Fault::Limit("nested callbacks"));
-        }
-        self.nested += 1;
-        let prior = self.calls;
-        self.calls += 1;
-        let result = self.run_frame(frame).and_then(|v| {
-            v.trace(&mut |key| self.temporary.push(key));
-            self.read(v)
-        });
-        self.calls = prior;
-        self.nested -= 1;
-        result
-    }
-
-    fn binding_default(&mut self, frame: &Frame, target: u32, value: V) -> Js<(u32, V)> {
-        let unit = &frame.unit;
-        if !matches!(action(unit, target), Some((Action::DefaultBinding, 2))) {
-            return Ok((target, value));
-        }
-        let v = if value == V::Undefined {
-            self.parameter_default(frame.frame(child(unit, target, 1)?))?
-        } else {
-            value
-        };
-        Ok((child(unit, target, 0)?, v))
-    }
-
-    pub(super) fn bind_pattern(
-        &mut self,
-        frame: &Frame,
-        pattern: u32,
-        value: V,
-        mut initialize: impl FnMut(&mut Self, Rc<str>, V) -> Js<()>,
-    ) -> Js<()> {
-        // Keep nested object and iterator continuations off the Rust stack.
-        // An iterator is on the stack only between successful steps, so a
-        // throwing next/done/value does not close that iterator a second time.
-        enum Task {
-            Visit(u32, V),
-            Object(u32, V, usize),
-            Array(u32, Option<(V, V)>, usize),
-        }
-        use Task::*;
-        let unit = &frame.unit;
-        let mut work = vec![Visit(pattern, value)];
-        let result = (|| -> Js<()> {
-            while let Some(task) = work.pop() {
-                self.tick()?;
-                if work.len() >= self.limits.operands {
-                    return Err(Fault::Limit("binding depth"));
-                }
-                match task {
-                    Visit(target, v) => {
-                        let (id, v) = self.binding_default(frame, target, v)?;
-                        v.trace(&mut |key| self.temporary.push(key));
-                        match action(unit, id) {
-                            Some((Action::ObjectPattern, _)) => {
-                                if v.nullish() {
-                                    return Err(Fault::Native(
-                                        NativeError::Type,
-                                        "Nullish object binding",
-                                    ));
-                                }
-                                work.push(Object(id, v, 0));
-                            }
-                            Some((Action::ArrayPattern, _)) => {
-                                let iter = self.iterator(v)?;
-                                iter.0.trace(&mut |key| self.temporary.push(key));
-                                iter.1.trace(&mut |key| self.temporary.push(key));
-                                work.push(Array(id, Some(iter), 0));
-                            }
-                            _ => initialize(self, binding(unit, id)?, v)?,
-                        }
-                    }
-                    Object(id, receiver, index) => {
-                        if index == action(unit, id).ok_or(Fault::Internal)?.1 {
-                            continue;
-                        }
-                        let prop = child(unit, id, index)?;
-                        if !matches!(
-                            action(unit, prop),
-                            Some((
-                                Action::BindingProperty {
-                                    computed: false,
-                                    ..
-                                },
-                                2
-                            ))
-                        ) {
-                            return Err(Fault::Unsupported("computed or rest binding property"));
-                        }
-                        let name = child(unit, prop, 0)?;
-                        let Op::Constant(slot) = unit.blocks()[name as usize].code[0].op else {
-                            return Err(Fault::Unsupported("binding property name"));
-                        };
-                        let name = self
-                            .literal(&unit.constants()[slot as usize])?
-                            .property_key()?;
-                        let key = self.box_value(receiver.clone())?;
-                        let v = self.get_with_receiver(key, &name, receiver.clone())?;
-                        work.push(Object(id, receiver, index + 1));
-                        work.push(Visit(child(unit, prop, 1)?, v));
-                    }
-                    Array(id, mut pending, index) => {
-                        if index == action(unit, id).ok_or(Fault::Internal)?.1 {
-                            if let Some(iter) = pending {
-                                self.close_iterator(&iter)?;
-                            }
-                            continue;
-                        }
-                        let target = child(unit, id, index)?;
-                        if matches!(action(unit, target), Some((Action::RestBinding, 1))) {
-                            let mut tail = Vec::new();
-                            if let Some(iter) = pending {
-                                while let Some(v) = self.advance(&iter)? {
-                                    self.tick()?;
-                                    if tail.len() >= self.limits.operands {
-                                        return Err(Fault::Limit("rest elements"));
-                                    }
-                                    v.trace(&mut |key| self.temporary.push(key));
-                                    tail.push(v);
-                                }
-                            }
-                            work.push(Visit(child(unit, target, 0)?, self.array_of(tail)?));
-                            continue;
-                        }
-                        let skip = matches!(action(unit, target), Some((Action::Hole, 0)));
-                        let mut v = V::Undefined;
-                        if let Some(iter) = &pending {
-                            let next = self
-                                .invoke(iter.1.clone(), iter.0.clone(), &[], false)?
-                                .key()?;
-                            if self.get(next, "done")?.truth() {
-                                pending = None;
-                            } else if !skip {
-                                v = self.get(next, "value")?;
-                            }
-                        }
-                        work.push(Array(id, pending, index + 1));
-                        if !skip {
-                            work.push(Visit(target, v));
-                        }
-                    }
-                }
-            }
-            Ok(())
-        })();
-        if let Err(error) = &result
-            && !error.fatal()
-        {
-            // Close from the innermost iterator out. Preserve the original
-            // throw completion unless a resource limit aborts the realm.
-            for task in work.into_iter().rev() {
-                if let Array(_, Some(iter), _) = task
-                    && let Err(close) = self.close_iterator(&iter)
-                    && close.fatal()
-                {
-                    return Err(close);
-                }
-            }
-        }
-        result
-    }
-
     fn arguments_object(
         &mut self,
         callee: Key,
@@ -919,19 +755,12 @@ impl Runtime {
                 for i in (0..count).rev() {
                     self.tick()?;
                     let prop = child(unit, id, i)?;
-                    if !matches!(
-                        action(unit, prop),
-                        Some((
-                            Action::BindingProperty {
-                                computed: false,
-                                ..
-                            },
-                            2
-                        ))
-                    ) {
-                        return Err(Fault::Unsupported("computed or rest binding property"));
-                    }
-                    work.push(child(unit, prop, 1)?);
+                    let target = match action(unit, prop) {
+                        Some((Action::BindingProperty { .. }, 2)) => child(unit, prop, 1)?,
+                        Some((Action::RestBinding, 1)) => child(unit, prop, 0)?,
+                        _ => return Err(Fault::Internal),
+                    };
+                    work.push(target);
                 }
             } else {
                 names.push(binding(unit, id)?);

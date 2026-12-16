@@ -603,14 +603,14 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-The report contains 4,560 checks. The interpreter runs 1,139 scripts with normal and stress collection.
+The report contains 4,580 checks. The interpreter runs 1,144 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts, eight iterator scripts and nine function scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
 It accepts `compareArray.js`, `compareIterator.js`, `deepEqual.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
 The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
-The 4,518 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+The 4,538 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
 The regular expression tests include all 114 generated Unicode set scripts and seven positive scripts for properties of strings.
 The compiler checks 21 more scripts for invalid properties of strings in both strictness modes.
@@ -628,6 +628,30 @@ The report includes the text budget and the cumulative use of UTF-16 units.
 The `String/prototype/repeat/repeat-string-n-times.js` script constructs its expected result with 10,000 concatenations.
 This loop alone allocates 50,005,000 units. The runner gives this case a budget of 67,108,864 units.
 The default budget remains 4,194,304 units.
+
+### Check iterator methods and destructuring with Test262
+
+Use a new file for each report.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_ITERATOR_REPORT="$PWD/iterator.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_iterator -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_PATTERN_REPORT="$PWD/patterns.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_patterns -- --ignored --nocapture
+```
+
+The baseline workflow saves both files.
+The iterator report covers 143 scripts under `test/built-ins/Iterator` with 572 runtime checks.
+It checks the constructor, prototype, `from` and methods that consume an iterator.
+Some scripts need classes, generators, a second realm or helpers for Temporal.
+The separate built-in report covers iterator disposal.
+
+The pattern report covers 1,368 of 1,606 scripts in eight directories under `test/language`.
+The assignment directories are `expressions/assignment/destructuring` and `expressions/assignment/dstr`.
+The other directories are the `dstr` subdirectories of `statements/let`, `statements/const`, `statements/variable`, `statements/try`, `statements/for` and `statements/for-of`.
+The other scripts require classes or generators.
+The interpreter runs 1,189 scripts in 4,560 checks. The compiler checks 179 invalid scripts in 316 parse checks.
+The report contains 4,876 checks in total.
 
 ### Check Boacam locale operations with Test262
 
@@ -746,7 +770,7 @@ Cancellation remains in effect for that realm. A script cannot catch a limit err
 These limits do not set a memory limit for the browser process.
 
 The interpreter supports ordinary, default and rest parameters, closures, data properties, loops, `switch` and exception handlers.
-It supports synchronous `for…of`, `for…in` and object patterns with static property names in parameters and declarations.
+It supports synchronous `for…of`, `for…in` and object patterns in parameters and declarations.
 Use `Function('a', 'return a + 1')` to compile an ordinary function from source in the experimental interpreter.
 The function uses the global environment of its realm. It cannot read local variables from the caller.
 The interpreter checks the generated parameter and body boundaries and verifies the bytecode before use.
@@ -762,8 +786,8 @@ Deletion, conversion to an accessor or removal of write access breaks this link.
 Strict functions and functions with default, rest or destructured parameters keep separate values.
 Default expressions can read earlier parameters. A closure in a default expression cannot see declarations in the function body.
 Array patterns support names, skipped elements and a final rest name.
-Declarations and synchronous `for…of` loops can use array patterns and static object patterns.
-An element or property can specify a default expression. Nested array patterns remain unsupported.
+Declarations and synchronous `for…of` loops can use nested array and object patterns.
+An element or property can specify a default expression.
 Boacam can construct regular expressions and read their source and flags.
 The parser limits group and character class nesting to 32 levels.
 With the `v` flag, the parser counts all opening parentheses and brackets toward this limit, including escaped characters.
@@ -786,8 +810,22 @@ The `emojis` 0.9.0 catalog and nine individual components supply 3,953 distinct 
 These properties include basic emoji, keycaps, flags, modifiers, tag sequences, zero-width joiner sequences and their union, `RGI_Emoji`.
 Only fully qualified sequences and the individual components match. The code point properties use the separate ICU4X data described below.
 
-General destructuring, classes, async calls and modules remain incomplete.
+Classes, async calls and modules remain incomplete.
 The interpreter does not send unsupported scripts to Boa.
+
+#### Iterator methods and patterns
+
+Use `Iterator.from(source)` to read a string, an iterable object or an object with a `next` method.
+For example, `Iterator.from("a😀b").toArray()` returns `["a", "😀", "b"]`.
+A wrapper saves the original `next` method. It looks up `return` when you close it.
+Use `every`, `some`, `find`, `forEach`, `reduce`, `includes`, `join` or `toArray` on the iterator.
+An early result or a callback exception closes the iterator. A failed iterator step does not call `return`.
+
+Array and object patterns support nested assignments, computed property names, default values and rest elements.
+For example, `let x, rest; ({a:x, ...rest} = {a:1, b:2})` sets `x` to 1 and `rest` to `{b:2}`.
+Object rest copies enumerable own properties, including symbol keys.
+A `catch` parameter can use a pattern. If the pattern throws, the interpreter skips the handler body and still runs `finally`.
+In non-strict scripts, `with` checks `Symbol.unscopables` before it selects a property as a binding.
 
 #### Synchronous resource disposal
 
@@ -886,6 +924,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `using` declarations | `using_declarations_unwind_on_scope_exit` | Block and function exits, loop order, exceptions and read-only bindings |
 | `DisposableStack` and iterator disposal | `disposable_stack_roots_reentry_and_suppression` | Callback order, nested disposal, moves, receivers and errors |
 | `Intl.DateTimeFormat` and `Date` locale methods | `localized_dates_preserve_offsets_fields_and_range_sources`, `timezone_identifiers_and_transitions` | Zone names, offsets, clock changes, field widths and range sources |
+| Iterator methods | `iterator_consumers_cache_next_and_close_on_early_exit` | Wrapper identity, lookup order, callbacks, reductions and early exits |
+| Assignment patterns | `assignment_pattern_references_and_object_rest` | Target evaluation, symbol keys, default names, nested assignments and exceptions |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
 | String pattern methods | `regexp_match_and_search` | Custom symbol methods, empty matches, UTF-16 positions and restoration of `lastIndex` |
 | Nested array and object patterns | `nested_pattern_iteration` | Rest elements, default values, skipped elements, iterator close order and exceptions |

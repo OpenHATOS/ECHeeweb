@@ -136,6 +136,10 @@ impl Trace for Kind {
                     v.trace(visit)
                 }
             }
+            Kind::WrappedIterator(iter, next) => {
+                iter.trace(visit);
+                next.trace(visit);
+            }
             Kind::Revoker(Some(proxy)) => visit(*proxy),
             Kind::Collection(t) if !t.weak => {
                 for (key, value) in t.rows.iter().flatten() {
@@ -313,21 +317,6 @@ impl Runtime {
             }
             return self.collection_new(id, first);
         };
-        if class == "Iterator" {
-            return match method {
-                "identity" => Ok(this),
-                "dispose" => {
-                    let key = self.box_value(this.clone())?;
-                    let callback = self.get_with_receiver(key, "return", this.clone())?;
-                    if !callback.nullish() {
-                        // Symbol.dispose ignores the return value, even a primitive.
-                        self.invoke(callback, this, &[], false)?;
-                    }
-                    Ok(V::Undefined)
-                }
-                _ => Err(Fault::Internal),
-            };
-        }
         let k = if class == "Array" {
             self.box_value(this.clone())?
         } else {
@@ -567,6 +556,10 @@ impl Runtime {
             cursor.source = None;
             V::Undefined
         };
+        self.iter_result(value, done)
+    }
+
+    pub(super) fn iter_result(&mut self, value: V, done: bool) -> Js<V> {
         let result = self.plain()?;
         self.property(result, "value".into(), value)?;
         self.property(result, "done".into(), V::Bool(done))?;

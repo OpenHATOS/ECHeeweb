@@ -12,6 +12,7 @@ mod date;
 mod disposable;
 mod math;
 mod object;
+mod patterns;
 mod proxy;
 mod reflect;
 mod regexp;
@@ -22,6 +23,7 @@ use object::{Kind as ObjectKind, Object as JsObject, Property};
 mod functions;
 mod heap;
 mod intl;
+mod iterator;
 mod json;
 mod value;
 mod views;
@@ -153,6 +155,7 @@ struct Slot {
     lexical: bool,
 }
 struct Environment {
+    with_object: Option<Key>,
     outer: Option<Key>,
     slots: HashMap<Rc<str>, Slot>,
 }
@@ -185,6 +188,9 @@ impl Trace for Cell {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
         match self {
             Cell::Environment(e) => {
+                if let Some(k) = e.with_object {
+                    visit(k)
+                }
                 if let Some(k) = e.outer {
                     visit(k)
                 }
@@ -246,6 +252,7 @@ impl Runtime {
         // Top-level let and const bindings are never properties of this.
         let lexical = heap
             .alloc(Cell::Environment(Environment {
+                with_object: None,
                 outer: Some(global),
                 slots: HashMap::new(),
             }))

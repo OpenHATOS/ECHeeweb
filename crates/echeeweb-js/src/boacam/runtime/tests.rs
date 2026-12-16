@@ -2832,3 +2832,64 @@ fn using_declarations_unwind_on_scope_exit() {
         }
     }
 }
+
+#[test]
+fn iterator_consumers_cache_next_and_close_on_early_exit() {
+    for stress in [false, true] {
+        for source in [
+            "let i=[1].values(); Iterator.from(i)===i&&Object.getPrototypeOf(Object.getPrototypeOf(i))===Iterator.prototype",
+            "let i=Iterator.from({next(){return {done:true}}});Object.getPrototypeOf(Object.getPrototypeOf(i))===Iterator.prototype&&i.return().done",
+            "let o={n:0,next(){delete this.next;return {value:this.n++,done:this.n>4}}};Iterator.prototype.toArray.call(o).join()==='0,1,2,3'",
+            "let n=0,o={get next(){n++;return ()=>({done:true})}};let i=Iterator.from(o);o.return=()=>42;i.next().done&&n===1&&i.return()===42",
+            "let i=Iterator.from(new Proxy({next(){return {value:3}}},{getPrototypeOf(t){delete t.next;return null}}));i.next().value===3",
+            "let i=Iterator.from('a😀b');i.toArray().join('|')==='a|😀|b'",
+            "let a=[],o={get next(){a.push('next');return ()=>({done:true})},return(){a.push('return');return {}}};try{Iterator.prototype.every.call(o,null)}catch(e){e instanceof TypeError&&a.join()==='return'}",
+            "let n=0,o={next(){return {value:{n:++n}}},return(){n+=10;return {}}};let r=Iterator.prototype.find.call(o,(x,i)=>i===1);r.n===2&&n===12",
+            "let x={},o={next(){return {value:1}},return(){throw 3}};try{Iterator.prototype.forEach.call(o,()=>{throw x})}catch(e){e===x}",
+            "let a=[],o={next(){throw 1},return(){a.push(2)}};try{Iterator.prototype.some.call(o,()=>true)}catch(e){a.length===0&&e===1}",
+            "let a=[],o={next(){return {value:1}},return(){a.push(1);return 0}};try{Iterator.prototype.every.call(o,()=>false)}catch(e){e instanceof TypeError&&a.length===1}",
+            "let a=[];let r=[1,2,3].values().reduce((acc,v,i)=>{a.push(i);return {v:(acc.v||acc)+v}});r.v===6&&a.join()==='1,2'",
+            "let a=[];[1,2].values().forEach(function(v,i){'use strict';a.push(v,i,this===undefined)});a.join()==='1,0,true,2,1,true'",
+            "let p=Object.create(Iterator.prototype);p.constructor=1;p[Symbol.toStringTag]='X';Object.hasOwn(p,'constructor')&&p.constructor===1&&Object.prototype.toString.call(p)==='[object X]'",
+            "let f=function(){};let obj=Reflect.construct(Iterator,[],f);Object.getPrototypeOf(obj)===f.prototype",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn assignment_pattern_references_and_object_rest() {
+    for stress in [false, true] {
+        for source in [
+            "let a=[];try{try{throw {get x(){throw 3}}}catch({x}){a.push(0)}finally{a.push(1)}}catch(e){a.push(e)}a.join()==='1,3'",
+            "let a=[];try{throw {x:[1,2],y:3}}catch({x:[b,...rest],...r}){a.push(b,rest[0],r.y)}a.join()==='1,2,3'",
+            "let b=7;try{try{throw {}}catch({a=b,b}){}}catch(e){e instanceof ReferenceError}",
+            "let x,y,r;let s=Symbol();let obj={[s]:3,a:1,b:2};let result=({a:x,[s]:y,...r}=obj);result===obj&&x===1&&y===3&&r.b===2&&Reflect.ownKeys(r).length===1",
+            "let s=Symbol();let {[1+2]:x,...r}={3:1,a:2,[s]:3};x===1&&r.a===2&&r[s]===3",
+            "let x,y;[x=()=>2,{a:y=3}]=[undefined,{}];x.name==='x'&&x()===2&&y===3",
+            "let a=[],x;for({v:x} of [{v:3},{v:4}])a.push(x);a.join()==='3,4'",
+            "let a=[],x;[x,...a]=new Set([3,2,1]);x===3&&a.join()==='2,1'",
+            "let o={},a=[],key={toString(){a.push('key');return 'v'}};({x:o[key]=a.push('default')}={get x(){a.push('get')}});o.v===2&&a.join()==='get,default,key'",
+            "let a=[],o={[Symbol.iterator](){return this},next(){return {done:false}},return(){a.push(1);throw 4}};let x;try{[x=(()=>{throw {v:3}})()]=o}catch(e){e.v===3&&a.join()==='1'}",
+            "let x=1,o={x:2,f(){return this.x},[Symbol.unscopables]:{x:true}};let a;with(o){a=()=>[x,f()]};a().join()==='1,2'",
+            "let values=3,y;with([]){y=values}y===3",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

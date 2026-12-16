@@ -388,6 +388,7 @@ impl Runtime {
     }
     pub(super) fn extend(&mut self, parent: Key) -> Js<Key> {
         self.alloc(Cell::Environment(Environment {
+            with_object: None,
             outer: Some(parent),
             slots: HashMap::new(),
         }))
@@ -415,6 +416,7 @@ impl Runtime {
     }
     pub(super) fn resolve(&mut self, env: Key, name: &str, strict: bool) -> Js<V> {
         let mut owner = Some(env);
+        let mut member = false;
         while let Some(key) = owner {
             if key == self.global {
                 if !self.has(key, name)? {
@@ -427,10 +429,23 @@ impl Runtime {
                 break;
             }
             owner = e.outer;
+            if let Some(obj) = e.with_object
+                && self.has(obj, name)?
+            {
+                let symbol = self.symbols.well_known("unscopables")?;
+                if let V::Object(exclusions) = self.get(obj, &symbol.symbol_name())?
+                    && self.get(exclusions, name)?.truth()
+                {
+                    continue;
+                }
+                owner = Some(obj);
+                member = true;
+                break;
+            }
         }
         Ok(V::Ref {
             owner,
-            member: false,
+            member,
             primitive: false,
             symbol: None,
             name: name.into(),

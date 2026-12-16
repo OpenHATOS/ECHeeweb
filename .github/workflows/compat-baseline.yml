@@ -91,6 +91,15 @@ jobs:
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_builtins -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/builtins.tsv"
 
+      - name: Check Boacam iterator consumers and destructuring
+        run: |
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_ITERATOR_REPORT="$RUNNER_TEMP/results/iterator.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_iterator -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/iterator.tsv"
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_PATTERN_REPORT="$RUNNER_TEMP/results/patterns.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_patterns -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/patterns.tsv"
+
       - name: Check Boacam locale operations under normal and stress collection
         run: |
           ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_INTL_REPORT="$RUNNER_TEMP/results/intl.tsv" \
@@ -125,6 +134,8 @@ jobs:
             ${{ runner.temp }}/results/frontend.tsv
             ${{ runner.temp }}/results/interpreter.tsv
             ${{ runner.temp }}/results/builtins.tsv
+            ${{ runner.temp }}/results/iterator.tsv
+            ${{ runner.temp }}/results/patterns.tsv
             ${{ runner.temp }}/results/intl.tsv
             ${{ runner.temp }}/results/number.tsv
             ${{ runner.temp }}/results/*/input.json

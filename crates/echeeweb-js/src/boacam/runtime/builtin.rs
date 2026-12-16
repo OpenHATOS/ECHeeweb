@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
+    ("Iterator", "Iterator.prototype", 0),
     ("Intl.Collator", "Intl.Collator.prototype", 0),
     ("Intl.Segmenter", "Intl.Segmenter.prototype", 0),
     ("Intl.DurationFormat", "Intl.DurationFormat.prototype", 0),
@@ -385,6 +386,17 @@ const METHODS: &[(&str, usize)] = &[
     ("DisposableStack.prototype.move", 0),
     ("DisposableStack.prototype.use", 1),
     ("Iterator.prototype.identity", 0),
+    ("Iterator.from", 1),
+    ("WrappedIterator.prototype.next", 0),
+    ("WrappedIterator.prototype.return", 0),
+    ("Iterator.prototype.toArray", 0),
+    ("Iterator.prototype.join", 1),
+    ("Iterator.prototype.includes", 1),
+    ("Iterator.prototype.every", 1),
+    ("Iterator.prototype.some", 1),
+    ("Iterator.prototype.find", 1),
+    ("Iterator.prototype.forEach", 1),
+    ("Iterator.prototype.reduce", 1),
     ("Array.prototype.keys", 0),
     ("Array.prototype.entries", 0),
     ("Array.prototype.values", 0),
@@ -595,15 +607,77 @@ impl Runtime {
             self.install_global(name, k)?;
         }
         self.install_cell(
-            "Iterator.prototype",
-            JsObject::new(Some(root), ObjectKind::Ordinary),
-        )?;
-        self.install_cell(
             "Segments.prototype",
             JsObject::new(Some(root), ObjectKind::Ordinary),
         )?;
         self.install_symbols()?;
+        let mut exclusions = JsObject::new(None, ObjectKind::Ordinary);
+        for name in [
+            "at",
+            "copyWithin",
+            "entries",
+            "fill",
+            "find",
+            "findIndex",
+            "findLast",
+            "findLastIndex",
+            "flat",
+            "flatMap",
+            "includes",
+            "keys",
+            "toReversed",
+            "toSorted",
+            "toSpliced",
+            "values",
+        ] {
+            exclusions.insert(name.into(), Property::data(V::Bool(true)));
+        }
+        let list = self.install_cell("Array.unscopables", exclusions)?;
+        let tag = self.symbols.well_known("unscopables")?;
+        let field: Rc<str> = tag.symbol_name().into();
+        let array = self.intrinsic("Array.prototype")?;
+        let target = self.object_mut(array)?;
+        target.symbols.insert(field.clone(), tag);
+        target.insert(
+            field,
+            Property {
+                configurable: true,
+                ..Property::fixed(V::Object(list))
+            },
+        );
         let iterator = self.intrinsic("Iterator.prototype")?;
+        self.install_cell(
+            "WrappedIterator.prototype",
+            JsObject::new(Some(iterator), ObjectKind::Ordinary),
+        )?;
+        for (name, get, set) in [
+            (
+                "constructor",
+                "Iterator.getConstructor",
+                "Iterator.setConstructor",
+            ),
+            ("[Symbol.toStringTag]", "Iterator.getTag", "Iterator.setTag"),
+        ] {
+            let getter = self.install_function(get, &format!("get {name}"), 0)?;
+            let setter = self.install_function(set, &format!("set {name}"), 1)?;
+            let field = if name == "constructor" {
+                Rc::from(name)
+            } else {
+                let tag = self.symbols.well_known("toStringTag")?;
+                let field: Rc<str> = tag.symbol_name().into();
+                self.object_mut(iterator)?
+                    .symbols
+                    .insert(field.clone(), tag);
+                field
+            };
+            self.object_mut(iterator)?.insert(
+                field,
+                Property {
+                    enumerable: false,
+                    ..Property::accessor(V::Object(getter), V::Object(setter))
+                },
+            );
+        }
         for (id, label) in [
             ("RegExpStringIterator.prototype", "RegExp String Iterator"),
             ("SegmentIterator.prototype", "Segmenter String Iterator"),
@@ -681,7 +755,9 @@ impl Runtime {
                 || base == "Intl.Locale.prototype"
                     && !name.starts_with("get")
                     && !matches!(name, "maximize" | "minimize" | "toString");
-            let display = if getter {
+            let display = if id == "Iterator.prototype.identity" {
+                "[Symbol.iterator]".to_owned()
+            } else if getter {
                 format!("get {name}")
             } else {
                 name.to_owned()
@@ -865,6 +941,9 @@ impl Runtime {
         if let Some(method) = id.strip_prefix("Math.") {
             return self.math_builtin(method, args);
         }
+        if id.starts_with("Iterator") || id.starts_with("WrappedIterator.") {
+            return self.iterator_builtin(id, this, args, new_target);
+        }
         if id.starts_with("DisposableStack") {
             return self.disposable_builtin(id, this, args, new_target);
         }
@@ -886,7 +965,6 @@ impl Runtime {
                     | "WeakSet"
                     | "WeakRef"
                     | "FinalizationRegistry"
-                    | "Iterator"
                     | "MapIterator"
                     | "SetIterator"
                     | "ArrayIterator"

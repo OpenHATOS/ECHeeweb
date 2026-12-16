@@ -1,5 +1,4 @@
 use super::*;
-use functions::binding;
 use oxc_ast::ast::VariableDeclarationKind as Kind;
 use vm::{action, child};
 
@@ -27,6 +26,20 @@ impl Runtime {
                     f.result(f.last.clone())
                 }
             }
+            With => match f.phase {
+                0 => f.eval(0, 1),
+                1 => {
+                    let value = self.read(f.take()?)?;
+                    let object = self.box_value(value)?;
+                    f.env = self.extend(f.env)?;
+                    self.env_mut(f.env)?.with_object = Some(object);
+                    f.eval(1, 2)
+                }
+                _ => {
+                    let v = f.take().map_err(|e| e.update_empty(&V::Undefined))?;
+                    f.result(if v == V::Empty { V::Undefined } else { v })
+                }
+            },
             Declare(kind) => self.declare(f, *kind, n),
             Function {
                 declaration: true, ..
@@ -275,6 +288,18 @@ impl Runtime {
     }
 
     fn assignment(&mut self, f: &mut Frame, op: &str, binary: Option<&str>) -> Js<Move> {
+        let left = f.arg(0)?;
+        if matches!(
+            action(&f.unit, left),
+            Some((Action::ObjectTarget | Action::ArrayTarget, _))
+        ) {
+            if f.phase == 0 {
+                return f.eval(1, 1);
+            }
+            let value = self.read(f.take()?)?;
+            self.assign_pattern(f, left, value.clone())?;
+            return f.result(value);
+        }
         match f.phase {
             0 => f.eval(0, 1),
             1 => {
@@ -327,14 +352,28 @@ impl Runtime {
             let mut body = f.frame(child(&f.unit, handler, count - 1)?);
             if count == 2 {
                 let param = child(&f.unit, handler, 0)?;
-                let name = binding(&f.unit, child(&f.unit, param, 0)?)?;
+                let pattern = child(&f.unit, param, 0)?;
                 body.env = self.extend(f.env)?;
+                self.temporary.push(body.env);
+                for name in self.pattern_names(&f.unit, pattern)? {
+                    self.define(body.env, name, V::Uninitialized, true, true)?;
+                }
                 let value = match error {
                     Fault::Throw(v) => v.clone(),
                     Fault::Native(kind, message) => self.native_error(*kind, message)?,
                     _ => return Err(Fault::Internal),
                 };
-                self.define(body.env, name, value, true, true)?;
+                let env = body.env;
+                if let Err(fault) = self.bind_pattern(&body, pattern, value, |rt, name, v| {
+                    rt.define(env, name, v, true, true)
+                }) {
+                    // A failed catch parameter skips its body but still runs finally.
+                    if finally && !fault.fatal() {
+                        f.pending = Some(Err(fault));
+                        return f.eval(2, 3);
+                    }
+                    return Err(fault);
+                }
             }
             f.phase = 2;
             return Ok(Move::Enter(body));
@@ -735,6 +774,14 @@ impl Runtime {
                 }
             });
             if let Err(e) = result {
+                return self.exit_iteration(f, of, e);
+            }
+            self.loop_body(f, 2)
+        } else if matches!(
+            action(&f.unit, left),
+            Some((Action::ObjectTarget | Action::ArrayTarget, _))
+        ) {
+            if let Err(e) = self.assign_pattern(f, left, v) {
                 return self.exit_iteration(f, of, e);
             }
             self.loop_body(f, 2)
