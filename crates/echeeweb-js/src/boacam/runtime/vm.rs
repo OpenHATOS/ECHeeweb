@@ -457,6 +457,9 @@ impl Runtime {
         })
     }
     pub(super) fn read(&mut self, value: V) -> Js<V> {
+        if let V::Private { owner, token } = value {
+            return self.read_private(owner, token);
+        }
         let V::Ref {
             owner,
             super_this,
@@ -492,6 +495,9 @@ impl Runtime {
         }
     }
     pub(super) fn write(&mut self, reference: &V, value: V) -> Js<()> {
+        if let V::Private { owner, token } = reference {
+            return self.write_private(*owner, *token, value);
+        }
         let V::Ref {
             owner,
             super_this,

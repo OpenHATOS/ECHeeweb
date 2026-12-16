@@ -603,19 +603,21 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-The report contains 5,040 checks. The interpreter runs 1,259 scripts with normal and stress collection.
+The report contains 5,256 checks. The interpreter runs 1,313 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts, eight iterator scripts and nine function scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
 The runner accepts `wellKnownIntrinsicObjects.js`, `compareArray.js`, `compareIterator.js`, `deepEqual.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
 The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
-The 4,998 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+The 5,214 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
 The regular expression tests include all 114 generated Unicode set scripts and seven positive scripts for properties of strings.
 The compiler checks 21 more scripts for invalid properties of strings in both strictness modes.
 Each of these 42 rows has `phase=parse`. Only a syntax error passes this check. The runner does not execute these scripts.
 
+All 54 scripts for the four legacy accessor methods on `Object.prototype` run.
+These methods are `__defineGetter__`, `__defineSetter__`, `__lookupGetter__` and `__lookupSetter__`.
 The suite includes all 48 scripts for `Number.prototype.toFixed`, `toExponential` and `toPrecision`.
 It includes 64 of 65 scripts for `ArrayBuffer.prototype.slice` and `SharedArrayBuffer.prototype.slice`.
 The other script needs immutable storage.
@@ -640,17 +642,25 @@ Use a new file for each report.
 ```sh
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_CLASS_REPORT="$PWD/classes.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_classes -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_ELEMENT_REPORT="$PWD/elements.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_elements -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_ITERATOR_REPORT="$PWD/iterator.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_iterator -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PATTERN_REPORT="$PWD/patterns.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_patterns -- --ignored --nocapture
 ```
 
-The baseline workflow saves all three reports.
-The class report covers 292 of 318 scripts in 11 directories under `test/language/statements/class`.
-The report includes 1,000 runtime checks and 74 syntax checks.
+The baseline workflow saves all four reports.
+The class report covers 293 of 318 scripts in 11 directories under `test/language/statements/class`.
+The report includes 1,002 runtime checks and 74 syntax checks.
 It covers class definitions, method names, accessors, parameters, strict mode, `super` and subclasses of built-in constructors.
-The other 26 scripts require asynchronous execution, generators or a private field.
+The other 25 scripts require asynchronous execution or generators.
+
+The element report covers 1,810 of 3,082 scripts.
+It uses `expressions/class/elements`, `statements/class/elements` and the `private-field-*` files under `expressions/in` in `test/language`.
+It runs 1,080 scripts in 4,316 runtime checks. The compiler checks 730 invalid scripts in 1,444 syntax checks.
+The other 1,272 scripts need asynchronous execution, generators, modules or `eval`.
+The class and element reports use separate sets of files.
 
 The iterator report covers 491 scripts under `test/built-ins/Iterator` and all 25 scripts under `test/built-ins/Object/fromEntries`.
 The 2,064 runtime checks use both strictness modes with normal and stress collection.
@@ -831,7 +841,14 @@ The interpreter evaluates computed keys once per class. It creates instance fiel
 For example, `class Counter extends Iterator { n = 0; next() { return { value: this.n++ }; } }` defines an infinite iterator.
 The expression `new Counter().take(3).toArray()` returns `[0, 1, 2]`.
 
-Private elements, async calls and modules remain incomplete.
+A class can declare private fields, methods and accessors.
+For example, `class Box { #value = 1; read() { return this.#value; } static has(o) { return #value in o; } }` declares a private field.
+`Box.has(new Box())` returns `true`. An object that inherits from the instance does not have the private field.
+A public property named `"#value"` is separate from the private field.
+Neither `Reflect.ownKeys()` nor the legacy accessor methods expose private elements.
+An auto-accessor such as `accessor size = 1` uses a private slot for each instance.
+
+Decorators, `eval`, async calls and modules remain incomplete.
 The interpreter does not send unsupported scripts to Boa.
 
 #### Iterator methods and patterns
@@ -958,6 +975,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Intl.DateTimeFormat` and `Date` locale methods | `localized_dates_preserve_offsets_fields_and_range_sources`, `timezone_identifiers_and_transitions` | Zone names, offsets, clock changes, field widths and range sources |
 | Buffer subclasses | `buffer_species_can_change_the_source` | Source resize, detachment, shared storage and custom constructors |
 | Number formatting | `number_digit_rounding_and_receivers` | Decimal ties, exponent changes, subnormal values, precision and receiver checks |
+| Private elements | `private_names_and_receiver_identity` | Class identity, field order, methods, getters, setters, auto-accessors, proxy receivers and private membership |
 | Classes | `class_construction_and_method_receivers` | Lexical names, inheritance, field order, accessors, method receivers, derived constructors and static blocks |
 | Lazy iterator helpers | `lazy_iterator_state_and_close_order` | Callback reentry, nested cleanup, joint iteration, padding, partial groups and symbol keys |
 | Iterator methods | `iterator_consumers_cache_next_and_close_on_early_exit` | Wrapper identity, lookup order, callbacks, reductions and early exits |

@@ -3013,3 +3013,42 @@ fn buffer_species_can_change_the_source() {
         }
     }
 }
+
+#[test]
+fn private_names_and_receiver_identity() {
+    for stress in [false, true] {
+        for source in [
+            "class A{accessor x=2;accessor #y=3;get sum(){return this.x+this.#y}}let a=new A();a.x=4;a.sum===7&&!Object.hasOwn(a,'x')&&Reflect.ownKeys(a).length===0",
+            "class A{static accessor x=3}class B extends A{}try{B.x}catch(e){e instanceof TypeError&&A.x===3}",
+            "class A{accessor x}let d=Object.getOwnPropertyDescriptor(A.prototype,'x');d.get.name==='get x'&&d.set.name==='set x'&&d.set.length===1&&!d.enumerable&&d.configurable",
+            "let k=Symbol('x');class A{accessor [k]=5}let a=new A();a[k]===5&&a.__lookupGetter__(k).name==='get [x]'",
+            "class A{#m(){return 2}f(){return this.#m()}}let a=new A();a.__defineGetter__('#m',()=>0);a['#m']===0&&a.f()===2&&a.__lookupSetter__('#m')===undefined",
+            "let x=0,o={};o.__defineGetter__('a',()=>x);o.__defineSetter__('a',v=>x=v);let p=Object.create(o);p.a=4;p.a===4&&p.__lookupGetter__('a')===o.__lookupGetter__('a')",
+            "class A { static #x=1; static {this.#x++} static get x(){return this.#x} } A.x===2",
+            "class A{#x=1;get(){return this.#x}}let a=new A();try{a.get.call(new Proxy(a,{get(){throw 7}}))}catch(e){e instanceof TypeError}",
+            "class A{#x=2;get x(){return this.#x}set x(v){this.#x=v}}let a=new A();a.x=5;Object.freeze(a);a.x=7;a.x===7&&Reflect.ownKeys(a).length===0",
+            "class A{#n=1;#m(x){return this.#n+x}read(){return this.#m(2)}}new A().read()===3",
+            "class A{#y={n:4};get #x(){return this.#y.n}set #x(v){this.#y.n=v}f(){this.#x+=3;return this.#x}}new A().f()===7",
+            "class A{static #x=1;static has(o){return #x in o}static read(){return this.#x}}class B extends A{}let ok=false;try{B.read()}catch(e){ok=e instanceof TypeError}ok&&A.has(A)&&!B.has(B)&&!A.has(new A())",
+            "class A{#x=this.#m();#m(){return 2}static read(o){return o?.#x}}A.read(null)===undefined&&A.read(new A())===2",
+            "class A{#m(){}static has(o){return #m in o}}let i=new A();A.has(i)&&!A.has(Object.create(i))&&!A.has(new Proxy(i,{has(){throw 1}}))",
+            "let make=()=>class{#x=1;has(o){return #x in o}};let A=make(),B=make(),a=new A();a.has(a)&&!a.has(new B())",
+            "class A{#x=4;f(){return this.#x}}class B extends A{#x=6;g(){return this.#x}}let b=new B();b.f()===4&&b.g()===6",
+            "class A{#v;read(){return this.#v}set(o){[this.#v]=o}}let a=new A();a.set([7]);a.read()===7",
+            "class A{#m(){}test(){this.#m=4}}try{new A().test()}catch(e){e instanceof TypeError}",
+            "class A{#x;static f(o){o.#x=(n=1)}}let n=0;try{A.f({})}catch(e){e instanceof TypeError&&n===1}",
+            "class Base{constructor(o){return o}}class A extends Base{#x=1;static read(o){return o.#x}}let o={};new A(o);try{new A(o)}catch(e){e instanceof TypeError&&A.read(o)===1}",
+            "class A{#x=1;static [Symbol.iterator](){return [1].values()}#f=()=>this.#x;get(){return [this.#f.name,this.#f()]}}new A().get().join()==='#f,1'",
+            "class A{#x;static check(v){return #x in v}}try{A.check(1)}catch(e){e instanceof TypeError}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

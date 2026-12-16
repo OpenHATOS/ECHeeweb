@@ -188,6 +188,12 @@ impl Runtime {
                 }
             }
             Object | Array => self.object_literal(f, n, matches!(a, Array)),
+            PrivateIn => self.private_in(f),
+            Member {
+                private: true,
+                optional,
+                ..
+            } => self.private_member(f, *optional),
             Member {
                 private: false,
                 optional,

@@ -225,6 +225,60 @@ fn boacam_interpreter() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_builtins() -> Result<(), String> {
     let cases = &[
+        "Object/prototype/__defineGetter__/define-abrupt.js",
+        "Object/prototype/__defineGetter__/define-existing.js",
+        "Object/prototype/__defineGetter__/define-new.js",
+        "Object/prototype/__defineGetter__/define-non-configurable.js",
+        "Object/prototype/__defineGetter__/define-non-extensible.js",
+        "Object/prototype/__defineGetter__/getter-non-callable.js",
+        "Object/prototype/__defineGetter__/key-invalid.js",
+        "Object/prototype/__defineGetter__/length.js",
+        "Object/prototype/__defineGetter__/name.js",
+        "Object/prototype/__defineGetter__/prop-desc.js",
+        "Object/prototype/__defineGetter__/this-non-obj.js",
+        "Object/prototype/__defineSetter__/define-abrupt.js",
+        "Object/prototype/__defineSetter__/define-existing.js",
+        "Object/prototype/__defineSetter__/define-new.js",
+        "Object/prototype/__defineSetter__/define-non-configurable.js",
+        "Object/prototype/__defineSetter__/define-non-extensible.js",
+        "Object/prototype/__defineSetter__/key-invalid.js",
+        "Object/prototype/__defineSetter__/length.js",
+        "Object/prototype/__defineSetter__/name.js",
+        "Object/prototype/__defineSetter__/prop-desc.js",
+        "Object/prototype/__defineSetter__/setter-non-callable.js",
+        "Object/prototype/__defineSetter__/this-non-obj.js",
+        "Object/prototype/__lookupGetter__/key-invalid.js",
+        "Object/prototype/__lookupGetter__/length.js",
+        "Object/prototype/__lookupGetter__/lookup-not-found.js",
+        "Object/prototype/__lookupGetter__/lookup-own-acsr-w-getter.js",
+        "Object/prototype/__lookupGetter__/lookup-own-acsr-wo-getter.js",
+        "Object/prototype/__lookupGetter__/lookup-own-data.js",
+        "Object/prototype/__lookupGetter__/lookup-own-get-err.js",
+        "Object/prototype/__lookupGetter__/lookup-own-proto-err.js",
+        "Object/prototype/__lookupGetter__/lookup-proto-acsr-w-getter.js",
+        "Object/prototype/__lookupGetter__/lookup-proto-acsr-wo-getter.js",
+        "Object/prototype/__lookupGetter__/lookup-proto-data.js",
+        "Object/prototype/__lookupGetter__/lookup-proto-get-err.js",
+        "Object/prototype/__lookupGetter__/lookup-proto-proto-err.js",
+        "Object/prototype/__lookupGetter__/name.js",
+        "Object/prototype/__lookupGetter__/prop-desc.js",
+        "Object/prototype/__lookupGetter__/this-non-obj.js",
+        "Object/prototype/__lookupSetter__/key-invalid.js",
+        "Object/prototype/__lookupSetter__/length.js",
+        "Object/prototype/__lookupSetter__/lookup-not-found.js",
+        "Object/prototype/__lookupSetter__/lookup-own-acsr-w-setter.js",
+        "Object/prototype/__lookupSetter__/lookup-own-acsr-wo-setter.js",
+        "Object/prototype/__lookupSetter__/lookup-own-data.js",
+        "Object/prototype/__lookupSetter__/lookup-own-get-err.js",
+        "Object/prototype/__lookupSetter__/lookup-own-proto-err.js",
+        "Object/prototype/__lookupSetter__/lookup-proto-acsr-w-setter.js",
+        "Object/prototype/__lookupSetter__/lookup-proto-acsr-wo-setter.js",
+        "Object/prototype/__lookupSetter__/lookup-proto-data.js",
+        "Object/prototype/__lookupSetter__/lookup-proto-get-err.js",
+        "Object/prototype/__lookupSetter__/lookup-proto-proto-err.js",
+        "Object/prototype/__lookupSetter__/name.js",
+        "Object/prototype/__lookupSetter__/prop-desc.js",
+        "Object/prototype/__lookupSetter__/this-non-obj.js",
         // The remaining ArrayBuffer slice case requires immutable storage.
         "ArrayBuffer/prototype/slice/context-is-not-arraybuffer-object.js",
         "ArrayBuffer/prototype/slice/context-is-not-object.js",
@@ -1508,7 +1562,7 @@ fn boacam_builtins() -> Result<(), String> {
         "WeakMap/prototype/get/returns-value-with-symbol-key.js",
         "WeakMap/prototype/set/throw-if-key-cannot-be-held-weakly.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 5040)
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 5256)
 }
 
 #[test]
@@ -3305,7 +3359,6 @@ fn boacam_classes() -> Result<(), String> {
         "subclass/builtin-objects/GeneratorFunction/super-must-be-called.js",
         "subclass/builtin-objects/Promise/regular-subclassing.js",
         "subclass/builtin-objects/Promise/super-must-be-called.js",
-        "subclass/private-class-field-on-nonextensible-return-override.js",
         "subclass/superclass-async-function.js",
         "subclass/superclass-async-generator-function.js",
         "subclass/superclass-generator-function.js",
@@ -3318,8 +3371,68 @@ fn boacam_classes() -> Result<(), String> {
             p.ends_with(".js") && !omitted.contains(&p.trim_start_matches("statements/class/"))
         })
         .collect();
-    assert_eq!(cases.len(), 292);
-    run_suite("language", &cases, "BOACAM_CLASS_REPORT", 1074)
+    assert_eq!(cases.len(), 293);
+    run_suite("language", &cases, "BOACAM_CLASS_REPORT", 1076)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_elements() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/language/statements/class/elements",
+            "test/language/expressions/class/elements",
+            "test/language/expressions/in",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split('\0')
+        .filter_map(|p| p.strip_prefix("test/language/"))
+        .filter(|p| {
+            p.ends_with(".js")
+                && (!p.starts_with("expressions/in/")
+                    || p.starts_with("expressions/in/private-field-"))
+        })
+        .collect();
+    assert_eq!(cases.len(), 3082);
+    let mut selected = Vec::new();
+    for path in cases {
+        let source = String::from_utf8(super::tracked_input(
+            &repo,
+            format!("test/language/{path}").as_ref(),
+        )?)
+        .map_err(super::err)?;
+        let meta = metadata(&source)?;
+        // Preserve syntax checks even when the corresponding execution
+        // feature is pending. Identify eval calls in code, outside metadata.
+        if meta.negative.is_none() {
+            let (_, body) = source.split_once("---*/").ok_or("missing frontmatter")?;
+            if meta
+                .flags
+                .iter()
+                .any(|v| matches!(v.as_str(), "async" | "module"))
+                || meta.features.iter().any(|v| {
+                    v.contains("async") || v.contains("generators") || v.contains("Promise")
+                })
+                // These generators lack a generator feature flag in this revision.
+                || path.ends_with("private-field-rhs-yield-present.js")
+                || path.contains("rs-static-generator-method-privatename-identifier")
+                || body.contains("eval(")
+                || body.contains("eval)")
+            {
+                continue;
+            }
+        }
+        selected.push(path);
+    }
+    assert_eq!(selected.len(), 1810);
+    run_suite("language", &selected, "BOACAM_ELEMENT_REPORT", 5760)
 }
 
 #[test]

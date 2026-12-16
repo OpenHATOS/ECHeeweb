@@ -96,6 +96,9 @@ jobs:
           ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_CLASS_REPORT="$RUNNER_TEMP/results/classes.tsv" \
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_classes -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/classes.tsv"
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_ELEMENT_REPORT="$RUNNER_TEMP/results/elements.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_elements -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/elements.tsv"
           ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_ITERATOR_REPORT="$RUNNER_TEMP/results/iterator.tsv" \
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_iterator -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/iterator.tsv"
@@ -138,6 +141,7 @@ jobs:
             ${{ runner.temp }}/results/interpreter.tsv
             ${{ runner.temp }}/results/builtins.tsv
             ${{ runner.temp }}/results/classes.tsv
+            ${{ runner.temp }}/results/elements.tsv
             ${{ runner.temp }}/results/iterator.tsv
             ${{ runner.temp }}/results/patterns.tsv
             ${{ runner.temp }}/results/intl.tsv

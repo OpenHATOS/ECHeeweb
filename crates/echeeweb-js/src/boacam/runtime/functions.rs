@@ -447,6 +447,7 @@ impl Runtime {
             return f.result(value);
         }
         let receiver = match f.stack[0] {
+            V::Private { owner: Some(k), .. } => V::Object(k),
             V::Ref {
                 super_this: Some(ref v),
                 ..
@@ -569,6 +570,18 @@ impl Runtime {
                 kind: ObjectKind::Proxy { .. },
                 ..
             })) => self.proxy_call(key, receiver, args, new_target),
+            Some(Cell::Object(JsObject {
+                kind: ObjectKind::AutoAccessor { token, set },
+                ..
+            })) if !construct => {
+                let owner = receiver.key().ok();
+                if *set {
+                    self.write_private(owner, *token, builtin::arg(args, 0))?;
+                    Ok(V::Undefined)
+                } else {
+                    self.read_private(owner, *token)
+                }
+            }
             Some(Cell::Object(JsObject {
                 kind: ObjectKind::FormatDate(state),
                 ..

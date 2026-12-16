@@ -138,6 +138,7 @@ impl Trace for Kind {
             }
             Kind::Class(c) => c.trace(visit),
             Kind::Arrow(v) => v.trace(visit),
+            Kind::AutoAccessor { token, .. } => visit(*token),
             Kind::Helper(state) => state.trace(visit),
             Kind::WrappedIterator(iter, next) => {
                 iter.trace(visit);

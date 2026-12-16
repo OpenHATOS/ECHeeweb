@@ -9,6 +9,10 @@ pub(super) enum Kind {
     Arguments(HashMap<u32, (Key, Rc<str>)>),
     Class(Rc<classes::Class>),
     Method,
+    AutoAccessor {
+        token: Key,
+        set: bool,
+    },
     Arrow(V),
     Error,
     DisposableStack(Option<disposable::Resources>),
@@ -133,6 +137,8 @@ pub(super) struct Object {
     pub proto: Option<Key>,
     pub extensible: bool,
     pub fields: HashMap<Rc<str>, Property>,
+    // Never query this table through the object's public internal methods.
+    pub private: HashMap<Key, Property>,
     order: Vec<Rc<str>>,
     pub symbols: HashMap<Rc<str>, Key>,
 }
@@ -144,6 +150,7 @@ impl Object {
             proto,
             extensible: true,
             fields: HashMap::new(),
+            private: HashMap::new(),
             order: Vec::new(),
             symbols: HashMap::new(),
         };
@@ -220,7 +227,10 @@ impl Trace for Object {
         if let Kind::Boxed(v) = &self.kind {
             v.trace(visit)
         }
-        for p in self.fields.values() {
+        for k in self.private.keys() {
+            visit(*k)
+        }
+        for p in self.fields.values().chain(self.private.values()) {
             p.value.trace(visit);
             if let Some((get, set)) = &p.access {
                 get.trace(visit);
@@ -273,7 +283,7 @@ impl Runtime {
         Ok(V::Object(k))
     }
     pub(super) fn callable(&self, value: &V) -> bool {
-        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::Compare(_)|Kind::FormatDate(_)|Kind::FormatNumber(_)|Kind::Bound{..}|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
+        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::AutoAccessor{..}|Kind::Compare(_)|Kind::FormatDate(_)|Kind::FormatNumber(_)|Kind::Bound{..}|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
     }
     fn property_owner(&mut self, k: Key, name: &str) -> Js<Option<Key>> {
         let mut cursor = Some(k);

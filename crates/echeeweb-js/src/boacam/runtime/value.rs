@@ -13,6 +13,10 @@ pub(super) enum Value {
     String(Rc<[u16]>),
     Object(Key),
     Symbol(Key),
+    Private {
+        owner: Option<Key>,
+        token: Key,
+    },
     Ref {
         owner: Option<Key>,
         super_this: Option<Rc<V>>,
@@ -66,6 +70,12 @@ impl Fault {
 }
 impl Trace for V {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        if let Self::Private { owner, token } = self {
+            visit(*token);
+            if let Some(k) = owner {
+                visit(*k)
+            }
+        }
         if let Self::Ref {
             super_this: Some(v),
             ..

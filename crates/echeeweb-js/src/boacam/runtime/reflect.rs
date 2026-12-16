@@ -212,6 +212,53 @@ impl Runtime {
             add.map_err(|e| self.close_throw(&iter, e))?;
         }
     }
+    // Annex B accessors use only ordinary property descriptors. Lookup
+    // stops at the first own descriptor, even when it is a data property.
+    fn legacy_accessor(&mut self, id: &str, k: Key, key: V, callback: V) -> Js<V> {
+        let getter = id.ends_with("Getter__");
+        let define = id.starts_with("Object.prototype.__define");
+        if define && !self.callable(&callback) {
+            return Err(Fault::Native(
+                NativeError::Type,
+                "Expected accessor function",
+            ));
+        }
+        let name = self.primitive(key, "string")?.property_key()?;
+        if define {
+            let mut desc = Descriptor {
+                enumerable: Some(true),
+                configurable: Some(true),
+                ..Descriptor::default()
+            };
+            if getter {
+                desc.get = Some(callback)
+            } else {
+                desc.set = Some(callback)
+            }
+            if !self.define_descriptor(k, name.into(), desc)? {
+                return Err(Fault::Native(NativeError::Type, "Cannot define accessor"));
+            }
+        } else {
+            let mut cursor = Some(k);
+            while let Some(obj) = cursor {
+                self.tick()?;
+                if let Some(p) = self.own(obj, &name)? {
+                    return Ok(match p.access {
+                        Some((get, set)) => {
+                            if getter {
+                                get
+                            } else {
+                                set
+                            }
+                        }
+                        None => V::Undefined,
+                    });
+                }
+                cursor = self.prototype(obj)?;
+            }
+        }
+        Ok(V::Undefined)
+    }
     pub(super) fn object_builtin(&mut self, id: &str, this: V, args: &[V]) -> Js<V> {
         let target = arg(args, 0);
         let second = arg(args, 1);
@@ -242,6 +289,15 @@ impl Runtime {
                 }));
             }
             let k = self.box_value(this)?;
+            if matches!(
+                id,
+                "Object.prototype.__defineGetter__"
+                    | "Object.prototype.__defineSetter__"
+                    | "Object.prototype.__lookupGetter__"
+                    | "Object.prototype.__lookupSetter__"
+            ) {
+                return self.legacy_accessor(id, k, target, second);
+            }
             let this = V::Object(k);
             let target = if matches!(
                 id,

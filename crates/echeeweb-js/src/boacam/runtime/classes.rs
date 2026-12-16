@@ -1,6 +1,8 @@
 //! Class definition evaluation and instance element initialization.
 use super::*;
+mod private;
 use oxc_ast::ast::MethodDefinitionKind as Method;
+use private::{PrivateMethods, private_name};
 use vm::{action, child};
 
 // Internal environment slots cannot be spelled by JavaScript identifiers.
@@ -13,6 +15,7 @@ pub(super) const CONSTRUCTOR: &str = "\0constructor";
 pub(super) struct Class {
     pub derived: bool,
     pub default: bool,
+    methods: PrivateMethods,
     fields: Vec<Element>,
 }
 #[derive(Debug)]
@@ -20,18 +23,22 @@ enum Element {
     Field {
         key: Rc<str>,
         symbol: Option<Key>,
+        token: Option<Key>,
         init: Option<u32>,
     },
     Block(u32),
 }
 impl Trace for Class {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        self.methods.trace(visit);
         for field in &self.fields {
-            if let Element::Field {
-                symbol: Some(k), ..
-            } = field
-            {
-                visit(*k)
+            if let Element::Field { symbol, token, .. } = field {
+                if let Some(k) = symbol {
+                    visit(*k)
+                }
+                if let Some(k) = token {
+                    visit(*k)
+                }
             }
         }
     }
@@ -129,7 +136,19 @@ impl Runtime {
                 ))
             ) {
                 ctor = Some(child(&f.unit, node, 1)?);
-                break;
+            }
+            // All private names are in scope during computed key evaluation.
+            if matches!(
+                action(&f.unit, node),
+                Some((
+                    Action::Method { .. } | Action::Field { .. } | Action::Accessor { .. },
+                    _
+                ))
+            ) && let Some(name) = private_name(&f.unit, child(&f.unit, node, 0)?)
+                && !self.environment(scope)?.slots.contains_key(name.as_str())
+            {
+                let token = self.ordinary(None)?;
+                self.define(scope, name.into(), V::Object(token), false, false)?;
             }
         }
         let mut instance = f.frame(body);
@@ -169,6 +188,8 @@ impl Runtime {
         statics.env = self.method_scope(scope, class)?;
         statics.receiver = V::Object(class);
         statics.new_target = V::Undefined;
+        let mut methods = PrivateMethods::default();
+        let mut static_methods = PrivateMethods::default();
         let mut fields = Vec::new();
         let mut initializers = Vec::new();
         // Compute keys and install all methods before static initializers.
@@ -185,34 +206,64 @@ impl Runtime {
                     kind: Method::Constructor,
                     ..
                 } => continue,
-                Action::Method { is_static, .. } | Action::Field { is_static, .. } => *is_static,
+                Action::Method { is_static, .. }
+                | Action::Field { is_static, .. }
+                | Action::Accessor { is_static, .. } => *is_static,
                 _ => return Err(Fault::Unsupported("class element")),
             };
             let key_expr = child(&f.unit, node, 0)?;
-            if let Op::Constant(n) = f.unit.blocks()[key_expr as usize].code[0].op
-                && matches!(f.unit.constants()[n as usize], Constant::Private(_))
-            {
-                return Err(Fault::Unsupported("private class element"));
-            }
-            let value = self.pattern_expression(f.frame(key_expr), true)?;
-            let key: Rc<str> = self.primitive(value, "string")?.property_key()?.into();
+            let (key, token): (Rc<str>, _) = if let Some(name) = private_name(&f.unit, key_expr) {
+                let token = self.class_slot(scope, &name)?.key()?;
+                (name.into(), Some(token))
+            } else {
+                let value = self.pattern_expression(f.frame(key_expr), true)?;
+                (
+                    self.primitive(value, "string")?.property_key()?.into(),
+                    None,
+                )
+            };
             let symbol = self.symbols.resolve(&key);
             self.temporary.extend(symbol);
-            let (frame, home, list) = if static_member {
-                (&statics, class, &mut initializers)
+            let (frame, home, list, private) = if static_member {
+                (&statics, class, &mut initializers, &mut static_methods)
             } else {
-                (&instance, proto, &mut fields)
+                (&instance, proto, &mut fields, &mut methods)
             };
             if let Action::Method { kind, .. } = op {
                 let method = self
                     .make_closure(frame, child(&f.unit, node, 1)?, false, true)?
                     .key()?;
-                self.install_method(home, key, *kind, method, false)?;
+                self.temporary.push(method);
+                if let Some(token) = token {
+                    self.set_method_name(&key, *kind, method)?;
+                    private.add(token, *kind, method);
+                } else {
+                    self.install_method(home, key, *kind, method, false)?;
+                }
             } else {
+                let token = if matches!(op, Action::Accessor { .. }) {
+                    // An auto-accessor's backing slot has its own identity,
+                    // separate from the visible getter and setter.
+                    let storage = self.ordinary(None)?;
+                    self.temporary.push(storage);
+                    for kind in [Method::Get, Method::Set] {
+                        let method = self.auto_accessor(storage, kind == Method::Set)?;
+                        if let Some(token) = token {
+                            self.set_method_name(&key, kind, method)?;
+                            private.add(token, kind, method);
+                        } else {
+                            self.install_method(home, key.clone(), kind, method, false)?;
+                        }
+                    }
+                    Some(storage)
+                } else {
+                    token
+                };
                 self.charge_slot(&key)?;
                 list.push(Element::Field {
                     key,
                     symbol,
+                    token,
                     init: if arity == 2 {
                         Some(child(&f.unit, node, 1)?)
                     } else {
@@ -224,11 +275,13 @@ impl Runtime {
         self.object_mut(class)?.kind = ObjectKind::Class(Rc::new(Class {
             default: ctor.is_none(),
             derived: extends,
+            methods,
             fields,
         }));
         if named {
             self.define(scope, name.clone(), V::Object(class), false, true)?
         }
+        static_methods.install(self, class)?;
         self.run_elements(&statics, class, &initializers)?;
         if declaration {
             self.define(outer, name, V::Object(class), true, true)?;
@@ -238,14 +291,16 @@ impl Runtime {
         }
     }
 
-    pub(super) fn install_method(
-        &mut self,
-        home: Key,
-        key: Rc<str>,
-        kind: Method,
-        method: Key,
-        enumerable: bool,
-    ) -> Js<()> {
+    fn auto_accessor(&mut self, token: Key, set: bool) -> Js<Key> {
+        let proto = self.intrinsic("Function.prototype")?;
+        let object = JsObject::new(Some(proto), ObjectKind::AutoAccessor { token, set });
+        let method = self.alloc(Cell::Object(object))?;
+        self.temporary.push(method);
+        self.function_metadata(method, if set { 1. } else { 0. }, V::text(""))?;
+        Ok(method)
+    }
+
+    fn set_method_name(&mut self, key: &str, kind: Method, method: Key) -> Js<()> {
         let mut units: Vec<u16> = match kind {
             Method::Get => "get ",
             Method::Set => "set ",
@@ -253,7 +308,7 @@ impl Runtime {
         }
         .encode_utf16()
         .collect();
-        match self.key_value(&key)? {
+        match self.key_value(key)? {
             V::String(s) => units.extend_from_slice(&s),
             V::Symbol(k) => {
                 if let ObjectKind::Symbol {
@@ -276,6 +331,17 @@ impl Runtime {
                 ..Property::fixed(V::String(units.into()))
             },
         )?;
+        Ok(())
+    }
+    pub(super) fn install_method(
+        &mut self,
+        home: Key,
+        key: Rc<str>,
+        kind: Method,
+        method: Key,
+        enumerable: bool,
+    ) -> Js<()> {
+        self.set_method_name(&key, kind, method)?;
         let mut desc = if matches!(kind, Method::Set | Method::Get) {
             let (mut get, mut set) = self
                 .object(home)?
@@ -301,16 +367,41 @@ impl Runtime {
         }
         Ok(())
     }
+    fn field_initializer(&mut self, f: &Frame, mut id: u32, key: &str) -> Js<V> {
+        while let Op::Forward(next) = f.unit.blocks()[id as usize].code[0].op {
+            self.tick()?;
+            id = next;
+        }
+        let mut init = f.frame(id);
+        let kind = action(&f.unit, id);
+        if matches!(kind, Some((Action::Class { named: false, .. }, _))) {
+            init.inferred_name = Some(key.into());
+        }
+        let value = self.pattern_expression(init, true)?;
+        if matches!(
+            kind,
+            Some((Action::Function { .. }, 2) | (Action::Arrow { .. }, _))
+        ) {
+            self.set_method_name(key, Method::Method, value.key()?)?;
+        }
+        Ok(value)
+    }
     fn run_elements(&mut self, f: &Frame, target: Key, elements: &[Element]) -> Js<()> {
         for elem in elements {
             self.tick()?;
             match elem {
-                Element::Field { key, init, .. } => {
+                Element::Field {
+                    key, init, token, ..
+                } => {
                     let value = match init {
-                        Some(id) => self.pattern_expression(f.frame(*id), true)?,
+                        Some(id) => self.field_initializer(f, *id, key)?,
                         None => V::Undefined,
                     };
-                    self.property(target, key.clone(), value)?;
+                    if let Some(token) = token {
+                        self.add_private(target, *token, Property::data(value))?
+                    } else {
+                        self.property(target, key.clone(), value)?
+                    }
                 }
                 Element::Block(id) => {
                     let mut block = f.frame(*id);
@@ -323,6 +414,7 @@ impl Runtime {
         Ok(())
     }
     pub(super) fn initialize_fields(&mut self, key: Key, c: &Class, target: Key) -> Js<()> {
+        c.methods.install(self, target)?;
         if c.fields.is_empty() {
             return Ok(());
         }
