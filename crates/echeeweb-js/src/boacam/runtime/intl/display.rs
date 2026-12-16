@@ -245,10 +245,7 @@ impl Runtime {
     ) -> Js<V> {
         if id == "Intl.DisplayNames" {
             let target = new.ok_or_else(incompatible)?;
-            let proto = match self.get(target, "prototype")? {
-                V::Object(k) => k,
-                _ => self.intrinsic("Intl.DisplayNames.prototype")?,
-            };
+            let proto = self.constructor_prototype(target, id)?;
             self.temporary.push(proto);
             let state = self.display_options(args)?;
             return Ok(V::Object(self.alloc(Cell::Object(JsObject::new(

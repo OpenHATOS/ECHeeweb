@@ -81,6 +81,15 @@ impl Runtime {
     fn array_species(&mut self, source: Key, len: usize) -> Js<Key> {
         if self.is_array(&V::Object(source))? {
             let mut ctor = self.get(source, "constructor")?;
+            // ArraySpeciesCreate skips @@species only for a foreign intrinsic Array.
+            if let V::Object(k) = ctor
+                && self.constructor(k)
+            {
+                let owner = self.function_realm(k)?;
+                if owner != self.heap.realm && k == self.realm_intrinsic(owner, "Array")? {
+                    ctor = V::Undefined;
+                }
+            }
             if let V::Object(k) = ctor {
                 ctor = self.get(k, &self.symbols.well_known("species")?.symbol_name())?;
                 if ctor == V::Null {

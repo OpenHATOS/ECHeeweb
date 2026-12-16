@@ -10,11 +10,11 @@ PINS = tomllib.loads(Path(__file__).with_name("pins.toml").read_text())
 BASE = next(c["revision"] for c in PINS["corpus"] if c["id"] == "test262")
 DATETIME = "61dc4de40b466df629a796773055b825e7a9e8fe"
 REPORTS = {
-    "built-ins": """array regexp regexp-sets async-functions string typed immutable codec dataview
+    "built-ins": """realms array regexp regexp-sets async-functions string typed immutable codec dataview
         keyed primitive object utility date instant duration plain-date plain-time now
         plain-datetime zoned-datetime partial-date generator iterator eval functions
         function-source prototypes uri numeric buffer builtins""".split(),
-    "intl402": """intl number locale-method time-intl now-intl temporal-intl
+    "intl402": """realms-intl intl number locale-method time-intl now-intl temporal-intl
         partial-intl dtf-temporal datetime-intl""".split(),
 }
 
@@ -25,7 +25,7 @@ def inventory(repo):
 
     roots = ["test/" + name for name in REPORTS]
     paths = {p.removeprefix("test/") for p in git("ls-tree", "-r", "--name-only", BASE, *roots)
-             if p.endswith(".js")}
+             if p.endswith(".js") and not p.endswith("_FIXTURE.js")}
     # Read metadata from the pinned objects, independent of local edits.
     metadata = defaultdict(set)
     for row in git("grep", "-E", r"^(flags:.*(onlyStrict|noStrict)| +phase: parse)",

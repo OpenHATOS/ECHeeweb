@@ -21,6 +21,13 @@ class CoverageTests(unittest.TestCase):
         self.rows = [f"pass\tArray/a.js\tstrict=true\tstress={mode}\tsteps=12\n"
                      for mode in ("true", "false")]
 
+    def test_inventory_excludes_import_fixtures(self):
+        paths = "test/built-ins/ShadowRealm/test.js\ntest/built-ins/ShadowRealm/import_FIXTURE.js\n"
+        with patch.object(coverage.subprocess, "check_output", side_effect=[paths, ""]):
+            self.assertEqual(coverage.inventory(self.root), {
+                "built-ins/ShadowRealm/test.js": coverage.variants("")
+            })
+
     def test_reject_invalid_reports(self):
         good = self.header + "".join(self.rows)
         for bad in (self.header, self.header + self.rows[0], good + self.rows[1],

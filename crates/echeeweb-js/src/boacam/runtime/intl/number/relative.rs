@@ -98,10 +98,7 @@ impl Runtime {
     ) -> Js<V> {
         if id == "Intl.RelativeTimeFormat" {
             let target = new.ok_or_else(incompatible_relative)?;
-            let proto = match self.get(target, "prototype")? {
-                V::Object(k) => k,
-                _ => self.intrinsic("Intl.RelativeTimeFormat.prototype")?,
-            };
+            let proto = self.constructor_prototype(target, id)?;
             self.temporary.push(proto);
             let state = self.relative_options(args)?;
             return Ok(V::Object(self.alloc(Cell::Object(JsObject::new(

@@ -110,10 +110,7 @@ impl Runtime {
     ) -> Js<V> {
         if id == "Intl.Segmenter" {
             let target = new.ok_or_else(incompatible)?;
-            let proto = match self.get(target, "prototype")? {
-                V::Object(k) => k,
-                _ => self.intrinsic("Intl.Segmenter.prototype")?,
-            };
+            let proto = self.constructor_prototype(target, id)?;
             self.temporary.push(proto);
             let tags = self.canonical_locales(arg(args, 0))?;
             let opt = match arg(args, 1) {

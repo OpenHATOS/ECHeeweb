@@ -104,10 +104,7 @@ impl Runtime {
     ) -> Js<V> {
         if id == "Intl.PluralRules" {
             let target = new.ok_or_else(incompatible_plural)?;
-            let proto = match self.get(target, "prototype")? {
-                V::Object(k) => k,
-                _ => self.intrinsic("Intl.PluralRules.prototype")?,
-            };
+            let proto = self.constructor_prototype(target, id)?;
             self.temporary.push(proto);
             let state = self.plural_options(arg(args, 0), arg(args, 1))?;
             return Ok(V::Object(self.alloc(Cell::Object(JsObject::new(

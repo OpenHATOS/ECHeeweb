@@ -72,12 +72,7 @@ impl Runtime {
         new: Option<Key>,
     ) -> Js<V> {
         if id == "Intl.NumberFormat" {
-            let mut proto = self.intrinsic("Intl.NumberFormat.prototype")?;
-            if let Some(target) = new
-                && let V::Object(p) = self.get(target, "prototype")?
-            {
-                proto = p
-            }
+            let proto = self.creation_prototype(new, "Intl.NumberFormat")?;
             self.temporary.push(proto);
             let state = self.number_format_options(arg(args, 0), arg(args, 1))?;
             let instance = self.alloc(Cell::Object(JsObject::new(
@@ -88,10 +83,7 @@ impl Runtime {
                 && let V::Object(receiver) = this
                 && self.inherits(receiver, proto)?
             {
-                let name = self
-                    .symbols
-                    .well_known("IntlLegacyConstructedSymbol")?
-                    .symbol_name();
+                let name = self.intrinsic("IntlLegacyConstructedSymbol")?.symbol_name();
                 if !self.define_own(receiver, name.into(), Property::fixed(V::Object(instance)))? {
                     return Err(incompatible_number());
                 }
@@ -121,10 +113,7 @@ impl Runtime {
         ) && !matches!(self.object(key)?.kind, ObjectKind::NumberFormat(..))
             && self.inherits(key, self.intrinsic("Intl.NumberFormat.prototype")?)?
         {
-            let name = self
-                .symbols
-                .well_known("IntlLegacyConstructedSymbol")?
-                .symbol_name();
+            let name = self.intrinsic("IntlLegacyConstructedSymbol")?.symbol_name();
             key = self.get(key, &name)?.key()?;
         }
         let ObjectKind::NumberFormat(state, bound) = &self.object(key)?.kind else {

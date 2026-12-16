@@ -667,6 +667,7 @@ impl Runtime {
             return f.result(result);
         }
         if let V::Object(key) = callee
+            && self.heap.realm_of(key) == Some(self.heap.realm)
             && matches!(self.heap.get(key), Some(Cell::Function { .. }))
             && !matches!(&self.object(key)?.kind,ObjectKind::Class(c) if c.default)
         {
@@ -734,7 +735,24 @@ impl Runtime {
         }
         self.temporary.extend(new_target);
         self.nested += 1;
-        let result = self.invoke_inner(callee, receiver, args, new_target);
+        // Proxies and bound functions dispatch to their targets themselves.
+        // Their own validation errors belong to the caller.
+        let owner = match &callee {
+            V::Object(key)
+                if self.callable(&callee)
+                    && !matches!(
+                        self.object(*key).map(|o| &o.kind),
+                        Ok(ObjectKind::Proxy { .. } | ObjectKind::Bound { .. })
+                    ) =>
+            {
+                self.heap.realm_of(*key).unwrap_or(self.heap.realm)
+            }
+            _ => self.heap.realm,
+        };
+        let caller = self.heap.realm;
+        let result = self.in_realm(owner, |rt| {
+            rt.invoke_inner(callee, receiver, args, new_target, caller)
+        });
         self.nested -= 1;
         self.temporary.truncate(start);
         if let Ok(v) | Err(Fault::Throw(v)) = &result {
@@ -748,6 +766,7 @@ impl Runtime {
         receiver: V,
         args: &[V],
         new_target: Option<Key>,
+        caller: usize,
     ) -> Js<V> {
         let construct = new_target.is_some();
         let key = callee.key()?;
@@ -828,7 +847,14 @@ impl Runtime {
                 self.calls += 1;
                 let completed = self.run_frame(frame);
                 self.calls = prior;
-                self.finish_call(completed, expr, construct, &this)
+                // [[Construct]] restores the caller before checking the return
+                // value and reading a derived constructor's this binding.
+                // Exceptions from the body still belong to the callee.
+                if construct && matches!(completed, Ok(_) | Err(Fault::Return(_))) {
+                    self.in_realm(caller, |rt| rt.finish_call(completed, expr, true, &this))
+                } else {
+                    self.finish_call(completed, expr, construct, &this)
+                }
             }
             _ => Err(Fault::Native(NativeError::Type, "Value is not callable")),
         }
@@ -1249,12 +1275,11 @@ impl Runtime {
         if unit.blocks()[body as usize].code[0].span != (start as u32..end as u32) {
             return Err(syntax());
         }
-        let mut proto = self.intrinsic(prototype)?;
-        if let Some(target) = new_target
-            && let V::Object(key) = self.get(target, "prototype")?
-        {
-            proto = key;
-        }
+        let proto = if let Some(target) = new_target {
+            self.constructor_prototype(target, constructor)?
+        } else {
+            self.intrinsic(prototype)?
+        };
         self.temporary.push(proto);
         let frame = Frame::new(
             Rc::new(unit),

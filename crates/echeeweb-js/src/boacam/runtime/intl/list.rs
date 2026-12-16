@@ -160,10 +160,7 @@ impl Runtime {
     ) -> Js<V> {
         if id == "Intl.ListFormat" {
             let target = new.ok_or_else(invalid_list)?;
-            let proto = match self.get(target, "prototype")? {
-                V::Object(k) => k,
-                _ => self.intrinsic("Intl.ListFormat.prototype")?,
-            };
+            let proto = self.constructor_prototype(target, id)?;
             self.temporary.push(proto);
             let state = self.list_options(args)?;
             return Ok(V::Object(self.alloc(Cell::Object(JsObject::new(

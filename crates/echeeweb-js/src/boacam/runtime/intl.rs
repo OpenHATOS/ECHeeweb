@@ -288,10 +288,7 @@ impl Runtime {
         let proto = self.intrinsic("Intl.Locale.prototype")?;
         if id == "Intl.Locale" {
             let new = new.ok_or_else(incompatible)?;
-            let proto = match self.get(new, "prototype")? {
-                V::Object(k) => k,
-                _ => proto,
-            };
+            let proto = self.constructor_prototype(new, id)?;
             self.temporary.push(proto);
             let tag = self.language_tag(arg(args, 0))?;
             let mut locale = tag::Record::parse(&tag).ok_or_else(invalid)?;

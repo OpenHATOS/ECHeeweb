@@ -847,7 +847,12 @@ impl Runtime {
             );
         }
     }
-    fn install_function(&mut self, id: &'static str, name: &str, length: usize) -> Js<Key> {
+    pub(super) fn install_function(
+        &mut self,
+        id: &'static str,
+        name: &str,
+        length: usize,
+    ) -> Js<Key> {
         let proto = self.intrinsic("Function.prototype")?;
         let mut obj = JsObject::new(Some(proto), ObjectKind::Builtin(id, name.into()));
         Self::install_function_properties(&mut obj, name, length, id != "%ThrowTypeError%");
@@ -1442,6 +1447,12 @@ impl Runtime {
         }
         if id == "AsyncIterator.prototype.identity" {
             return Ok(this);
+        }
+        if id == "Test262.createRealm" {
+            return self.create_test_realm();
+        }
+        if id == "Test262.evalScript" {
+            return self.realm_script(arg(args, 0));
         }
         if id == "Temporal.Duration.prototype.toLocaleString" {
             return self.duration_builtin(id, this, args, new_target);

@@ -272,11 +272,7 @@ impl Runtime {
                     },
                     _ => self.date_args(args)?,
                 };
-                let proto = if let V::Object(k) = self.get(target, "prototype")? {
-                    k
-                } else {
-                    self.intrinsic("Date.prototype")?
-                };
+                let proto = self.constructor_prototype(target, "Date")?;
                 let obj = JsObject::new(Some(proto), ObjectKind::Date(time));
                 return Ok(V::Object(self.alloc(Cell::Object(obj))?));
             }

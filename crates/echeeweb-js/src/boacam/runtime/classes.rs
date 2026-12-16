@@ -440,10 +440,7 @@ impl Runtime {
             self.invoke_target(V::Object(base), V::Undefined, args, Some(new))?
                 .key()?
         } else {
-            let proto = match self.get(new, "prototype")? {
-                V::Object(p) => p,
-                _ => self.intrinsic("Object.prototype")?,
-            };
+            let proto = self.constructor_prototype(new, "Object")?;
             self.ordinary(Some(proto))?
         };
         self.initialize_fields(key, &c, obj)?;

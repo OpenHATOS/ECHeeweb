@@ -119,10 +119,7 @@ impl Runtime {
     ) -> Js<V> {
         if id == "DisposableStack" {
             let new = new_target.ok_or_else(incompatible)?;
-            let proto = match self.get(new, "prototype")? {
-                V::Object(p) => p,
-                _ => self.intrinsic("DisposableStack.prototype")?,
-            };
+            let proto = self.constructor_prototype(new, id)?;
             return self.make_disposable(proto, Resources::default());
         }
         let key = this.key()?;

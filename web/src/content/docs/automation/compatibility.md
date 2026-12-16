@@ -609,9 +609,33 @@ The date-time report uses the separate revision in the locale instructions.
 The reports do not identify the engine commit. Do not combine artifacts from different builds for a release decision.
 
 Use `coverage.tsv` to compare runtime checks, parse-only checks and missing scripts by directory.
-Each script counts once, even if several reports include it. The audit excludes direct Rust tests of Unicode tables.
+Each script counts once, even if several reports include it.
+The audit excludes `_FIXTURE.js` files that supply input modules for other tests. The audit excludes direct Rust tests of Unicode tables.
 Use `missing.txt` for the list of scripts without a report.
 A missing script can require an unavailable host feature. The audit gives no approval for a difference.
+
+### Check calls between realms
+
+Each realm has a separate global object, lexical environment and set of built-in objects.
+Realms in one runtime share the heap, resource limits, well-known symbols and symbol registry.
+The runtime keeps each realm until the runtime stops.
+The initial set of built-in objects has a separate allocation allowance.
+Each additional realm uses the live cell budget.
+
+Only the test runner calls `Runtime::install_test262_realms()` to add `$262.createRealm()` and `$262.evalScript()`.
+The browser does not expose these methods.
+The intrinsics job runs the following checks separately from the single-realm suites.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_REALM_REPORT="$PWD/realms.tsv" \
+  BOACAM_REALM_INTL_REPORT="$PWD/realms-intl.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_cross_realm -- --ignored --nocapture --test-threads=1
+```
+
+The `realms.tsv` report covers 161 built-in scripts in 642 checks.
+The `realms-intl.tsv` report covers 11 locale scripts in 44 checks.
+These reports exclude `ShadowRealm`, promises, asynchronous disposal and `Array.fromAsync`.
+One more script calls `next()` on an async generator. It needs promise jobs.
 
 ### Check the Boacam built-ins with Test262
 
@@ -981,7 +1005,7 @@ The locales job saves `intl.tsv`, `number.tsv` and `locale-method.tsv` for 30 da
 The three reports cover 1,279 different scripts under `test/intl402`.
 The temporal job adds 15 locale scripts for `PlainTime` and `Now`.
 Two jobs check 2,116 more scripts in both strictness modes with normal and stress collection.
-Together, the reports cover 3,410 of 3,421 locale scripts. The other 11 scripts need another realm.
+The `realms-intl.tsv` report adds 11 scripts. Together, the reports cover all 3,421 locale scripts.
 
 | Job | Report | Scripts | Scope |
 | --- | --- | ---: | --- |
@@ -1094,24 +1118,24 @@ The collector checks prototypes, symbol keys, private fields and internal slots 
 | Resource | Default limit |
 | --- | --- |
 | Script size through the realm | 128 KiB |
-| Steps per realm | 1,000,000 |
+| Steps per runtime | 1,000,000 |
 | Nested script calls | 64 |
 | Active block frames | 2,048 |
 | Operand values | 65,536 |
 | Iterations per loop | 10,000 |
-| Live heap cells, except the fixed built-in objects | 16,384 |
+| Live heap cells, except the initial built-in objects | 16,384 |
 | Nested calls through built-ins, accessors and proxy operations | 12 |
-| Buffer allocations per realm, including growth | 16 MiB |
+| Buffer allocations per runtime, including growth | 16 MiB |
 | BigInt magnitude | 262,144 bits |
 | Root handles | 4,096 |
-| Text units per realm | 4,194,304 |
-| Binding and property slots per realm | 131,072 |
+| Text units per runtime | 4,194,304 |
+| Binding and property slots per runtime | 131,072 |
 | Time per script | 10 seconds |
 
 Set `Limits::nested_callbacks` to change the depth limit for calls through built-ins. The maximum is 16.
 The interpreter checks cancellation and time between steps and after a host callback.
 A callback must return promptly. A callback can use `cancelled()` to check for a stop request.
-Cancellation remains in effect for that realm. A script cannot catch a limit error.
+Cancellation applies to all realms in the runtime. A script cannot catch a limit error.
 These limits do not set a memory limit for the browser process.
 
 The interpreter supports ordinary, default and rest parameters, closures, data properties, loops, `switch` and exception handlers.
@@ -1119,7 +1143,7 @@ It supports synchronous `for…of`, `for…in` and object patterns in parameters
 Use `Function('a', 'return a + 1')` to compile an ordinary function from source in the experimental interpreter.
 The function uses the global environment of its realm. It cannot read local variables from the caller.
 The interpreter checks the generated parameter and body boundaries and verifies the bytecode before use.
-The source counts toward the realm text budget. The normal parser limits apply.
+The source counts toward the runtime text budget. The normal parser limits apply.
 Browser policy checks for dynamic code are part of [host integration](https://github.com/OpenHATOS/ECHeeweb/issues/92).
 Use `Function.prototype.bind` to set a receiver and initial arguments.
 Global object properties support descriptors. Top-level `let` and `const` bindings stay separate.
@@ -1318,7 +1342,7 @@ For example, a replacer can return `JSON.rawJSON(String(value))` for a BigInt.
 The parser, reviver and serializer use explicit stacks. The frame limit bounds their depth.
 The operand limit bounds array traversal and the number of pending property names.
 The text budget includes escaped output and indentation.
-The current Test262 selection excludes the two JSON scripts that require a second realm.
+The `realms.tsv` report covers the two JSON scripts that require a second realm.
 
 #### Dates and numbers
 
@@ -1329,7 +1353,7 @@ It also accepts the UTC and local strings that this interpreter produces for who
 The parser does not cover all implementation-specific date formats.
 
 Math functions use Rust floating-point operations.
-`Math.random()` uses a separate keyed hash for each realm. Do not use it for cryptography.
+`Math.random()` uses a separate keyed hash for each runtime. Do not use it for cryptography.
 The fixed Test262 cases do not depend on the current time or a random value.
 
 #### Check object and built-in behavior

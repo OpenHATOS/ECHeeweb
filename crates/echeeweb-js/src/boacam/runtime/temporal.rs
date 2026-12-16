@@ -174,13 +174,7 @@ impl Runtime {
                 };
             }
         };
-        let proto = if let Some(key) = target
-            && let V::Object(proto) = self.get(key, "prototype")?
-        {
-            proto
-        } else {
-            self.intrinsic("Temporal.Instant.prototype")?
-        };
+        let proto = self.creation_prototype(target, "Temporal.Instant")?;
         self.alloc(Cell::Object(JsObject::new(
             Some(proto),
             ObjectKind::Instant(instant),

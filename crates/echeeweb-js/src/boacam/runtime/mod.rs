@@ -16,6 +16,7 @@ mod math;
 mod object;
 mod patterns;
 mod proxy;
+mod realms;
 mod reflect;
 mod regexp;
 mod strings;
@@ -233,6 +234,8 @@ pub struct Runtime {
     monitor: Monitor,
     stats: Stats,
     heap: Arena<Cell>,
+    realms: Vec<Option<realms::Context>>,
+    realm_cells: usize,
     roots: Slots<V>,
     global: Key,
     lexical: Key,
@@ -277,6 +280,8 @@ impl Runtime {
             limits,
             global,
             heap,
+            realms: vec![None],
+            realm_cells: 0,
             roots: Slots::new(),
             cancellation: Cancellation::default(),
             monitor: Monitor::default(),
@@ -297,23 +302,8 @@ impl Runtime {
             registries: Vec::new(),
             symbols: Default::default(),
         };
-        engine
-            .define_own(
-                global,
-                "globalThis".into(),
-                Property::hidden(V::Object(global)),
-            )
-            .map_err(Fault::exception)?;
-        for (name, value) in [
-            ("undefined", V::Undefined),
-            ("NaN", V::Number(f64::NAN)),
-            ("Infinity", V::Number(f64::INFINITY)),
-        ] {
-            engine
-                .define_own(global, name.into(), Property::fixed(value))
-                .map_err(Fault::exception)?;
-        }
-        engine.install().map_err(Fault::exception)?;
+        engine.initialize_realm().map_err(Fault::exception)?;
+        engine.realm_cells = engine.heap.len() - engine.symbols.well_known_count();
         engine.heap.finish_install();
         engine.publish();
         Ok(engine)
@@ -408,6 +398,7 @@ impl Runtime {
     }
     fn root_set(&self, frames: &[Frame]) -> Vec<Key> {
         let mut keys = vec![self.lexical];
+        keys.extend(self.realms.iter().flatten().map(|r| r.lexical));
         keys.extend(self.temporary.iter().copied());
         keys.extend(self.kept.iter().copied());
         keys.extend(self.templates.values().map(|(_, key)| *key));

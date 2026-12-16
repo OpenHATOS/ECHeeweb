@@ -52,6 +52,7 @@ pub(super) trait Trace {
 }
 
 struct Slot<T> {
+    realm: usize,
     /// The number of times this slot has been freed. A key matches the
     /// slot only when its generation equals this value.
     generation: u64,
@@ -67,6 +68,7 @@ struct Slot<T> {
 
 /// A bounded arena of `T` objects. The bound counts live objects, not slots.
 pub(super) struct Arena<T: Trace> {
+    pub(super) realm: usize,
     id: u64,
     limit: usize,
     live: usize,
@@ -87,7 +89,11 @@ impl<T: Trace> Arena<T> {
     // The fixed realm intrinsics are permanent roots. Reserve their exact
     // cost separately from the script's allocation budget.
     pub(super) fn intrinsic(&mut self, value: T) -> Option<Key> {
-        self.limit = self.limit.saturating_add(1);
+        // Only the initial realm has a fixed installation allowance.
+        // Script-created realms consume the same budget as other objects.
+        if self.realm == 0 {
+            self.limit = self.limit.saturating_add(1);
+        }
         let key = self.alloc(value)?;
         self.slots[key.index].permanent = true;
         Some(key)
@@ -115,6 +121,7 @@ impl<T: Trace> Arena<T> {
     pub(super) fn new(limit: usize) -> Self {
         let id = NEXT_ARENA.fetch_add(1, Ordering::Relaxed);
         Self {
+            realm: 0,
             id,
             limit,
             live: 0,
@@ -134,6 +141,7 @@ impl<T: Trace> Arena<T> {
             Some(index) => index,
             None => {
                 self.slots.push(Slot {
+                    realm: self.realm,
                     generation: 0,
                     value: None,
                     marked: false,
@@ -146,6 +154,7 @@ impl<T: Trace> Arena<T> {
         self.tracked.push(index);
         let slot = &mut self.slots[index];
         debug_assert!(slot.value.is_none(), "free list named a live slot");
+        slot.realm = self.realm;
         slot.value = Some(value);
         self.live += 1;
         Some(Key {
@@ -153,6 +162,10 @@ impl<T: Trace> Arena<T> {
             index,
             generation: slot.generation,
         })
+    }
+
+    pub(super) fn realm_of(&self, key: Key) -> Option<usize> {
+        self.index_of(key).map(|i| self.slots[i].realm)
     }
 
     /// Return the object for `key`, or `None` if the key is stale or from

@@ -1,4 +1,4 @@
-//! The symbol registry belongs to the realm. Only registered and well-known
+//! The symbol registry belongs to the agent. Only registered and well-known
 //! symbols have permanent roots. An ordinary symbol lives through its users.
 use super::*;
 use builtin::arg;
@@ -12,6 +12,9 @@ pub(super) struct Symbols {
 }
 
 impl Symbols {
+    pub(super) fn well_known_count(&self) -> usize {
+        self.well_known.len()
+    }
     pub fn roots(&self, roots: &mut Vec<Key>) {
         roots.extend(self.registry.values().copied());
     }
@@ -41,9 +44,9 @@ impl Runtime {
         let key = self
             .heap
             .intrinsic(Cell::Object(obj))
-            .ok_or(Fault::Internal)?;
+            .ok_or(Fault::Limit("intrinsics"))?;
         self.symbols.names.insert(key.symbol_name().into(), key);
-        self.symbols.well_known.insert(fallback, key);
+        self.intrinsics.insert(fallback, key);
         let constructor = self.intrinsic("Symbol")?;
         for name in [
             "iterator",
@@ -62,6 +65,11 @@ impl Runtime {
             "dispose",
             "asyncDispose",
         ] {
+            if let Some(&key) = self.symbols.well_known.get(name) {
+                self.object_mut(constructor)?
+                    .insert(name.into(), Property::fixed(V::Symbol(key)));
+                continue;
+            }
             let obj = JsObject::new(
                 None,
                 Kind::Symbol {
@@ -72,7 +80,7 @@ impl Runtime {
             let key = self
                 .heap
                 .intrinsic(Cell::Object(obj))
-                .ok_or(Fault::Internal)?;
+                .ok_or(Fault::Limit("intrinsics"))?;
             self.symbols.names.insert(key.symbol_name().into(), key);
             self.symbols.well_known.insert(name, key);
             self.object_mut(constructor)?

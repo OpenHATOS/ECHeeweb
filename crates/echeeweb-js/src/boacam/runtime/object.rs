@@ -296,12 +296,18 @@ impl Runtime {
     pub(super) fn ordinary(&mut self, proto: Option<Key>) -> Js<Key> {
         self.alloc(Cell::Object(Object::new(proto, Kind::Ordinary)))
     }
+    pub(super) fn creation_prototype(&mut self, target: Option<Key>, class: &str) -> Js<Key> {
+        match target {
+            Some(key) => self.constructor_prototype(key, class),
+            None => self.intrinsic(&format!("{class}.prototype")),
+        }
+    }
     pub(super) fn constructor_prototype(&mut self, new: Key, class: &str) -> Js<Key> {
         match self.get(new, "prototype")? {
             V::Object(k) => Ok(k),
             _ => {
-                self.check_function_realm(new)?;
-                self.intrinsic(&format!("{class}.prototype"))
+                let owner = self.function_realm(new)?;
+                self.realm_intrinsic(owner, &format!("{class}.prototype"))
             }
         }
     }

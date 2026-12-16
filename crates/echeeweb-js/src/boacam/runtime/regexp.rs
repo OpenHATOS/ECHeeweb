@@ -237,13 +237,7 @@ impl Runtime {
                 }
             }
         }
-        let proto = if let Some(target) = new
-            && let V::Object(k) = self.get(target, "prototype")?
-        {
-            k
-        } else {
-            self.intrinsic("RegExp.prototype")?
-        };
+        let proto = self.creation_prototype(new, "RegExp")?;
         let raw = if source == V::Undefined {
             Rc::from([])
         } else {

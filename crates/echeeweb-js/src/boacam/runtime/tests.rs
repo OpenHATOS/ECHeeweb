@@ -3691,3 +3691,80 @@ fn async_generator_identity_and_suspension() {
         }
     }
 }
+
+#[test]
+fn cross_realm_globals_callbacks_and_errors_survive_collection() {
+    for stress in [false, true] {
+        let mut rt = runtime(stress);
+        rt.install_test262_realms().unwrap();
+        let mut r = rt.into_realm();
+        r.evaluate_script(
+            r#"
+            let x = 1, child = $262.createRealm(), g = child.global;
+            let run = child.evalScript("let x = 40; cb => cb(++x)");
+        "#,
+        )
+        .unwrap();
+        assert_eq!(
+            r.evaluate_script(
+                r#"
+            run(y => y + x) === 42 && child.evalScript("x") === 41 &&
+            g.x === undefined && g.Object !== Object &&
+            g.Symbol.iterator === Symbol.iterator && g.Symbol.for("x") === Symbol.for("x") &&
+            g.Symbol("x") !== Symbol("x") &&
+            Object.getPrototypeOf(Array.prototype.map.call(new g.Array(), x=>x)) === Array.prototype
+        "#
+            )
+            .unwrap(),
+            Boolean(true)
+        );
+        assert_eq!(
+            r.evaluate_script(
+                r#"
+            try { child.evalScript("null.x") }
+            catch (e) { e instanceof g.TypeError && !(e instanceof TypeError) && x === 1 }
+        "#
+            )
+            .unwrap(),
+            Boolean(true)
+        );
+        assert_eq!(
+            r.evaluate_script(
+                r#"
+            let F = g.eval("(async function*(){})").constructor;
+            function Target() {}
+            Target.prototype = null;
+            let fn = Reflect.construct(F, [], Target);
+            Object.getPrototypeOf(fn) === (async function*(){}).constructor.prototype &&
+            Object.getPrototypeOf(fn.prototype) === F.prototype.prototype &&
+            fn() instanceof g.Object
+        "#
+            )
+            .unwrap(),
+            Boolean(true)
+        );
+    }
+}
+
+#[test]
+fn cross_realm_host_is_opt_in_and_charges_the_agent() {
+    assert_eq!(
+        runtime(false)
+            .into_realm()
+            .evaluate_script("typeof $262 === 'undefined'")
+            .unwrap(),
+        Boolean(true)
+    );
+    let mut rt = Runtime::new(Limits {
+        live_cells: 64,
+        ..Limits::default()
+    })
+    .unwrap();
+    rt.install_test262_realms().unwrap();
+    let mut r = rt.into_realm();
+    assert_eq!(
+        r.evaluate_script("$262.createRealm()").unwrap_err().kind(),
+        ExceptionKind::Limit
+    );
+    assert_eq!(r.evaluate_script("({ok: true}).ok").unwrap(), Boolean(true));
+}

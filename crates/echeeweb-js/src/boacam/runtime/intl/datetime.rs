@@ -270,12 +270,7 @@ impl Runtime {
             return self.date_output(state.render(timestamp(n)?, None)?, false, false);
         }
         if id == "Intl.DateTimeFormat" {
-            let mut proto = self.intrinsic("Intl.DateTimeFormat.prototype")?;
-            if let Some(target) = new
-                && let V::Object(p) = self.get(target, "prototype")?
-            {
-                proto = p;
-            }
+            let proto = self.creation_prototype(new, "Intl.DateTimeFormat")?;
             self.temporary.push(proto);
             let state = self.date_options(args, Mode::Constructor)?;
             let instance = self.alloc(Cell::Object(JsObject::new(
@@ -286,10 +281,7 @@ impl Runtime {
                 && let V::Object(receiver) = this
                 && self.inherits(receiver, proto)?
             {
-                let name = self
-                    .symbols
-                    .well_known("IntlLegacyConstructedSymbol")?
-                    .symbol_name();
+                let name = self.intrinsic("IntlLegacyConstructedSymbol")?.symbol_name();
                 if !self.define_own(receiver, name.into(), Property::fixed(V::Object(instance)))? {
                     return Err(incompatible_date());
                 }
@@ -305,10 +297,7 @@ impl Runtime {
             && !matches!(self.object(key)?.kind, ObjectKind::DateTimeFormat(..))
             && self.inherits(key, self.intrinsic("Intl.DateTimeFormat.prototype")?)?
         {
-            let name = self
-                .symbols
-                .well_known("IntlLegacyConstructedSymbol")?
-                .symbol_name();
+            let name = self.intrinsic("IntlLegacyConstructedSymbol")?.symbol_name();
             key = self.get(key, &name)?.key()?;
         }
         let ObjectKind::DateTimeFormat(state, bound) = &self.object(key)?.kind else {

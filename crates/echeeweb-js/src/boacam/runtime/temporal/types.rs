@@ -59,13 +59,7 @@ impl Runtime {
         target: Option<Key>,
         kind: ObjectKind,
     ) -> Js<V> {
-        let proto = if let Some(k) = target
-            && let V::Object(p) = self.get(k, "prototype")?
-        {
-            p
-        } else {
-            self.intrinsic(&format!("{id}.prototype"))?
-        };
+        let proto = self.creation_prototype(target, id)?;
         self.alloc(Cell::Object(JsObject::new(Some(proto), kind)))
             .map(V::Object)
     }

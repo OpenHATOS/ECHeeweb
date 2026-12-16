@@ -90,10 +90,7 @@ impl Runtime {
             _ => return Err(Fault::Internal),
         };
         if let Some(new) = new {
-            let proto = match self.get(new, "prototype")? {
-                V::Object(k) => k,
-                _ => self.intrinsic(&format!("{id}.prototype"))?,
-            };
+            let proto = self.constructor_prototype(new, id)?;
             return Ok(V::Object(self.alloc(Cell::Object(JsObject::new(
                 Some(proto),
                 ObjectKind::Boxed(value),

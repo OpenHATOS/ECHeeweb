@@ -128,14 +128,7 @@ impl Runtime {
             let prefix = self.concat(&name, &V::text(": "))?;
             return self.concat(&prefix, &message);
         }
-        let default = self.intrinsic(&format!("{id}.prototype"))?;
-        let proto = if let Some(new) = new_target
-            && let V::Object(p) = self.get(new, "prototype")?
-        {
-            p
-        } else {
-            default
-        };
+        let proto = self.creation_prototype(new_target, id)?;
         let stack = self.error_stack()?;
         let key = self.alloc(Cell::Object(JsObject::new(
             Some(proto),

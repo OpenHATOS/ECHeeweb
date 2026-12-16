@@ -42,10 +42,7 @@ impl Runtime {
                 if new == self.intrinsic("Iterator")? {
                     return Err(invalid());
                 }
-                let parent = match self.get(new, "prototype")? {
-                    V::Object(k) => k,
-                    _ => proto,
-                };
+                let parent = self.constructor_prototype(new, id)?;
                 Ok(V::Object(self.ordinary(Some(parent))?))
             }
             "Iterator.getConstructor" => Ok(V::Object(self.intrinsic("Iterator")?)),

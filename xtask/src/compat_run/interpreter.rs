@@ -3548,6 +3548,48 @@ fn boacam_function_objects() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_cross_realm() -> Result<(), String> {
+    realm_suite("built-ins", 161, "BOACAM_REALM_REPORT", 642)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_cross_realm_intl() -> Result<(), String> {
+    realm_suite("intl402", 11, "BOACAM_REALM_INTL_REPORT", 44)
+}
+
+fn realm_suite(directory: &str, scripts: usize, report: &str, checks: usize) -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let prefix = format!("HEAD:test/{directory}/");
+    let names = git(
+        &repo,
+        &[
+            "grep",
+            "-lzF",
+            "$262.createRealm",
+            "HEAD",
+            "--",
+            &format!("test/{directory}/*.js"),
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix(&prefix))
+        .filter(|p| {
+            !p.starts_with("ShadowRealm/")
+                && !p.starts_with("Promise/")
+                && !p.starts_with("AsyncDisposableStack/")
+                && !p.starts_with("Array/fromAsync/")
+                // This fixture also resumes the generator via next() (#90).
+                && *p != "AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js"
+        })
+        .collect();
+    assert_eq!(cases.len(), scripts);
+    run_suite(directory, &cases, report, checks)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_async_function_objects() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -4013,23 +4055,28 @@ fn run_suite(
     let assert_js = read("harness/assert.js")?;
     // All variants use independent realms. Keep the report in corpus
     // order even when a later script finishes first.
-    let parallel = matches!(
+    let cross_realm = matches!(
         report_var,
-        "BOACAM_IMMUTABLE_REPORT"
-            | "BOACAM_REGEXP_REPORT"
-            | "BOACAM_REGEXP_SET_REPORT"
-            | "BOACAM_ARRAY_REPORT"
-            | "BOACAM_STRING_REPORT"
-            | "BOACAM_OBJECT_REPORT"
-            | "BOACAM_DATETIME_INTL_REPORT"
-            | "BOACAM_DATAVIEW_REPORT"
-            | "BOACAM_BUFFER_REPORT"
-            | "BOACAM_TYPED_REPORT"
-            | "BOACAM_ITERATOR_REPORT"
-            | "BOACAM_NUMERIC_REPORT"
-            | "BOACAM_URI_REPORT"
-            | "BOACAM_LOCALE_METHOD_REPORT"
+        "BOACAM_REALM_REPORT" | "BOACAM_REALM_INTL_REPORT"
     );
+    let parallel = cross_realm
+        || matches!(
+            report_var,
+            "BOACAM_IMMUTABLE_REPORT"
+                | "BOACAM_REGEXP_REPORT"
+                | "BOACAM_REGEXP_SET_REPORT"
+                | "BOACAM_ARRAY_REPORT"
+                | "BOACAM_STRING_REPORT"
+                | "BOACAM_OBJECT_REPORT"
+                | "BOACAM_DATETIME_INTL_REPORT"
+                | "BOACAM_DATAVIEW_REPORT"
+                | "BOACAM_BUFFER_REPORT"
+                | "BOACAM_TYPED_REPORT"
+                | "BOACAM_ITERATOR_REPORT"
+                | "BOACAM_NUMERIC_REPORT"
+                | "BOACAM_URI_REPORT"
+                | "BOACAM_LOCALE_METHOD_REPORT"
+        );
     let threads = if parallel {
         std::thread::available_parallelism().map_or(1, |n| n.get().min(6))
     } else {
@@ -4112,7 +4159,14 @@ fn run_suite(
             .iter()
             .any(|file| file == "detachArrayBuffer.js")
         {
-            scripts.push(("host", "var $262 = {detachArrayBuffer: detachArrayBuffer};"));
+            scripts.push((
+                "host",
+                if cross_realm {
+                    "$262.detachArrayBuffer=detachArrayBuffer;"
+                } else {
+                    "var $262 = {detachArrayBuffer: detachArrayBuffer};"
+                },
+            ));
         }
         let includes = meta
             .includes
@@ -4410,6 +4464,9 @@ fn run_suite(
                     limits.timeout = std::time::Duration::from_secs(1200);
                 }
                 let mut runtime = Runtime::new(limits).unwrap();
+                if cross_realm {
+                    runtime.install_test262_realms().unwrap();
+                }
                 if meta
                     .includes
                     .iter()

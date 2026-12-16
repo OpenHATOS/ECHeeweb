@@ -159,12 +159,7 @@ impl Runtime {
         new: Option<Key>,
     ) -> Js<V> {
         if id == "Intl.Collator" {
-            let mut proto = self.intrinsic("Intl.Collator.prototype")?;
-            if let Some(target) = new
-                && let V::Object(k) = self.get(target, "prototype")?
-            {
-                proto = k;
-            }
+            let proto = self.creation_prototype(new, "Intl.Collator")?;
             self.temporary.push(proto);
             let state = self.collation(arg(args, 0), arg(args, 1))?;
             return Ok(V::Object(self.alloc(Cell::Object(JsObject::new(
