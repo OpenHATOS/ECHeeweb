@@ -1,0 +1,45 @@
+"""Offline checks of Test262 coverage accounting."""
+
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import boacam_coverage as coverage
+
+
+class CoverageTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.report = self.root / "array.tsv"
+        self.expected = {"built-ins/Array/a.js": coverage.variants("onlyStrict")}
+        self.header = f"revision\t{coverage.BASE}\n"
+        self.rows = [f"pass\tArray/a.js\tstrict=true\tstress={mode}\tsteps=12\n"
+                     for mode in ("true", "false")]
+
+    def test_reject_invalid_reports(self):
+        good = self.header + "".join(self.rows)
+        for bad in (self.header, self.header + self.rows[0], good + self.rows[1],
+                    good.replace("pass", "runtime"), good.replace("strict=true", "strict=false"),
+                    good.replace("steps=12", "steps=?"), good.replace("Array/a", "Array/b"),
+                    good.replace(coverage.BASE, "other")):
+            with self.subTest(report=bad), self.assertRaises(ValueError):
+                self.report.write_text(bad)
+                coverage.check_report(self.report, "built-ins", self.expected)
+
+    def test_separate_parse_checks_and_merge_overlaps(self):
+        self.expected["built-ins/Array/b.js"] = coverage.variants("noStrict phase: parse")
+        self.expected["built-ins/Array/c.js"] = coverage.variants("")
+        self.report.write_text(self.header + "".join(self.rows) +
+                               "pass\tArray/b.js\tstrict=false\tphase=parse\texpected=SyntaxError\n")
+        (self.root / "builtins.tsv").write_text(self.header + "".join(self.rows))
+        with patch.object(coverage, "inventory", return_value=self.expected), \
+                patch.object(coverage, "REPORTS", {"built-ins": ["array", "builtins"]}):
+            coverage.audit(self.root, self.root, self.root)
+        self.assertEqual((self.root / "missing.txt").read_text(), "built-ins/Array/c.js\n")
+        self.assertEqual((self.root / "coverage.tsv").read_text().splitlines()[1],
+                         "built-ins\tArray\t1\t1\t1\t3")

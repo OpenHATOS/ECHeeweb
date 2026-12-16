@@ -593,6 +593,26 @@ The compiler checks 30 more scripts for syntax errors. Two of these scripts spec
 The 58 rows with `phase=parse` require a syntax error and do not run the script.
 These 618 checks cover part of the language. They give no evidence of browser compatibility.
 
+### Audit Boacam coverage by built-in
+
+Download the baseline and conformance artifacts from one successful Boacam baseline run.
+Extract them into a new directory. Keep each artifact in a separate subdirectory.
+Use the baseline Test262 checkout with the command below. The audit needs Python 3.11 or later and Git.
+
+```sh
+python3 xtask/compat/boacam_coverage.py /path/to/test262 /path/to/reports /path/to/output
+```
+
+The audit expects one copy of each built-in and locale report.
+It checks the Test262 revision in each report and the required strictness and collection modes for each script.
+The date-time report uses the separate revision in the locale instructions.
+The reports do not identify the engine commit. Do not combine artifacts from different builds for a release decision.
+
+Use `coverage.tsv` to compare runtime checks, parse-only checks and missing scripts by directory.
+Each script counts once, even if several reports include it. The audit excludes direct Rust tests of Unicode tables.
+Use `missing.txt` for the list of scripts without a report.
+A missing script can require an unavailable host feature. The audit gives no approval for a difference.
+
 ### Check the Boacam built-ins with Test262
 
 Use the same checkout and a new report file.
@@ -604,7 +624,7 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-The report contains 5,400 checks. The interpreter runs 1,349 scripts with normal and stress collection.
+The report contains 5,400 checks for 1,370 scripts. The interpreter runs 1,349 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts, eight iterator scripts and nine function scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
