@@ -480,12 +480,34 @@ impl Runtime {
             super_this: None,
             member,
             primitive: false,
-            symbol: None,
+            computed: None,
             name: name.into(),
             strict,
         })
     }
+    pub(super) fn member_key(&mut self, mut reference: V) -> Js<V> {
+        if let V::Ref {
+            owner,
+            member: true,
+            computed,
+            name,
+            ..
+        } = &mut reference
+        {
+            if owner.is_none() {
+                return Err(Fault::Native(NativeError::Type, "Nullish property access"));
+            }
+            if let Some(value) = computed.take() {
+                let key = self.primitive((*value).clone(), "string")?;
+                key.trace(&mut |k| self.temporary.push(k));
+                *name = key.property_key()?.into();
+            }
+        }
+        Ok(reference)
+    }
+
     pub(super) fn read(&mut self, value: V) -> Js<V> {
+        let value = self.member_key(value)?;
         if let V::Private { owner, token } = value {
             return self.read_private(owner, token);
         }
@@ -524,6 +546,15 @@ impl Runtime {
         }
     }
     pub(super) fn write(&mut self, reference: &V, value: V) -> Js<()> {
+        if let V::Ref { member: true, .. } = reference {
+            value.trace(&mut |k| self.temporary.push(k));
+            let resolved = self.member_key(reference.clone())?;
+            return self.write_resolved(&resolved, value);
+        }
+        self.write_resolved(reference, value)
+    }
+
+    fn write_resolved(&mut self, reference: &V, value: V) -> Js<()> {
         if let V::Private { owner, token } = reference {
             return self.write_private(*owner, *token, value);
         }

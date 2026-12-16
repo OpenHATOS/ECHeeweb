@@ -3972,3 +3972,59 @@ fn registered_host_names_preserve_nul() {
         Number(42.)
     );
 }
+
+#[test]
+fn borrowed_generator_methods_resume_in_the_generators_realm() {
+    for stress in [false, true] {
+        let mut rt = runtime(stress);
+        rt.install_test262_realms().unwrap();
+        let mut r = rt.into_realm();
+        assert_eq!(
+            r.evaluate_script(
+                r#"
+            let child=$262.createRealm(), other=child.global;
+            let g=child.evalScript("(function*(){yield Math.PI;yield Object;return Array})()");
+            let methods=(function*(){})();
+            let first=methods.next.call(g), second=g.next(), last=methods.next.call(g);
+            first.value===Math.PI && Object.getPrototypeOf(first)===other.Object.prototype &&
+            second.value===other.Object && last.value===other.Array && last.done &&
+            Object.getPrototypeOf(last)===Object.prototype
+        "#
+            )
+            .unwrap(),
+            Boolean(true)
+        );
+        assert_eq!(
+            r.evaluate_script(
+                r#"
+            let fail=child.evalScript("(function*(){null.x})()");
+            try { methods.next.call(fail) } catch(e) {
+                e instanceof other.TypeError && !(e instanceof TypeError) && fail.next().done
+            }
+        "#
+            )
+            .unwrap(),
+            Boolean(true)
+        );
+    }
+}
+
+#[test]
+fn computed_references_coerce_at_each_read_and_write() {
+    for stress in [false, true] {
+        for src in [
+            "let log=[],o={},k={toString(){log.push('key');return 'x'}};o[k]=(log.push('rhs'),42);o.x===42&&log.join()==='rhs,key'",
+            "let log=[],o={x:3},k={toString(){log.push('key');return 'x'}};o[k]+=(log.push('rhs'),2);o.x===5&&log.join()==='key,rhs,key'",
+            "let i=0,k={toString(){throw 2}};try{null[k]=++i}catch(e){i===1&&e instanceof TypeError}",
+            "let k={toString(){return 'x'}};class B{set x(v){this.y=v}}class C extends B{m(){[super[k]]=[42];return this.y}} new C().m()===42",
+            "let o={x:1},k={toString(){return 'x'}};delete o[k] && !('x' in o)",
+            "let o={},k={toString(){return 'x'}};function* g(){o[k]=yield 1}let it=g();it.next();it.next(4);o.x===4",
+        ] {
+            assert_eq!(
+                runtime(stress).into_realm().evaluate_script(src).unwrap(),
+                Boolean(true),
+                "{src}"
+            );
+        }
+    }
+}

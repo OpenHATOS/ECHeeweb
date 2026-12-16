@@ -6,14 +6,9 @@ use functions::binding;
 use std::collections::HashSet;
 use vm::{action, child};
 
-enum Destination {
-    Reference(V),
-    Computed(V, V),
-}
-
 struct Target {
     id: u32,
-    reference: Option<Destination>,
+    reference: Option<V>,
     default: Option<u32>,
 }
 
@@ -21,8 +16,6 @@ struct Target {
 // run as normal VM frames, so a generator can suspend between any two tasks.
 enum Task {
     Prepare(u32),
-    Base(u32),
-    Key(V),
     Reference,
     Visit(V),
     Default(u32),
@@ -48,11 +41,9 @@ impl Trace for State {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
         for task in &self.work {
             match task {
-                Task::Visit(v)
-                | Task::Get(v)
-                | Task::Key(v)
-                | Task::Rest(v, _)
-                | Task::Object(_, v, ..) => v.trace(visit),
+                Task::Visit(v) | Task::Get(v) | Task::Rest(v, _) | Task::Object(_, v, ..) => {
+                    v.trace(visit)
+                }
                 Task::Array(_, Some((iter, next)), _) => {
                     iter.trace(visit);
                     next.trace(visit);
@@ -60,13 +51,8 @@ impl Trace for State {
                 _ => {}
             }
         }
-        match self.target.as_ref().and_then(|t| t.reference.as_ref()) {
-            Some(Destination::Reference(r)) => r.trace(visit),
-            Some(Destination::Computed(base, key)) => {
-                base.trace(visit);
-                key.trace(visit);
-            }
-            None => {}
+        if let Some(reference) = self.target.as_ref().and_then(|t| t.reference.as_ref()) {
+            reference.trace(visit);
         }
     }
 }
@@ -214,36 +200,14 @@ impl Runtime {
                             | Action::ArrayPattern,
                             _,
                         )) => {}
-                        Some((
-                            Action::Member {
-                                computed: true,
-                                private: false,
-                                optional: false,
-                            },
-                            2,
-                        )) => {
-                            work.push(Base(child(unit, id, 1)?));
-                            return Ok(Some(frame.frame(child(unit, id, 0)?)));
-                        }
                         _ => {
                             work.push(Reference);
                             return Ok(Some(frame.frame(id)));
                         }
                     }
                 }
-                Base(key) => {
-                    work.push(Key(self.read(frame.take()?)?));
-                    return Ok(Some(frame.frame(key)));
-                }
-                Key(base) => {
-                    // Convert the computed key only at PutValue.
-                    let key = self.read(frame.take()?)?;
-                    state.target.as_mut().ok_or(Fault::Internal)?.reference =
-                        Some(Destination::Computed(base, key));
-                }
                 Reference => {
-                    state.target.as_mut().ok_or(Fault::Internal)?.reference =
-                        Some(Destination::Reference(frame.take()?))
+                    state.target.as_mut().ok_or(Fault::Internal)?.reference = Some(frame.take()?)
                 }
                 Default(expr) => {
                     let id = state.target.as_ref().ok_or(Fault::Internal)?.id;
@@ -268,22 +232,7 @@ impl Runtime {
                     let Target { id, reference, .. } = target;
                     v.trace(&mut |k| self.temporary.push(k));
                     if let Some(reference) = reference {
-                        match reference {
-                            Destination::Reference(r) => self.write(&r, v)?,
-                            Destination::Computed(base, key) => {
-                                let owner = self.box_value(base.clone())?;
-                                self.temporary.push(owner);
-                                let name = self.primitive(key, "string")?.property_key()?;
-                                if !self.set_with_receiver(owner, name.into(), v, base)?
-                                    && frame.strict()
-                                {
-                                    return Err(Fault::Native(
-                                        NativeError::Type,
-                                        "Cannot set property",
-                                    ));
-                                }
-                            }
-                        }
+                        self.write(&reference, v)?;
                         continue;
                     }
                     match action(unit, id) {

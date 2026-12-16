@@ -102,10 +102,15 @@ impl Runtime {
             *self.generator_state(k)? = State::Completed;
             return Err(Fault::Limit("generator stack"));
         }
-        self.frames.append(&mut frames);
-        self.active_operands += count;
-        self.calls += 1;
-        let out = self.dispatch(base);
+        // Yield creates its result in the suspended execution context.
+        // The borrowed resume method creates the final result in its own realm.
+        let owner = self.heap.realm_of(k).ok_or(Fault::Internal)?;
+        let out = self.in_realm(owner, |rt| {
+            rt.frames.append(&mut frames);
+            rt.active_operands += count;
+            rt.calls += 1;
+            rt.dispatch(base)
+        });
         self.calls = prior_calls;
         self.active_operands = prior;
         if let Ok(Move::Suspend(result)) = out {

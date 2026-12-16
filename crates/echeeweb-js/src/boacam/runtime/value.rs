@@ -20,7 +20,7 @@ pub(super) enum Value {
     Ref {
         owner: Option<Key>,
         super_this: Option<Rc<V>>,
-        symbol: Option<Key>,
+        computed: Option<Rc<V>>,
         member: bool,
         primitive: bool,
         name: Rc<str>,
@@ -84,10 +84,11 @@ impl Trace for V {
             v.trace(visit)
         }
         if let Self::Ref {
-            symbol: Some(k), ..
+            computed: Some(value),
+            ..
         } = self
         {
-            visit(*k)
+            value.trace(visit)
         }
         if let Self::Object(k) | Self::Symbol(k) | Self::Ref { owner: Some(k), .. } = self {
             visit(*k);

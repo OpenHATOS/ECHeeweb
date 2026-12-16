@@ -87,7 +87,14 @@ impl Runtime {
                 }
                 let target = f.take()?;
                 let value = if op.as_str() == "typeof" {
-                    let name = if matches!(target, V::Ref { owner: None, .. }) {
+                    let name = if matches!(
+                        target,
+                        V::Ref {
+                            owner: None,
+                            member: false,
+                            ..
+                        }
+                    ) {
                         "undefined"
                     } else {
                         match self.read(target)? {
@@ -103,7 +110,7 @@ impl Runtime {
                     };
                     V::text(name)
                 } else {
-                    let deleted = match target {
+                    let deleted = match self.member_key(target)? {
                         V::Ref {
                             super_this: Some(_),
                             ..
@@ -219,38 +226,41 @@ impl Runtime {
                     if *optional && owner.nullish() {
                         return Err(Fault::ShortCircuit);
                     }
-                    if owner.nullish() {
-                        return Err(Fault::Native(NativeError::Type, "Nullish property access"));
-                    }
                     f.stack.push(owner);
                     f.eval(1, 2)
                 }
                 _ => {
                     let value = self.read(f.take()?)?;
-                    let name = self.primitive(value, "string")?.property_key()?;
                     let owner = f.pop()?;
-                    let (owner, super_this) =
-                        if classes::is_super(f)? {
-                            let home = self.class_slot(f.env, classes::HOME)?.key()?;
-                            (
-                                V::Object(self.prototype(home)?.ok_or(Fault::Native(
-                                    NativeError::Type,
-                                    "Null super prototype",
-                                ))?),
-                                Some(Rc::new(owner)),
-                            )
-                        } else {
-                            (owner, None)
-                        };
-                    let primitive = !matches!(owner, V::Object(_));
-                    let key = self.box_value(owner)?;
+                    let (base, super_this) = if classes::is_super(f)? {
+                        let home = self.class_slot(f.env, classes::HOME)?.key()?;
+                        (
+                            self.prototype(home)?.map_or(V::Null, V::Object),
+                            Some(Rc::new(owner)),
+                        )
+                    } else {
+                        (owner, None)
+                    };
+                    let primitive = !matches!(base, V::Object(_));
+                    let key = if base.nullish() {
+                        None
+                    } else {
+                        Some(self.box_value(base)?)
+                    };
+                    // Object keys can run user code. Keep them unevaluated until
+                    // GetValue or PutValue. Symbols also need a live reference.
+                    let (computed, name) = if matches!(value, V::Object(_) | V::Symbol(_)) {
+                        (Some(Rc::new(value)), Rc::from(""))
+                    } else {
+                        (None, value.property_key()?.into())
+                    };
                     f.result(V::Ref {
-                        owner: Some(key),
+                        owner: key,
                         super_this,
                         member: true,
                         primitive,
-                        symbol: self.symbols.resolve(&name),
-                        name: name.into(),
+                        computed,
+                        name,
                         strict: f.strict(),
                     })
                 }
