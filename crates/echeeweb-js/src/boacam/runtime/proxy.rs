@@ -30,7 +30,8 @@ impl Runtime {
             }) => receiver.is_none() && !matches!(properties.kind, Kind::Method),
             Some(Cell::Object(o)) => match o.kind {
                 Kind::Builtin(id) => {
-                    id == "Proxy" || builtin::CONSTRUCTORS.iter().any(|c| c.0 == id)
+                    matches!(id, "Proxy" | "TypedArray")
+                        || builtin::CONSTRUCTORS.iter().any(|c| c.0 == id)
                 }
                 Kind::Proxy { constructor, .. } | Kind::Bound { constructor, .. } => constructor,
                 _ => false,
@@ -243,7 +244,13 @@ impl Runtime {
     pub(super) fn own(&mut self, k: Key, name: &str) -> Js<Option<Property>> {
         if !self.is_proxy(k) {
             if let Some((view, i)) = self.typed_index(k, name)? {
-                return Ok(self.element_value(view, i)?.map(Property::data));
+                let immutable = self.immutable_view(view)?;
+                return Ok(self.element_value(view, i)?.map(|v| {
+                    let mut p = Property::data(v);
+                    p.writable = !immutable;
+                    p.configurable = !immutable;
+                    p
+                }));
             }
             if let Some(unit) = self.object(k)?.string_unit(name) {
                 return Ok(Some(Property {

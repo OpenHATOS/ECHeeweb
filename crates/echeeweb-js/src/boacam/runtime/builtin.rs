@@ -298,6 +298,9 @@ const METHODS: &[(&str, usize)] = &[
     ("ArrayBuffer.prototype.maxByteLength", 0),
     ("ArrayBuffer.prototype.resizable", 0),
     ("ArrayBuffer.prototype.detached", 0),
+    ("ArrayBuffer.prototype.immutable", 0),
+    ("ArrayBuffer.prototype.transferToImmutable", 0),
+    ("ArrayBuffer.prototype.sliceToImmutable", 2),
     ("SharedArrayBuffer.prototype.byteLength", 0),
     ("SharedArrayBuffer.prototype.maxByteLength", 0),
     ("SharedArrayBuffer.prototype.growable", 0),
@@ -315,6 +318,36 @@ const METHODS: &[(&str, usize)] = &[
     ("ArrayBuffer.prototype.slice", 2),
     ("SharedArrayBuffer.prototype.grow", 1),
     ("SharedArrayBuffer.prototype.slice", 2),
+    ("Uint8Array.fromHex", 1),
+    ("Uint8Array.fromBase64", 1),
+    ("Uint8Array.prototype.toHex", 0),
+    ("Uint8Array.prototype.toBase64", 0),
+    ("Uint8Array.prototype.setFromHex", 1),
+    ("Uint8Array.prototype.setFromBase64", 1),
+    ("TypedArray.from", 1),
+    ("TypedArray.of", 0),
+    ("TypedArray.prototype.every", 1),
+    ("TypedArray.prototype.find", 1),
+    ("TypedArray.prototype.findIndex", 1),
+    ("TypedArray.prototype.findLast", 1),
+    ("TypedArray.prototype.findLastIndex", 1),
+    ("TypedArray.prototype.forEach", 1),
+    ("TypedArray.prototype.includes", 1),
+    ("TypedArray.prototype.indexOf", 1),
+    ("TypedArray.prototype.join", 1),
+    ("TypedArray.prototype.lastIndexOf", 1),
+    ("TypedArray.prototype.reduce", 1),
+    ("TypedArray.prototype.reduceRight", 1),
+    ("TypedArray.prototype.some", 1),
+    ("TypedArray.prototype.toLocaleString", 0),
+    ("TypedArray.prototype.toReversed", 0),
+    ("TypedArray.prototype.toSorted", 1),
+    ("TypedArray.prototype.with", 2),
+    ("TypedArray.prototype.map", 1),
+    ("TypedArray.prototype.filter", 1),
+    ("TypedArray.prototype.sort", 1),
+    ("TypedArray.prototype.reverse", 0),
+    ("TypedArray.prototype.copyWithin", 2),
     ("TypedArray.prototype.set", 1),
     ("TypedArray.prototype.fill", 1),
     ("TypedArray.prototype.subarray", 2),
@@ -446,6 +479,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Object.prototype.propertyIsEnumerable", 1),
     ("Object.prototype.isPrototypeOf", 1),
     ("Object.prototype.toString", 0),
+    ("Object.prototype.toLocaleString", 0),
     ("Object.prototype.valueOf", 0),
     ("Function.prototype.call", 1),
     ("Function.prototype.bind", 1),
@@ -500,6 +534,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Array.prototype.toSpliced", 2),
     ("Array.prototype.some", 1),
     ("Array.prototype.toReversed", 0),
+    ("Array.prototype.toLocaleString", 0),
     ("Array.prototype.toString", 0),
     ("Array.prototype.unshift", 1),
     ("Array.from", 1),
@@ -558,6 +593,13 @@ impl Runtime {
             "TypedArray.prototype",
             JsObject::new(Some(root), ObjectKind::Ordinary),
         )?;
+        let typed_ctor = self.install_function("TypedArray", "TypedArray", 0)?;
+        self.object_mut(typed_ctor)?
+            .insert("prototype".into(), Property::fixed(V::Object(typed)));
+        self.object_mut(typed)?.insert(
+            "constructor".into(),
+            Property::hidden(V::Object(typed_ctor)),
+        );
         for &(name, prototype, length) in CONSTRUCTORS {
             let proto = if let Some(k) = self.intrinsics.get(prototype) {
                 *k
@@ -590,6 +632,7 @@ impl Runtime {
                     .insert("message".into(), Property::hidden(V::text("")));
             }
             if let Some(e) = views::element(name) {
+                self.object_mut(k)?.proto = Some(typed_ctor);
                 self.object_mut(proto)?.proto = Some(typed);
                 for owner in [proto, k] {
                     self.object_mut(owner)?.insert(
@@ -796,6 +839,9 @@ impl Runtime {
                 self.object_mut(target)?.insert(name.into(), desc);
             }
         }
+        let to_string = self.intrinsic("Array.prototype.toString")?;
+        self.object_mut(typed)?
+            .insert("toString".into(), Property::hidden(V::Object(to_string)));
         let iter_dispose =
             self.install_function("Iterator.prototype.dispose", "[Symbol.dispose]", 0)?;
         let symbol = self.symbols.well_known("dispose")?;
@@ -816,6 +862,7 @@ impl Runtime {
         for (class, id) in [
             ("RegExp", "RegExp.species"),
             ("ArrayBuffer", "ArrayBuffer.species"),
+            ("TypedArray", "TypedArray.species"),
             ("SharedArrayBuffer", "SharedArrayBuffer.species"),
         ] {
             let getter = self.install_function(id, "get [Symbol.species]", 0)?;
@@ -1032,6 +1079,9 @@ impl Runtime {
         ) || views::element(id).is_some()
         {
             return self.buffer_builtin(id, this, args, new_target);
+        }
+        if id.starts_with("Uint8Array.") {
+            return self.codec(id, this, args);
         }
         if id.starts_with("Array.prototype.") || id == "Array.from" {
             return self.array_builtin(id, this, args);

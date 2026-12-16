@@ -67,7 +67,10 @@ impl Runtime {
             )
         };
         let store = self.storage(view.buffer)?;
-        if !valid || (wait && !store.shared) {
+        if !valid
+            || (wait && !store.shared)
+            || (store.immutable && !matches!(op, "load" | "notify"))
+        {
             return Err(incompatible());
         }
         let len = view.span(store).ok_or_else(incompatible)? / e.width();

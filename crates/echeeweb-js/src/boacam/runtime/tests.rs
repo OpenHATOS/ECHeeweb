@@ -3015,6 +3015,62 @@ fn buffer_species_can_change_the_source() {
 }
 
 #[test]
+fn immutable_storage_and_typed_array_results() {
+    for stress in [false, true] {
+        for source in [
+            "let a=new Uint8Array([8,7,6]);let b=a.buffer.transferToImmutable(4);a.byteLength===0&&b.immutable&&!b.resizable&&new Uint8Array(b)[3]===0",
+            "let b=new ArrayBuffer(8,{maxByteLength:10});new Uint8Array(b).fill(5);let x=b.transferToImmutable({valueOf(){b.resize(1);return 2}});b.detached&&new Uint8Array(x)[1]===0",
+            "let a=new Uint8Array([2,3]);a.buffer.constructor=null;let b=a.buffer.sliceToImmutable();a[0]=7;let v=new Uint8Array(b);v[0]=1;b.immutable&&v[0]===2&&v.subarray(1).buffer===b&&!v.slice().buffer.immutable",
+            "let b=new ArrayBuffer(4).transferToImmutable();let a=new Int32Array(b);Atomics.load(a,0)===0&&!Reflect.set(a,'0',1)&&Reflect.defineProperty(a,'0',{value:0})&&!Reflect.defineProperty(a,'0',{value:-0})",
+            "let a=Int16Array.from([3,11,-4],x=>x*2);a.sort().reverse().copyWithin(1,0,2);a[0]===22&&a[1]===22&&a[2]===6",
+            "let a=Float64Array.of(NaN,0,-0,2).sort();Object.is(a[0],-0)&&Object.is(a[1],0)&&a[2]===2&&Number.isNaN(a[3])",
+            "class A extends Int8Array{static get [Symbol.species](){return Int16Array}}let a=A.of(4,3,1);let r=a.map(x=>100*x).filter(x=>x>200);r instanceof Int16Array&&r[0]===400&&r[1]===300&&a.slice(1) instanceof Int16Array",
+            "let a=Uint8Array.fromHex('00ff30');let r=a.setFromBase64('Zm9v');r.read===4&&r.written===3&&a.toHex()==='666f6f'&&a.toBase64()==='Zm9v'",
+            "let a=Uint8Array.fromBase64('_w',{alphabet:'base64url'});a.setFromHex('aa');a.toBase64({omitPadding:true})==='qg'",
+            "let v=new Uint8Array(new ArrayBuffer(4).transferToImmutable());let n=0;try{v.setFromBase64('AA==',{get alphabet(){n++}})}catch(e){e instanceof TypeError&&n===0&&v.toHex()==='00000000'}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn typed_array_copies_callbacks_and_search() {
+    for stress in [false, true] {
+        for source in [
+            "let a=Uint8Array.of(1,2,3,4);a.constructor={[Symbol.species]:function(){return a.subarrayCopy}};a.subarrayCopy=new Uint8Array(a.buffer,1);a.slice(0,3).join()==='1,1,1'",
+            "let b=new ArrayBuffer(4,{maxByteLength:6});let a=new Uint8Array(b);a.set([1,2,3,4]);a.copyWithin(2,{valueOf(){b.resize(6);return 0}});a.join()==='1,2,1,2,0,0'",
+            "let a=Int8Array.of(3,2,1);a.with(-2,7).join(':')==='3:7:1'&&a.toReversed().toString()==='1,2,3'&&a.toSorted()[0]===1&&a[0]===3",
+            "let a=BigInt64Array.of(3n,-5n);a.toSorted()[0]===-5n&&a.with(0,'7')[0]===7n&&a.reduceRight((a,b)=>a-b)===-8n",
+            "let a=Int8Array.of(2,3,2);Object.defineProperty(a,'length',{value:1});a.findLastIndex(x=>x===2)===2&&a.indexOf(3)===1&&a.lastIndexOf(2,-2)===0&&a.includes(2,2)&&a.every(x=>x>0)",
+            "let b=new ArrayBuffer(4);let a=new Uint8Array(b);let seen=[];a.forEach((x,i)=>{if(!i)b.transfer();seen.push(x)});seen.length===4&&seen[0]===0&&seen[3]===undefined",
+            "let a=Uint8Array.of(0,0);a.set({length:2,0:7,get 1(){return a[0]+1}});a.join()==='7,8'",
+            "let a=Uint8Array.of(1,2,3);let source=a.subarray(0,2);Object.defineProperty(source,'length',{value:0});a.set(source,1);a.join()==='1,1,2'",
+            "let b=new ArrayBuffer(8);let bytes=new Uint8Array(b);bytes.set([1,0,192,127]);new Float32Array(b).set(new Float32Array(b,0,1),1);bytes[4]===1&&bytes[7]===127",
+            "['',''].toLocaleString()===','&&Int8Array.of(1,2).toLocaleString()==='1,2'",
+            "let a=Uint8Array.of(2,3);Number.prototype.toLocaleString=function(){return 'N'+this};a.toLocaleString()==='N2,N3'",
+            "let a=Float64Array.of(NaN,-0);a.includes(NaN)&&a.indexOf(NaN)===-1&&a.lastIndexOf(0)===1",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
 fn private_names_and_receiver_identity() {
     for stress in [false, true] {
         for source in [

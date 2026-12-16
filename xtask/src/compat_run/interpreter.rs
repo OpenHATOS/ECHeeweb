@@ -3315,6 +3315,55 @@ fn boacam_iterator() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_typed() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/TypedArray/prototype",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter(|path| path.ends_with(".js"))
+        .map(|path| path.strip_prefix("test/built-ins/").unwrap())
+        .collect();
+    assert_eq!(cases.len(), 1411);
+    run_suite("built-ins", &cases, "BOACAM_TYPED_REPORT", 5612)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_codec() -> Result<(), String> {
+    feature_suite("uint8array-base64", 70, "BOACAM_CODEC_REPORT", 280)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_immutable() -> Result<(), String> {
+    feature_suite("immutable-arraybuffer", 67, "BOACAM_IMMUTABLE_REPORT", 260)
+}
+
+fn feature_suite(feature: &str, scripts: usize, report: &str, checks: usize) -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &["grep", "-lzF", feature, "HEAD", "--", "test/built-ins/*.js"],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .map(|path| path.strip_prefix("HEAD:test/built-ins/").unwrap())
+        .collect();
+    assert_eq!(cases.len(), scripts);
+    run_suite("built-ins", &cases, report, checks)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_classes() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3678,6 +3727,17 @@ fn boacam_patterns() -> Result<(), String> {
     run_suite("language", &cases, "BOACAM_PATTERN_REPORT", 4988)
 }
 
+fn exhaustive_buffer_test(path: &str) -> bool {
+    matches!(
+        path,
+        "TypedArrayConstructors/internals/DefineOwnProperty/immutable-buffer.js"
+            | "ArrayBuffer/prototype/sliceToImmutable/argument-coercion.js"
+            | "TypedArray/prototype/copyWithin/coerced-values-end-detached.js"
+            | "TypedArray/prototype/copyWithin/coerced-values-end-detached-prototype.js"
+            | "TypedArray/prototype/copyWithin/coerced-values-start-detached.js"
+    )
+}
+
 fn run_suite(
     directory: &str,
     cases: &[&str],
@@ -3702,10 +3762,30 @@ fn run_suite(
     };
     let sta = read("harness/sta.js")?;
     let assert_js = read("harness/assert.js")?;
-    let mut count = 0;
-    let mut failures = 0;
-    let mut parse_cases = 0;
+    // All variants use independent realms. Keep the report in corpus
+    // order even when a later script finishes first.
+    let parallel = matches!(
+        report_var,
+        "BOACAM_IMMUTABLE_REPORT" | "BOACAM_TYPED_REPORT"
+    );
+    let threads = if parallel {
+        std::thread::available_parallelism().map_or(1, |n| n.get().min(6))
+    } else {
+        1
+    };
+    let mut tasks = Vec::new();
     for path in cases {
+        if exhaustive_buffer_test(path) {
+            tasks.extend([(path, Some(false)), (path, Some(true))]);
+        } else {
+            tasks.push((path, None));
+        }
+    }
+    let run = |(path, mode): (&&str, Option<bool>)| -> Result<_, String> {
+        let mut report = Vec::new();
+        let mut count = 0;
+        let mut failures = 0;
+        let mut parse_cases = 0;
         let source = read(&format!("test/{directory}/{path}"))?;
         let meta = metadata(&source)?;
         assert!(
@@ -3729,6 +3809,9 @@ fn run_suite(
                         | "wellKnownIntrinsicObjects.js"
                         | "testAtomics.js"
                         | "testTypedArray.js"
+                        | "resizableArrayBufferUtils.js"
+                        | "byteConversionValues.js"
+                        | "detachArrayBuffer.js"
                         | "nans.js"
                 ))
                 && meta.flags.iter().all(|f| matches!(
@@ -3738,6 +3821,13 @@ fn run_suite(
             "unsupported metadata for {path}"
         );
         let mut scripts = vec![("sta", sta.as_str()), ("assert", assert_js.as_str())];
+        if meta
+            .includes
+            .iter()
+            .any(|file| file == "detachArrayBuffer.js")
+        {
+            scripts.push(("host", "var $262 = {detachArrayBuffer: detachArrayBuffer};"));
+        }
         let includes = meta
             .includes
             .iter()
@@ -3747,6 +3837,9 @@ fn run_suite(
             scripts.push((name.as_str(), source.as_str()));
         }
         for strict in variants(&meta.flags) {
+            if mode.is_some_and(|m| m != strict) {
+                continue;
+            }
             let input = test_source(&source, strict, false);
             if meta.negative.is_some() {
                 // Compile only. A harness or runtime exception cannot satisfy
@@ -3824,7 +3917,39 @@ fn run_suite(
                     limits.text_units = 32 * 1024 * 1024;
                     limits.timeout = std::time::Duration::from_secs(240);
                 }
+                if report_var == "BOACAM_TYPED_REPORT" {
+                    // Test262 repeats cases across element types and buffer modes.
+                    limits.instructions = 16_000_000;
+                    limits.entries = 2_000_000;
+                    limits.text_units = 32 * 1024 * 1024;
+                    limits.loop_iterations = 200_000;
+                    limits.timeout = std::time::Duration::from_secs(300);
+                }
+                // Exhaustive descriptor combinations, pairwise slice bounds
+                // and 10,000-element sources across buffer modes.
+                if exhaustive_buffer_test(path) {
+                    limits.instructions = 100_000_000;
+                    limits.entries = 8_000_000;
+                    limits.text_units = 128 * 1024 * 1024;
+                    limits.loop_iterations = 2_000_000;
+                    limits.timeout = std::time::Duration::from_secs(1200);
+                }
                 let mut runtime = Runtime::new(limits).unwrap();
+                if meta
+                    .includes
+                    .iter()
+                    .any(|name| name == "detachArrayBuffer.js")
+                {
+                    runtime
+                        .register("detachArrayBuffer", |cb| {
+                            if cb.detach_array_buffer(0) {
+                                Response::Primitive(ScriptValue::Undefined)
+                            } else {
+                                Response::Throw(0)
+                            }
+                        })
+                        .unwrap();
+                }
                 // Synchronous Test262 scripts can refer to the shell print
                 // function. Assertions and exceptions determine success.
                 runtime
@@ -3847,7 +3972,44 @@ fn run_suite(
                 count += 1;
             }
         }
-    }
+        Ok((report, count, failures, parse_cases))
+    };
+    let mut count = 0;
+    let mut failures = 0;
+    let mut parse_cases = 0;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let mut rows = std::collections::BTreeMap::new();
+    let worker = |sender: std::sync::mpsc::Sender<_>| {
+        loop {
+            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(&task) = tasks.get(i) else { break };
+            if sender.send((i, run(task))).is_err() {
+                break;
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let tx = sender.clone();
+            let worker = &worker;
+            scope.spawn(move || worker(tx));
+        }
+        drop(sender);
+        let mut cursor = 0;
+        for (i, row) in receiver {
+            rows.insert(i, row);
+            while let Some(result) = rows.remove(&cursor) {
+                let (bytes, n, failed, parsed) = result?;
+                report.write_all(&bytes).map_err(super::err)?;
+                count += n;
+                failures += failed;
+                parse_cases += parsed;
+                cursor += 1;
+            }
+        }
+        Ok::<_, String>(())
+    })?;
     println!(
         "Test262 {directory}: {} scripts, {count} checks ({parse_cases} parse only), {failures} failures",
         cases.len()

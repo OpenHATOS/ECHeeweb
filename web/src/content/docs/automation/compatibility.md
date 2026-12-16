@@ -620,15 +620,31 @@ All 54 scripts for the four legacy accessor methods on `Object.prototype` run.
 These methods are `__defineGetter__`, `__defineSetter__`, `__lookupGetter__` and `__lookupSetter__`.
 The suite includes all 48 scripts for `Number.prototype.toFixed`, `toExponential` and `toPrecision`.
 It includes 64 of 65 scripts for `ArrayBuffer.prototype.slice` and `SharedArrayBuffer.prototype.slice`.
-The other script needs immutable storage.
+The immutable buffer suite includes the other script.
 
 The suite includes 87 of 93 `DisposableStack` scripts and all six `Iterator.prototype[Symbol.dispose]` scripts.
 Five stack scripts require `AsyncDisposableStack` and one needs a second realm.
 The Rust tests check invalid receivers, error identity and nested errors directly.
 
 The suite includes 242 of the 389 pinned Atomics scripts.
-The other scripts need extra agents, asynchronous jobs, blocking waits, immutable buffers or a host function to detach a buffer.
+The immutable buffer suite includes nine more Atomics scripts.
+Other scripts need extra agents, asynchronous jobs, waits that block the agent or a host function to detach a buffer.
 Some scripts use `assert.throws` to check the constructor of the exception.
+
+The buffer job saves three reports in a separate artifact for 30 days.
+Each suite runs scripts with normal and stress collection.
+The runner uses up to six threads. Each script variant has its own realm.
+The `typed.tsv` report covers all 1,411 scripts in `test/built-ins/TypedArray/prototype`.
+Sixteen scripts specify one strictness mode. The suite runs 5,612 checks.
+The runner loads `resizableArrayBufferUtils.js` and `byteConversionValues.js` for scripts that specify these helpers.
+The test limits allow for repeated checks across element types, buffer modes and large arrays.
+
+The `immutable.tsv` report covers all 67 built-in scripts with the feature `immutable-arraybuffer` at the pinned revision.
+It runs 260 checks. Four scripts specify one strictness mode.
+For scripts that include `detachArrayBuffer.js`, the test host supplies `$262.detachArrayBuffer`.
+The runner increases the limits for two scripts that test combinations of slice bounds and index descriptors.
+The `codec.tsv` report covers 280 checks for all 70 built-in scripts with the feature `uint8array-base64`.
+Both suites include the two scripts for decoder writes to immutable storage.
 The path in each row identifies the Test262 case under `test/built-ins`.
 The report includes the text budget and the cumulative use of UTF-16 units.
 The `String/prototype/repeat/repeat-string-n-times.js` script constructs its expected result with 10,000 concatenations.
@@ -640,6 +656,12 @@ The default budget remains 4,194,304 units.
 Use a new file for each report.
 
 ```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_TYPED_REPORT="$PWD/typed.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_typed -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_IMMUTABLE_REPORT="$PWD/immutable.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_immutable -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_CODEC_REPORT="$PWD/codec.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_codec -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_CLASS_REPORT="$PWD/classes.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_classes -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_ELEMENT_REPORT="$PWD/elements.tsv" \
@@ -1011,6 +1033,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | Typed array constructors and `fill` | `typed_array_sources_and_object_bindings` | Custom iterators, input types, buffer size changes, object patterns and numeric conversion |
 | Typed array indices | `typed_index_descriptors` | Property flags, key order, invalid indices, inherited writes and changes to buffer size |
 | Object conversion | `primitive_conversion_order` | Conversion order for operators, keys and template strings |
+| Typed array methods | `typed_array_copies_callbacks_and_search` | Overlap, changes to buffer size, callback order, search and copies |
+| Immutable buffers and typed arrays | `immutable_storage_and_typed_array_results` | Transfer, indexed writes, species constructors, numeric sort and byte codecs |
 | Resizable and shared buffers | `buffer_growth_detachment_and_limits` | Growth, transfer, view lengths and the byte limit |
 
 String indices count UTF-16 code units. The string iterator combines a valid surrogate pair into one code point.
@@ -1166,7 +1190,17 @@ The main agent rejects `Atomics.wait` with a `TypeError`. There are no waiters, 
 The `Atomics.waitAsync` method returns an immediate result for a value mismatch or an expired timeout.
 A wait that needs a promise gives an unsupported operation error.
 
-A subarray shares the storage of its source. A slice has a separate copy.
+Use `ArrayBuffer.prototype.sliceToImmutable()` to copy a range without a call to a custom constructor.
+Use `transferToImmutable()` to detach the source and create a fixed buffer.
+The `immutable` getter identifies these buffers. Their typed array indices are read-only and nonconfigurable.
+By default, a typed array subarray shares the source buffer and a slice has a separate copy.
+A custom `Symbol.species` constructor can change the result of `subarray`, `slice`, `map` and `filter`.
+
+Use `Uint8Array.fromHex()` or `Uint8Array.fromBase64()` to decode text.
+The methods `setFromHex()` and `setFromBase64()` write into an existing view and return the counts `read` and `written`.
+A syntax error can leave complete chunks in the destination.
+Use `toHex()` and `toBase64()` to encode the bytes of the view.
+
 For `ArrayBuffer` and `SharedArrayBuffer`, `slice()` uses the constructor from `Symbol.species`.
 A subclass can override this constructor. The interpreter checks the source and destination again before it copies bytes.
 The collector keeps the buffer alive while a live view refers to it.

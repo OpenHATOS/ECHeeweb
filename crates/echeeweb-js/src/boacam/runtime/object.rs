@@ -348,6 +348,9 @@ impl Runtime {
                 return self.proxy_set(owner, name, value, receiver);
             }
             if let Some((view, i)) = self.typed_index(owner, &name)? {
+                if self.immutable_view(view)? {
+                    return Ok(false);
+                }
                 if receiver == V::Object(owner) {
                     self.view_write(view, i, &value)?;
                     return Ok(true);
@@ -399,6 +402,9 @@ impl Runtime {
             return self.proxy_define(k, name, desc.into());
         }
         if let Some((view, i)) = self.typed_index(k, &name)? {
+            if self.immutable_view(view)? {
+                return self.define_descriptor(k, name, desc.into());
+            }
             if desc.access.is_some()
                 || !desc.writable
                 || !desc.configurable

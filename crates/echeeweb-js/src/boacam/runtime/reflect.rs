@@ -115,6 +115,17 @@ impl Runtime {
             return self.proxy_define(k, name, d);
         }
         if let Some((view, i)) = self.typed_index(k, &name)? {
+            if self.immutable_view(view)? {
+                let Some(current) = self.element_value(view, i)? else {
+                    return Ok(false);
+                };
+                return Ok(d.get.is_none()
+                    && d.set.is_none()
+                    && d.configurable != Some(true)
+                    && d.enumerable != Some(false)
+                    && d.writable != Some(true)
+                    && d.value.as_ref().is_none_or(|v| object::same(v, &current)));
+            }
             if i >= self.element_count(view)?
                 || d.get.is_some()
                 || d.set.is_some()
@@ -281,6 +292,11 @@ impl Runtime {
             return Ok(V::Object(k));
         }
         if id.starts_with("Object.prototype.") {
+            if id == "Object.prototype.toLocaleString" {
+                let k = self.box_value(this.clone())?;
+                let method = self.get_with_receiver(k, "toString", this.clone())?;
+                return self.invoke(method, this, &[], false);
+            }
             if id == "Object.prototype.toString" && this.nullish() {
                 return Ok(V::text(if this == V::Null {
                     "[object Null]"

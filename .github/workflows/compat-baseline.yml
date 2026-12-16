@@ -151,3 +151,47 @@ jobs:
             ${{ runner.temp }}/results/*/rep-*.jsonl
           if-no-files-found: error
           retention-days: 30
+
+  buffers:
+    name: Boacam buffers and typed arrays
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned Test262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tc39/test262
+          ref: 3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9
+          path: test262-checkout
+          persist-credentials: false
+
+      - name: Check typed arrays, immutable buffers and Uint8Array codecs
+        env:
+          ECHEEWEB_TEST262: ${{ github.workspace }}/test262-checkout
+          BOACAM_TYPED_REPORT: ${{ runner.temp }}/typed.tsv
+          BOACAM_IMMUTABLE_REPORT: ${{ runner.temp }}/immutable.tsv
+          BOACAM_CODEC_REPORT: ${{ runner.temp }}/codec.tsv
+        run: |
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_typed boacam_immutable boacam_codec
+          test -s "$BOACAM_TYPED_REPORT"
+          test -s "$BOACAM_IMMUTABLE_REPORT"
+          test -s "$BOACAM_CODEC_REPORT"
+
+      - name: Keep the buffer reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boacam-buffers-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/typed.tsv
+            ${{ runner.temp }}/immutable.tsv
+            ${{ runner.temp }}/codec.tsv
+          if-no-files-found: error
+          retention-days: 30

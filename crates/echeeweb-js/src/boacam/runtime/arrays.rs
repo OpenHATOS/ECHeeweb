@@ -126,7 +126,7 @@ impl Runtime {
         }
         self.array_of(values)
     }
-    fn join(&mut self, k: Key, len: usize, separator: &V) -> Js<V> {
+    fn join(&mut self, k: Key, len: usize, separator: &V, locale: Option<&[V]>) -> Js<V> {
         if self.joining.contains(&k) {
             return Ok(V::text(""));
         }
@@ -148,6 +148,13 @@ impl Runtime {
                 }
                 let v = self.get(k, &i.to_string())?;
                 if !v.nullish() {
+                    let v = if let Some(args) = locale {
+                        let boxed = self.box_value(v.clone())?;
+                        let func = self.get_with_receiver(boxed, "toLocaleString", v.clone())?;
+                        self.invoke(func, v, &[arg(args, 0), arg(args, 1)], false)?
+                    } else {
+                        v
+                    };
                     let V::String(s) = self.text_value(v)? else {
                         return Err(Fault::Internal);
                     };
@@ -160,7 +167,14 @@ impl Runtime {
         self.joining.pop();
         result
     }
-    fn array_callback(&mut self, method: &str, k: Key, len: usize, args: &[V]) -> Js<V> {
+    fn array_callback(
+        &mut self,
+        method: &str,
+        k: Key,
+        len: usize,
+        args: &[V],
+        dense: bool,
+    ) -> Js<V> {
         let f = arg(args, 0);
         if !self.callable(&f) {
             return Err(error());
@@ -172,7 +186,7 @@ impl Runtime {
         let mut result = Vec::new();
         for pos in 0..len {
             let i = if reverse { len - 1 - pos } else { pos };
-            let Some(v) = self.slot(k, i, method.starts_with("find"))? else {
+            let Some(v) = self.slot(k, i, dense || method.starts_with("find"))? else {
                 if method == "map" {
                     result.push(None)
                 }
@@ -324,7 +338,7 @@ impl Runtime {
         self.result_array(out)
     }
 
-    fn sorts_after(&mut self, x: &V, y: &V, callback: &V) -> Js<bool> {
+    fn sorts_after(&mut self, x: &V, y: &V, callback: &V, typed: bool) -> Js<bool> {
         self.tick()?;
         if *y == V::Undefined {
             return Ok(false);
@@ -339,7 +353,16 @@ impl Runtime {
                 &[x.clone(), y.clone()],
                 false,
             )?;
-            return Ok(result.number()? > 0.);
+            return Ok(self.primitive(result, "number")?.number()? > 0.);
+        }
+        if typed {
+            return match (x, y) {
+                (V::Big(a), V::Big(b)) => Ok(a > b),
+                (V::Number(a), V::Number(b)) => {
+                    Ok(!b.is_nan() && (a.is_nan() || a.total_cmp(b).is_gt()))
+                }
+                _ => Err(Fault::Internal),
+            };
         }
         let V::String(a) = self.text_value(x.clone())? else {
             return Err(Fault::Internal);
@@ -350,13 +373,12 @@ impl Runtime {
         Ok(a > b)
     }
 
-    fn sort_array(&mut self, k: Key, len: usize, callback: &V, copy: bool) -> Js<V> {
-        let mut items = Vec::new();
-        for i in 0..len {
-            if let Some(v) = self.slot(k, i, copy)? {
-                items.push(v)
-            }
-        }
+    pub(super) fn stable_sort(
+        &mut self,
+        mut items: Vec<V>,
+        callback: &V,
+        typed: bool,
+    ) -> Js<Vec<V>> {
         // Stable merges terminate even for an inconsistent JS comparator.
         // Propagate thrown values before any write to the source array.
         let mut scratch = Vec::with_capacity(items.len());
@@ -367,7 +389,7 @@ impl Runtime {
                 let (mut a, mut b) = pair.split_at(width.min(pair.len()));
                 while !a.is_empty() && !b.is_empty() {
                     let start = self.temporary.len();
-                    let after = self.sorts_after(&a[0], &b[0], callback)?;
+                    let after = self.sorts_after(&a[0], &b[0], callback, typed)?;
                     self.temporary.truncate(start);
                     if after {
                         scratch.push(b[0].clone());
@@ -383,6 +405,16 @@ impl Runtime {
             std::mem::swap(&mut items, &mut scratch);
             width *= 2;
         }
+        Ok(items)
+    }
+    fn sort_array(&mut self, k: Key, len: usize, callback: &V, copy: bool) -> Js<V> {
+        let mut items = Vec::new();
+        for i in 0..len {
+            if let Some(v) = self.slot(k, i, copy)? {
+                items.push(v)
+            }
+        }
+        let items = self.stable_sort(items, callback, false)?;
         if copy {
             return self.array_of(items);
         }
@@ -423,7 +455,7 @@ impl Runtime {
         match method {
             "map" | "filter" | "forEach" | "every" | "some" | "find" | "findLast" | "findIndex"
             | "findLastIndex" | "reduce" | "reduceRight" | "flatMap" => {
-                self.array_callback(method, k, len, args)
+                self.array_callback(method, k, len, args, false)
             }
             "splice" | "toSpliced" => self.splice(k, len, args, method == "toSpliced"),
             "sort" | "toSorted" => self.sort_array(k, len, &a, method == "toSorted"),
@@ -459,7 +491,8 @@ impl Runtime {
                 }
                 self.result_array(out)
             }
-            "join" => self.join(k, len, &a),
+            "join" => self.join(k, len, &a, None),
+            "toLocaleString" => self.join(k, len, &V::Undefined, Some(args)),
             "flat" => {
                 let depth = if a == V::Undefined {
                     1
@@ -556,9 +589,25 @@ impl Runtime {
                 }
                 Ok(this)
             }
+            "indexOf" | "includes" | "lastIndexOf" => self.read_elements(method, k, len, args),
+            _ => Err(Fault::Internal),
+        }
+    }
+
+    pub(super) fn read_elements(&mut self, method: &str, k: Key, len: usize, args: &[V]) -> Js<V> {
+        let a = arg(args, 0);
+        let b = arg(args, 1);
+        match method {
+            "join" => self.join(k, len, &a, None),
+            "toLocaleString" => self.join(k, len, &V::Undefined, Some(args)),
             "indexOf" | "includes" | "lastIndexOf" => {
                 let back = method == "lastIndexOf";
                 let dense = method == "includes";
+                let b = if len == 0 {
+                    V::Undefined
+                } else {
+                    self.primitive(b, "number")?
+                };
                 let start = if back {
                     let n = if args.len() < 2 {
                         len as f64
@@ -587,7 +636,7 @@ impl Runtime {
                     V::Number(-1.)
                 })
             }
-            _ => Err(Fault::Internal),
+            _ => self.array_callback(method, k, len, args, true),
         }
     }
 }

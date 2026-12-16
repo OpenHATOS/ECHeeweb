@@ -5,6 +5,31 @@ use buffer::{Element, Numeric};
 use builtin::arg;
 use object::Kind;
 mod atomics;
+mod codec;
+mod typed;
+
+impl Callback<'_> {
+    /// Detach a non-shared, mutable ArrayBuffer argument. Detachment is
+    /// idempotent. Return false for an invalid argument or immutable storage.
+    pub fn detach_array_buffer(&mut self, index: usize) -> bool {
+        let Some(V::Object(key)) = self.args.get(index) else {
+            return false;
+        };
+        let Some(Cell::Object(JsObject {
+            kind: Kind::Storage(store),
+            ..
+        })) = self.heap.get_mut(*key)
+        else {
+            return false;
+        };
+        if store.shared || store.immutable {
+            return false;
+        }
+        store.bytes = Vec::new();
+        store.detached = true;
+        true
+    }
+}
 
 #[derive(Debug)]
 pub(super) struct Storage {
@@ -12,6 +37,7 @@ pub(super) struct Storage {
     maximum: Option<usize>,
     shared: bool,
     detached: bool,
+    immutable: bool,
 }
 #[derive(Clone, Copy, Debug)]
 pub(super) struct View {
@@ -146,6 +172,7 @@ impl Runtime {
                 maximum,
                 shared,
                 detached: false,
+                immutable: false,
             }),
         )))
     }
@@ -250,6 +277,7 @@ impl Runtime {
                         s.maximum.unwrap_or(s.bytes.len()) as f64
                     })),
                     "resizable" | "growable" => Ok(V::Bool(s.maximum.is_some())),
+                    "immutable" => Ok(V::Bool(s.immutable)),
                     "detached" => Ok(V::Bool(s.detached)),
                     _ => Err(incompatible()),
                 }
@@ -286,8 +314,14 @@ impl Runtime {
             _ => Err(incompatible()),
         }
     }
+    pub(super) fn immutable_view(&self, v: View) -> Js<bool> {
+        Ok(self.storage(v.buffer)?.immutable)
+    }
     pub(super) fn view_write(&mut self, v: View, i: usize, value: &V) -> Js<bool> {
         let e = v.element.ok_or_else(incompatible)?;
+        if self.immutable_view(v)? {
+            return Err(incompatible());
+        }
         let primitive = self.primitive(value.clone(), "number")?;
         let n = numeric(e, &primitive)?;
         let s = self.storage_mut(v.buffer)?;
@@ -322,11 +356,25 @@ impl Runtime {
                 }))
             )
         {
-            let start = index(&arg(args, 1))?;
+            let start = index(&self.primitive(arg(args, 1), "number")?)?;
+            if let Some(e) = element(id)
+                && !start.is_multiple_of(e.width())
+            {
+                return Err(range());
+            }
+            if id == "DataView" {
+                let store = self.storage(k)?;
+                if store.detached {
+                    return Err(incompatible());
+                }
+                if start > store.bytes.len() {
+                    return Err(range());
+                }
+            }
             let count = args
                 .get(2)
                 .filter(|v| **v != V::Undefined)
-                .map(index)
+                .map(|v| index(&self.primitive(v.clone(), "number")?))
                 .transpose()?;
             let proto = match proto {
                 Some(p) => p,
@@ -349,16 +397,13 @@ impl Runtime {
         let e = element(id).ok_or_else(incompatible)?;
         let values = if let V::Object(key) = first {
             if self.view(key).is_ok_and(|v| v.element.is_some()) {
-                let source = self.view(key)?;
-                source
-                    .span(self.storage(source.buffer)?)
-                    .ok_or_else(incompatible)?;
-                if matches!(e, Element::BigInt64 | Element::BigUint64)
-                    != matches!(source.element, Some(Element::BigInt64 | Element::BigUint64))
-                {
-                    return Err(incompatible());
-                }
-                Some(self.list(key)?)
+                let n = self.iterator_view_length(key)?.ok_or_else(incompatible)?;
+                let buffer =
+                    self.allocate_buffer(n.checked_mul(e.width()).ok_or_else(range)?, None, false)?;
+                let dest = self.attach(id, buffer, 0, Some(n))?;
+                self.object_mut(dest)?.proto = proto;
+                self.set_elements(self.view(dest)?, first, V::Undefined)?;
+                return Ok(V::Object(dest));
             } else if let Some(iter) = self.optional_iterator(first.clone())? {
                 let mut items = Vec::new();
                 while let Some(item) = self.advance(&iter)? {
@@ -399,6 +444,9 @@ impl Runtime {
             return Err(incompatible());
         }
         let write = method.starts_with("set");
+        if write && self.immutable_view(view)? {
+            return Err(incompatible());
+        }
         let e = element(method.get(3..).ok_or(Fault::Internal)?).ok_or(Fault::Internal)?;
         let offset = index(&self.primitive(arg(args, 0), "number")?)?;
         // A conversion can resize or detach the backing buffer. Do not
@@ -432,7 +480,16 @@ impl Runtime {
     ) -> Js<V> {
         let first = arg(args, 0);
         let second = arg(args, 1);
-        if matches!(id, "ArrayBuffer.species" | "SharedArrayBuffer.species") {
+        if id == "TypedArray" {
+            return Err(incompatible());
+        }
+        if matches!(id, "TypedArray.of" | "TypedArray.from") {
+            return self.typed_static(id, this, args);
+        }
+        if matches!(
+            id,
+            "TypedArray.species" | "ArrayBuffer.species" | "SharedArrayBuffer.species"
+        ) {
             return Ok(this);
         }
         if id == "TypedArray.tag" {
@@ -453,13 +510,13 @@ impl Runtime {
             let new =
                 new_target.ok_or(Fault::Native(NativeError::Type, "Constructor requires new"))?;
             if matches!(id, "ArrayBuffer" | "SharedArrayBuffer") {
-                let initial = index(&first)?;
+                let initial = index(&self.primitive(first, "number")?)?;
                 let maximum = if let V::Object(options) = second {
                     let max = self.get(options, "maxByteLength")?;
                     if max == V::Undefined {
                         None
                     } else {
-                        Some(index(&max)?)
+                        Some(index(&self.primitive(max, "number")?)?)
                     }
                 } else {
                     None
@@ -481,10 +538,21 @@ impl Runtime {
         if class == "TypedArray" {
             let view = self.view(key)?;
             let e = view.element.ok_or_else(incompatible)?;
-            let count = view
-                .span(self.storage(view.buffer)?)
-                .ok_or_else(incompatible)?
-                / e.width();
+            if matches!(method, "fill" | "set" | "copyWithin" | "reverse" | "sort")
+                && self.immutable_view(view)?
+            {
+                return Err(incompatible());
+            }
+            if method == "set" {
+                return self.set_elements(view, first, second);
+            }
+            let count = if method == "subarray" {
+                self.element_count(view)?
+            } else {
+                view.span(self.storage(view.buffer)?)
+                    .ok_or_else(incompatible)?
+                    / e.width()
+            };
             return match method {
                 "fill" => {
                     let value = numeric(e, &self.primitive(first, "number")?)?;
@@ -509,47 +577,15 @@ impl Runtime {
                     }
                     Ok(this)
                 }
-                "set" => {
-                    let start = index(&second)?;
-                    let values = self.list(first.key()?)?;
-                    if start > count || values.len() > count - start {
-                        return Err(range());
-                    }
-                    for (i, v) in values.iter().enumerate() {
-                        self.tick()?;
-                        self.view_write(view, start + i, v)?;
-                    }
-                    Ok(V::Undefined)
-                }
-                "subarray" | "slice" => {
-                    let start = relative(&first, count)?;
-                    let end = if second == V::Undefined {
-                        count
-                    } else {
-                        relative(&second, count)?
-                    };
-                    let len = end.saturating_sub(start);
-                    let name = format!("{e:?}Array");
-                    let offset = view.start + start * e.width();
-                    let dest = if method == "subarray" {
-                        let n = if second == V::Undefined && view.bytes.is_none() {
-                            None
-                        } else {
-                            Some(len)
-                        };
-                        self.attach(&name, view.buffer, offset, n)?
-                    } else {
-                        let bytes = len * e.width();
-                        let store = self.allocate_buffer(bytes, None, false)?;
-                        let copy =
-                            self.storage(view.buffer)?.bytes[offset..offset + bytes].to_vec();
-                        self.storage_mut(store)?.bytes.copy_from_slice(&copy);
-                        self.attach(&name, store, 0, Some(len))?
-                    };
-                    Ok(V::Object(dest))
+                "every" | "find" | "findIndex" | "findLast" | "findLastIndex" | "forEach"
+                | "includes" | "indexOf" | "join" | "lastIndexOf" | "reduce" | "reduceRight"
+                | "some" | "toLocaleString" => self.read_elements(method, key, count, args),
+                "toReversed" | "toSorted" | "with" | "subarray" | "slice" | "map" | "filter"
+                | "sort" | "reverse" | "copyWithin" => {
+                    self.typed_method(key, view, count, method, args)
                 }
                 "at" => {
-                    let n = first.number()?.trunc() as i64;
+                    let n = self.primitive(first, "number")?.number()?.trunc() as i64;
                     let i = if n < 0 { count as i64 + n } else { n };
                     if i < 0 || i as usize >= count {
                         Ok(V::Undefined)
@@ -561,15 +597,23 @@ impl Runtime {
             };
         }
         let store = self.storage(key)?;
-        if store.detached || store.shared != (class == "SharedArrayBuffer") {
+        if store.shared != (class == "SharedArrayBuffer")
+            || (store.detached && !method.starts_with("transfer"))
+        {
             return Err(incompatible());
         }
         let old = store.bytes.len();
         let shared = store.shared;
         match method {
             "grow" | "resize" => {
-                let n = index(&first)?;
-                if n > store.maximum.ok_or_else(incompatible)? || (shared && n < old) {
+                let maximum = store.maximum.ok_or_else(incompatible)?;
+                let n = index(&self.primitive(first, "number")?)?;
+                let store = self.storage(key)?;
+                if store.detached {
+                    return Err(incompatible());
+                }
+                let old = store.bytes.len();
+                if n > maximum || (shared && n < old) {
                     return Err(range());
                 }
                 self.reserve_bytes(n.saturating_sub(old))?;
@@ -580,7 +624,7 @@ impl Runtime {
                 bytes.resize(n, 0);
                 Ok(V::Undefined)
             }
-            "slice" => {
+            "slice" | "sliceToImmutable" => {
                 let start = relative(&self.primitive(first, "number")?, old)?;
                 let end = if second == V::Undefined {
                     old
@@ -588,6 +632,22 @@ impl Runtime {
                     relative(&self.primitive(second, "number")?, old)?
                 };
                 let len = end.saturating_sub(start);
+                if method == "sliceToImmutable" {
+                    // Coercion can change the length. The original indices still apply.
+                    let source = self.storage(key)?;
+                    if source.detached {
+                        return Err(incompatible());
+                    }
+                    if end > source.bytes.len() {
+                        return Err(range());
+                    }
+                    let out = self.allocate_buffer(len, None, false)?;
+                    let copy = self.storage(key)?.bytes[start.min(end)..end].to_vec();
+                    let dest = self.storage_mut(out)?;
+                    dest.bytes.copy_from_slice(&copy);
+                    dest.immutable = true;
+                    return Ok(V::Object(out));
+                }
                 let ctor = self.get(key, "constructor")?;
                 let species = if ctor == V::Undefined {
                     V::Undefined
@@ -610,7 +670,12 @@ impl Runtime {
                 // Copy only the bytes still available, preserving any extra
                 // bytes initialized by the constructor in a larger result.
                 let dest = self.storage(out)?;
-                if out == key || dest.detached || dest.shared != shared || dest.bytes.len() < len {
+                if out == key
+                    || dest.immutable
+                    || dest.detached
+                    || dest.shared != shared
+                    || dest.bytes.len() < len
+                {
                     return Err(incompatible());
                 }
                 let source = self.storage(key)?;
@@ -624,12 +689,16 @@ impl Runtime {
                 }
                 Ok(V::Object(out))
             }
-            "transfer" | "transferToFixedLength" => {
+            "transfer" | "transferToFixedLength" | "transferToImmutable" => {
                 let n = if first == V::Undefined {
                     old
                 } else {
-                    index(&first)?
+                    index(&self.primitive(first, "number")?)?
                 };
+                let store = self.storage(key)?;
+                if store.detached || store.immutable {
+                    return Err(incompatible());
+                }
                 let max = if method == "transfer" {
                     store.maximum
                 } else {
@@ -639,8 +708,10 @@ impl Runtime {
                 let source = self.storage_mut(key)?;
                 source.detached = true;
                 let bytes = std::mem::take(&mut source.bytes);
-                let len = old.min(n);
-                self.storage_mut(out)?.bytes[..len].copy_from_slice(&bytes[..len]);
+                let len = bytes.len().min(n);
+                let dest = self.storage_mut(out)?;
+                dest.immutable = method == "transferToImmutable";
+                dest.bytes[..len].copy_from_slice(&bytes[..len]);
                 Ok(V::Object(out))
             }
             _ => Err(Fault::Internal),
@@ -655,6 +726,7 @@ pub(super) fn is_getter(name: &str) -> bool {
             | "maxByteLength"
             | "resizable"
             | "growable"
+            | "immutable"
             | "detached"
             | "byteOffset"
             | "buffer"
