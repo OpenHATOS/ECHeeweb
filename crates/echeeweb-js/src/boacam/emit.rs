@@ -267,7 +267,7 @@ pub(super) fn emit(
         pools.constants,
         pools.names,
         blocks,
-        source.units().len() as u32,
+        source.units().into(),
     )
     .map_err(Error::Verification)
 }

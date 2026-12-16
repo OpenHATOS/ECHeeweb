@@ -62,7 +62,7 @@ pub(super) enum Kind {
         arguments: Vec<V>,
         constructor: bool,
     },
-    Builtin(&'static str),
+    Builtin(&'static str, Rc<str>),
     Boxed(V),
 }
 
@@ -305,7 +305,7 @@ impl Runtime {
         Ok(V::Object(k))
     }
     pub(super) fn callable(&self, value: &V) -> bool {
-        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(_)|Kind::AutoAccessor{..}|Kind::Compare(_)|Kind::FormatDate(_)|Kind::FormatNumber(_)|Kind::Bound{..}|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
+        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(..)|Kind::AutoAccessor{..}|Kind::Compare(_)|Kind::FormatDate(_)|Kind::FormatNumber(_)|Kind::Bound{..}|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
     }
     fn property_owner(&mut self, k: Key, name: &str) -> Js<Option<Key>> {
         let mut cursor = Some(k);

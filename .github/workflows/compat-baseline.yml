@@ -91,6 +91,16 @@ jobs:
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_builtins -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/builtins.tsv"
 
+      - name: Check prototype accessors and function source text
+        env:
+          ECHEEWEB_TEST262: ${{ runner.temp }}/test262
+          BOACAM_PROTOTYPE_REPORT: ${{ runner.temp }}/results/prototypes.tsv
+          BOACAM_SOURCE_TEXT_REPORT: ${{ runner.temp }}/results/function-source.tsv
+        run: |
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_prototypes boacam_function_source
+          test -s "$BOACAM_PROTOTYPE_REPORT"
+          test -s "$BOACAM_SOURCE_TEXT_REPORT"
+
       - name: Check global and Number parsing functions
         env:
           ECHEEWEB_TEST262: ${{ runner.temp }}/test262
@@ -125,18 +135,6 @@ jobs:
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_patterns -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/patterns.tsv"
 
-      - name: Check Boacam locale operations under normal and stress collection
-        run: |
-          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_INTL_REPORT="$RUNNER_TEMP/results/intl.tsv" \
-            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_intl -- --ignored --nocapture
-          test -s "$RUNNER_TEMP/results/intl.tsv"
-
-      - name: Check Boacam number formats under normal and stress collection
-        run: |
-          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_NUMBER_REPORT="$RUNNER_TEMP/results/number.tsv" \
-            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_number_format -- --ignored --nocapture
-          test -s "$RUNNER_TEMP/results/number.tsv"
-
       - name: Publish the comparison
         if: always()
         run: |
@@ -159,6 +157,8 @@ jobs:
             ${{ runner.temp }}/results/frontend.tsv
             ${{ runner.temp }}/results/interpreter.tsv
             ${{ runner.temp }}/results/builtins.tsv
+            ${{ runner.temp }}/results/prototypes.tsv
+            ${{ runner.temp }}/results/function-source.tsv
             ${{ runner.temp }}/results/numeric.tsv
             ${{ runner.temp }}/results/keyed.tsv
             ${{ runner.temp }}/results/generator.tsv
@@ -167,21 +167,32 @@ jobs:
             ${{ runner.temp }}/results/classes.tsv
             ${{ runner.temp }}/results/elements.tsv
             ${{ runner.temp }}/results/patterns.tsv
-            ${{ runner.temp }}/results/intl.tsv
-            ${{ runner.temp }}/results/number.tsv
             ${{ runner.temp }}/results/*/input.json
             ${{ runner.temp }}/results/*/capabilities.json
             ${{ runner.temp }}/results/*/rep-*.jsonl
           if-no-files-found: error
           retention-days: 30
 
-  buffers:
-    name: Boacam buffers and typed arrays
+  conformance:
+    name: Boacam ${{ matrix.suite }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: buffers
+            minutes: 120
+          - suite: iterators
+            minutes: 120
+          - suite: uri
+            minutes: 300
+          - suite: locales
+            minutes: 120
+    timeout-minutes: ${{ matrix.minutes }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_INCREMENTAL: "0"
+      ECHEEWEB_TEST262: ${{ github.workspace }}/test262-checkout
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -196,99 +207,54 @@ jobs:
           persist-credentials: false
 
       - name: Check typed arrays, immutable buffers and Uint8Array codecs
+        if: matrix.suite == 'buffers'
         env:
-          ECHEEWEB_TEST262: ${{ github.workspace }}/test262-checkout
-          BOACAM_TYPED_REPORT: ${{ runner.temp }}/typed.tsv
-          BOACAM_IMMUTABLE_REPORT: ${{ runner.temp }}/immutable.tsv
-          BOACAM_CODEC_REPORT: ${{ runner.temp }}/codec.tsv
+          BOACAM_TYPED_REPORT: ${{ runner.temp }}/boacam-reports/typed.tsv
+          BOACAM_IMMUTABLE_REPORT: ${{ runner.temp }}/boacam-reports/immutable.tsv
+          BOACAM_CODEC_REPORT: ${{ runner.temp }}/boacam-reports/codec.tsv
         run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
           cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_typed boacam_immutable boacam_codec
           test -s "$BOACAM_TYPED_REPORT"
           test -s "$BOACAM_IMMUTABLE_REPORT"
           test -s "$BOACAM_CODEC_REPORT"
 
-      - name: Keep the buffer reports
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: boacam-buffers-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/typed.tsv
-            ${{ runner.temp }}/immutable.tsv
-            ${{ runner.temp }}/codec.tsv
-          if-no-files-found: error
-          retention-days: 30
-
-  iterators:
-    name: Boacam iterators
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check out pinned Test262
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: tc39/test262
-          ref: 3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9
-          path: test262-checkout
-          persist-credentials: false
-
       - name: Check iterator methods and joint iteration
+        if: matrix.suite == 'iterators'
         env:
-          ECHEEWEB_TEST262: ${{ github.workspace }}/test262-checkout
-          BOACAM_ITERATOR_REPORT: ${{ runner.temp }}/iterator.tsv
+          BOACAM_ITERATOR_REPORT: ${{ runner.temp }}/boacam-reports/iterator.tsv
         run: |
-          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_iterator -- --ignored --nocapture
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_iterator
           test -s "$BOACAM_ITERATOR_REPORT"
 
-      - name: Keep the iterator report
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: boacam-iterators-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/iterator.tsv
-          if-no-files-found: error
-          retention-days: 30
-
-  uri:
-    name: Boacam URI codecs
-    runs-on: ubuntu-24.04
-    timeout-minutes: 300
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_INCREMENTAL: "0"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Check out pinned Test262
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: tc39/test262
-          ref: 3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9
-          path: test262-checkout
-          persist-credentials: false
-
       - name: Check URI and component encoding and decoding
+        if: matrix.suite == 'uri'
         env:
-          ECHEEWEB_TEST262: ${{ github.workspace }}/test262-checkout
-          BOACAM_URI_REPORT: ${{ runner.temp }}/uri.tsv
+          BOACAM_URI_REPORT: ${{ runner.temp }}/boacam-reports/uri.tsv
         run: |
-          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_uri -- --ignored --nocapture
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_uri
           test -s "$BOACAM_URI_REPORT"
 
-      - name: Keep the URI report
+      - name: Check locale operations, number formats and locale methods
+        if: matrix.suite == 'locales'
+        env:
+          BOACAM_INTL_REPORT: ${{ runner.temp }}/boacam-reports/intl.tsv
+          BOACAM_NUMBER_REPORT: ${{ runner.temp }}/boacam-reports/number.tsv
+          BOACAM_LOCALE_METHOD_REPORT: ${{ runner.temp }}/boacam-reports/locale-method.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_intl boacam_number_format boacam_locale_methods
+          test -s "$BOACAM_INTL_REPORT"
+          test -s "$BOACAM_NUMBER_REPORT"
+          test -s "$BOACAM_LOCALE_METHOD_REPORT"
+
+      - name: Keep the Test262 reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: boacam-uri-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/uri.tsv
+          name: boacam-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/boacam-reports/*.tsv
           if-no-files-found: error
           retention-days: 30

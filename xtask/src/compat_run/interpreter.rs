@@ -2947,6 +2947,140 @@ fn boacam_yield() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_locale_methods() -> Result<(), String> {
+    let cases = &[
+        "Array/prototype/toLocaleString/calls-toLocaleString-number-elements.js",
+        "Array/prototype/toLocaleString/invoke-element-tolocalestring.js",
+        "BigInt/prototype/toLocaleString/builtin.js",
+        "BigInt/prototype/toLocaleString/de-DE.js",
+        "BigInt/prototype/toLocaleString/default-options-object-prototype.js",
+        "BigInt/prototype/toLocaleString/en-US.js",
+        "BigInt/prototype/toLocaleString/length.js",
+        "BigInt/prototype/toLocaleString/name.js",
+        "BigInt/prototype/toLocaleString/prop-desc.js",
+        "BigInt/prototype/toLocaleString/returns-same-results-as-NumberFormat.js",
+        "BigInt/prototype/toLocaleString/taint-Intl-NumberFormat.js",
+        "BigInt/prototype/toLocaleString/this-value-invalid.js",
+        "BigInt/prototype/toLocaleString/throws-same-exceptions-as-NumberFormat.js",
+        "DateTimeFormat/constructor-options-calendar-future-fallback.js",
+        "DateTimeFormat/constructor-options-order.js",
+        "DateTimeFormat/prototype/formatRangeToParts/argument-to-integer.js",
+        "DateTimeFormat/prototype/formatRangeToParts/date-same-returns-single-date.js",
+        "DateTimeFormat/prototype/formatRangeToParts/en-US.js",
+        "DateTimeFormat/prototype/formatRangeToParts/fractionalSecondDigits.js",
+        "DurationFormat/constructor-options-order.js",
+        "DurationFormat/prototype/formatToParts/formatToParts-style-default-en.js",
+        "DurationFormat/prototype/formatToParts/formatToParts-style-digital-en.js",
+        "DurationFormat/prototype/formatToParts/formatToParts-style-long-en.js",
+        "DurationFormat/prototype/formatToParts/formatToParts-style-narrow-en.js",
+        "DurationFormat/prototype/formatToParts/formatToParts-style-short-en.js",
+        "Locale/constructor-unicode-extension-uvalue-true.js",
+        "Locale/constructor-unicode-extension-uvalue-yes.js",
+        "Number/prototype/toLocaleString/builtin.js",
+        "Number/prototype/toLocaleString/default-options-object-prototype.js",
+        "Number/prototype/toLocaleString/length.js",
+        "Number/prototype/toLocaleString/returns-same-results-as-NumberFormat.js",
+        "Number/prototype/toLocaleString/taint-Intl-NumberFormat.js",
+        "Number/prototype/toLocaleString/this-number-value.js",
+        "Number/prototype/toLocaleString/throws-same-exceptions-as-NumberFormat.js",
+        "NumberFormat/constructor-option-read-order.js",
+        "PluralRules/constructor-option-read-order.js",
+        "String/prototype/toLocaleLowerCase/capital_I_with_dot.js",
+        "String/prototype/toLocaleLowerCase/special_casing_Azeri.js",
+        "String/prototype/toLocaleLowerCase/special_casing_Lithuanian.js",
+        "String/prototype/toLocaleLowerCase/special_casing_Turkish.js",
+        "String/prototype/toLocaleLowerCase/validates-all-locale-identifiers.js",
+        "String/prototype/toLocaleUpperCase/special_casing_Azeri.js",
+        "String/prototype/toLocaleUpperCase/special_casing_Lithuanian.js",
+        "String/prototype/toLocaleUpperCase/special_casing_Turkish.js",
+        "String/prototype/toLocaleUpperCase/validates-all-locale-identifiers.js",
+        "TypedArray/prototype/toLocaleString/calls-toLocaleString-number-elements.js",
+        "constructors-string-and-single-element-array.js",
+        "constructors-taint-Object-prototype-2.js",
+        "constructors-taint-Object-prototype.js",
+        "default-locale-is-canonicalized.js",
+        "default-locale-is-supported.js",
+        "fallback-locales-are-supported.js",
+        "language-tags-canonicalized.js",
+        "language-tags-invalid.js",
+        "language-tags-valid.js",
+        "language-tags-with-underscore.js",
+        "supportedLocalesOf-consistent-with-resolvedOptions.js",
+        "supportedLocalesOf-default-locale-and-zxx-locale.js",
+        "supportedLocalesOf-duplicate-elements-removed.js",
+        "supportedLocalesOf-empty-and-undefined.js",
+        "supportedLocalesOf-locales-arg-coered-to-object.js",
+        "supportedLocalesOf-locales-arg-empty-array.js",
+        "supportedLocalesOf-returned-array-elements-are-not-frozen.js",
+        "supportedLocalesOf-taint-Array-2.js",
+        "supportedLocalesOf-taint-Array.js",
+        "supportedLocalesOf-test-option-localeMatcher.js",
+        "supportedLocalesOf-throws-if-element-not-string-or-object.js",
+        "supportedLocalesOf-unicode-extensions-ignored.js",
+    ];
+    run_suite("intl402", cases, "BOACAM_LOCALE_METHOD_REPORT", 272)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_function_source() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Function/prototype/toString",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js") && !p.to_ascii_lowercase().contains("async"))
+        .collect();
+    assert_eq!(cases.len(), 59);
+    run_suite("built-ins", &cases, "BOACAM_SOURCE_TEXT_REPORT", 236)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_prototypes() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Object/prototype/__proto__",
+            "test/built-ins/ThrowTypeError",
+            "test/built-ins/Function/prototype",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js") && *p != "ThrowTypeError/distinct-cross-realm.js")
+        .filter(|p| {
+            p.strip_prefix("Function/prototype/").is_none_or(|name| {
+                name.split_once('/').is_none_or(|(dir, _)| {
+                    matches!(
+                        dir,
+                        "arguments" | "caller" | "caller-arguments" | "constructor"
+                    )
+                })
+            })
+        })
+        .collect();
+    assert_eq!(cases.len(), 49);
+    run_suite("built-ins", &cases, "BOACAM_PROTOTYPE_REPORT", 196)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_uri() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3214,6 +3348,15 @@ fn boacam_patterns() -> Result<(), String> {
     run_suite("language", &cases, "BOACAM_PATTERN_REPORT", 5828)
 }
 
+fn locale_combinations(path: &str) -> bool {
+    matches!(
+        path,
+        "fallback-locales-are-supported.js"
+            | "supportedLocalesOf-consistent-with-resolvedOptions.js"
+            | "supportedLocalesOf-unicode-extensions-ignored.js"
+    )
+}
+
 fn supplementary_uri_test(path: &str) -> bool {
     matches!(
         path,
@@ -3265,6 +3408,7 @@ fn run_suite(
             | "BOACAM_ITERATOR_REPORT"
             | "BOACAM_NUMERIC_REPORT"
             | "BOACAM_URI_REPORT"
+            | "BOACAM_LOCALE_METHOD_REPORT"
     );
     let threads = if parallel {
         std::thread::available_parallelism().map_or(1, |n| n.get().min(6))
@@ -3276,7 +3420,8 @@ fn run_suite(
         if matches!(
             *path,
             "parseFloat/S15.1.2.3_A6.js" | "parseInt/S15.1.2.2_A8.js"
-        ) || supplementary_uri_test(path)
+        ) || locale_combinations(path)
+            || supplementary_uri_test(path)
             || exhaustive_buffer_test(path)
             || matches!(
                 *path,
@@ -3315,6 +3460,7 @@ fn run_suite(
                         | "decimalToHexString.js"
                         | "deepEqual.js"
                         | "wellKnownIntrinsicObjects.js"
+                        | "nativeFunctionMatcher.js"
                         | "testAtomics.js"
                         | "testTypedArray.js"
                         | "iteratorZipUtils.js"
@@ -3439,6 +3585,29 @@ fn run_suite(
                     limits.text_units = 32 * 1024 * 1024;
                     limits.loop_iterations = 200_000;
                     limits.timeout = std::time::Duration::from_secs(300);
+                }
+                if report_var == "BOACAM_LOCALE_METHOD_REPORT" && stress_gc {
+                    // Permit CPU contention during parallel language tag checks.
+                    limits.timeout = std::time::Duration::from_secs(90);
+                }
+                if locale_combinations(path) {
+                    // getLocaleSupportInfo constructs each formatter for
+                    // 640 language, script and region combinations.
+                    limits.instructions = 64_000_000;
+                    limits.entries = 4_000_000;
+                    limits.text_units = 64 * 1024 * 1024;
+                    limits.loop_iterations = 1_000_000;
+                    limits.timeout = std::time::Duration::from_secs(900);
+                }
+                if *path == "Function/prototype/toString/built-in-function-object.js" {
+                    // Recursively visit the realm's intrinsic objects. The
+                    // matcher checks each name against Unicode regexps.
+                    limits.instructions = 800_000_000;
+                    limits.entries = 4_000_000;
+                    limits.nested_callbacks = 16;
+                    limits.loop_iterations = 1_000_000;
+                    limits.text_units = 128 * 1024 * 1024;
+                    limits.timeout = std::time::Duration::from_secs(1800);
                 }
                 if report_var == "BOACAM_URI_REPORT" {
                     // The largest UTF-8 tests iterate over every scalar in

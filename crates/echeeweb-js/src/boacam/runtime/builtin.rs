@@ -499,6 +499,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Object.prototype.toString", 0),
     ("Object.prototype.toLocaleString", 0),
     ("Object.prototype.valueOf", 0),
+    ("Function.prototype.toString", 0),
     ("Function.prototype.call", 1),
     ("Function.prototype.bind", 1),
     ("Function.prototype.apply", 2),
@@ -578,23 +579,30 @@ impl Runtime {
             .insert(id.into(), Property::hidden(V::Object(key)));
         Ok(())
     }
+    fn install_function_properties(
+        obj: &mut JsObject,
+        name: &str,
+        length: usize,
+        configurable: bool,
+    ) {
+        for (key, value) in [
+            ("length", V::Number(length as f64)),
+            ("name", V::text(name)),
+        ] {
+            obj.insert(
+                key.into(),
+                Property {
+                    configurable,
+                    ..Property::fixed(value)
+                },
+            );
+        }
+    }
     fn install_function(&mut self, id: &'static str, name: &str, length: usize) -> Js<Key> {
         let proto = self.intrinsic("Function.prototype")?;
-        let mut obj = JsObject::new(Some(proto), ObjectKind::Builtin(id));
-        obj.insert(
-            "name".into(),
-            Property {
-                configurable: true,
-                ..Property::fixed(V::text(name))
-            },
-        );
-        obj.insert(
-            "length".into(),
-            Property {
-                configurable: true,
-                ..Property::fixed(V::Number(length as f64))
-            },
-        );
+        let mut obj = JsObject::new(Some(proto), ObjectKind::Builtin(id, name.into()));
+        Self::install_function_properties(&mut obj, name, length, id != "%ThrowTypeError%");
+        obj.extensible = id != "%ThrowTypeError%";
         self.install_cell(id, obj)
     }
     pub(super) fn install(&mut self) -> Js<()> {
@@ -603,10 +611,21 @@ impl Runtime {
             JsObject::new(None, ObjectKind::Ordinary),
         )?;
         self.object_mut(self.global)?.proto = Some(root);
-        self.install_cell(
-            "Function.prototype",
-            JsObject::new(Some(root), ObjectKind::Builtin("Function.prototype")),
-        )?;
+        let mut function = JsObject::new(
+            Some(root),
+            ObjectKind::Builtin("Function.prototype", "".into()),
+        );
+        Self::install_function_properties(&mut function, "", 0, true);
+        self.install_cell("Function.prototype", function)?;
+        let get = self.install_function("get __proto__", "get __proto__", 0)?;
+        let set = self.install_function("set __proto__", "set __proto__", 1)?;
+        self.object_mut(root)?.insert(
+            "__proto__".into(),
+            Property {
+                enumerable: false,
+                ..Property::accessor(V::Object(get), V::Object(set))
+            },
+        );
         let typed = self.install_cell(
             "TypedArray.prototype",
             JsObject::new(Some(root), ObjectKind::Ordinary),
@@ -1194,6 +1213,29 @@ impl Runtime {
         let first = arg(args, 0);
         match id {
             "Function" => self.dynamic_function(args, new_target, false),
+            "get __proto__" => {
+                let k = self.box_value(this)?;
+                Ok(self.prototype(k)?.map_or(V::Null, V::Object))
+            }
+            "set __proto__" => {
+                if this.nullish() {
+                    return Err(Fault::Native(
+                        NativeError::Type,
+                        "Nullish prototype receiver",
+                    ));
+                }
+                let proto = match first {
+                    V::Null => None,
+                    V::Object(p) => Some(p),
+                    _ => return Ok(V::Undefined),
+                };
+                if let V::Object(k) = this
+                    && !self.set_proto(k, proto)?
+                {
+                    return Err(Fault::Native(NativeError::Type, "Cannot change prototype"));
+                }
+                Ok(V::Undefined)
+            }
             "Function.prototype" => Ok(V::Undefined),
             "Object" if new_target.is_some() && new_target != Some(self.intrinsic("Object")?) => {
                 let proto =
@@ -1219,6 +1261,7 @@ impl Runtime {
             }
             "Array.of" => self.array_of(args.iter().cloned()),
             "Array.isArray" => Ok(V::Bool(self.is_array(&first)?)),
+            "Function.prototype.toString" => self.function_source(this),
             "Function.prototype.bind" => self.bind_function(this, args),
             "Function.prototype.call" => {
                 self.invoke(this, first, args.get(1..).unwrap_or_default(), false)

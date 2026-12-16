@@ -280,9 +280,16 @@ impl Runtime {
     }
 
     pub(super) fn closure(&mut self, f: &Frame, id: u32, arrow: bool) -> Js<V> {
-        self.make_closure(f, id, arrow, false)
+        self.make_closure(f, id, arrow, None)
     }
-    pub(super) fn make_closure(&mut self, f: &Frame, id: u32, arrow: bool, method: bool) -> Js<V> {
+    pub(super) fn make_closure(
+        &mut self,
+        f: &Frame,
+        id: u32,
+        arrow: bool,
+        method_source: Option<u32>,
+    ) -> Js<V> {
+        let method = method_source.is_some();
         let generator = matches!(
             action(&f.unit, id),
             Some((
@@ -308,6 +315,7 @@ impl Runtime {
         let key = self.alloc(Cell::Function {
             unit: f.unit.clone(),
             id,
+            source_id: method_source.unwrap_or(id),
             env,
             properties: JsObject::new(
                 Some(self.intrinsic(if generator {
@@ -626,7 +634,7 @@ impl Runtime {
             })) if !construct => self.revoke(key),
             Some(Cell::Native(index, _)) if !construct => self.host(args, *index),
             Some(Cell::Object(JsObject {
-                kind: ObjectKind::Builtin(id),
+                kind: ObjectKind::Builtin(id, _),
                 ..
             })) => self.builtin(id, receiver, args, new_target),
             Some(Cell::Function {
@@ -1059,5 +1067,75 @@ impl Runtime {
         let function = self.closure(&frame, id, false)?;
         self.object_mut(function.key()?)?.proto = Some(proto);
         Ok(function)
+    }
+}
+
+// A static method's source begins at the method definition. The class
+// element span also contains the modifier and intervening trivia.
+fn after_static(text: &[u16]) -> Js<&[u16]> {
+    let mut rest = text
+        .strip_prefix(&[115, 116, 97, 116, 105, 99])
+        .ok_or(Fault::Internal)?;
+    loop {
+        match rest {
+            [c, tail @ ..] if strings::whitespace(*c) => rest = tail,
+            [47, 47, tail @ ..] => {
+                let i = tail
+                    .iter()
+                    .position(|c| matches!(c, 10 | 13 | 0x2028 | 0x2029))
+                    .ok_or(Fault::Internal)?;
+                rest = &tail[i..];
+            }
+            [47, 42, tail @ ..] => {
+                let i = tail
+                    .windows(2)
+                    .position(|pair| pair == [42, 47])
+                    .ok_or(Fault::Internal)?;
+                rest = &tail[i + 2..];
+            }
+            _ => return Ok(rest),
+        }
+    }
+}
+
+impl Runtime {
+    pub(super) fn function_source(&mut self, this: V) -> Js<V> {
+        if !self.callable(&this) {
+            return Err(Fault::Native(
+                NativeError::Type,
+                "Expected a callable receiver",
+            ));
+        }
+        let name = match self.heap.get(this.key()?) {
+            Some(Cell::Function {
+                unit, source_id, ..
+            }) => {
+                let unit = unit.clone();
+                let mut source = unit.source_text(*source_id).ok_or(Fault::Internal)?;
+                if matches!(
+                    action(&unit, *source_id),
+                    Some((
+                        Action::Method {
+                            is_static: true,
+                            ..
+                        },
+                        _
+                    ))
+                ) {
+                    source = after_static(source)?;
+                }
+                return self.copied(source);
+            }
+            Some(Cell::Object(JsObject {
+                kind: ObjectKind::Builtin(_, name),
+                ..
+            })) => name.as_ref(),
+            // Bound functions and callable proxies have no source text.
+            // Reading the public name could invoke a user-defined trap.
+            _ => "",
+        };
+        let text = format!("function {name}() {{ [native code] }}");
+        self.charge_text(text.encode_utf16().count())?;
+        Ok(V::text(&text))
     }
 }

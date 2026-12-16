@@ -240,13 +240,15 @@ fn metadata(source: &str) -> Result<Meta, String> {
     let mut key = "";
     let mut phase = None;
     let mut typ = None;
-    let indent = body
-        .lines()
+    // CR-only frontmatter occurs in source-preservation tests. Leave the
+    // script unchanged, including all original line endings.
+    let lines = || body.split(['\r', '\n']);
+    let indent = lines()
         .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
         .map(|l| l.len() - l.trim_start_matches(' ').len())
         .min()
         .unwrap_or(0);
-    for line in body.lines() {
+    for line in lines() {
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
             continue;
         }
@@ -1468,6 +1470,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(m.flags, ["onlyStrict"]);
+        assert_eq!(
+            metadata("/*---\rincludes: [nativeFunctionMatcher.js]\r---*/")
+                .unwrap()
+                .includes,
+            ["nativeFunctionMatcher.js"]
+        );
         assert_eq!(m.negative.unwrap().0, "parse");
         assert!(metadata("/*---\nflags: [unknown]\n---*/").is_err());
     }

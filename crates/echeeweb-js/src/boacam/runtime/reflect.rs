@@ -181,7 +181,7 @@ impl Runtime {
         if self.object(k)?.proto == proto {
             return Ok(true);
         }
-        if !self.object(k)?.extensible {
+        if k == self.intrinsic("Object.prototype")? || !self.object(k)?.extensible {
             return Ok(false);
         }
         let mut next = proto;

@@ -154,11 +154,12 @@ impl Runtime {
         let mut instance = f.frame(body);
         instance.env = self.method_scope(scope, proto)?;
         let class = if let Some(id) = ctor {
-            self.make_closure(&instance, id, false, true)?.key()?
+            self.make_closure(&instance, id, false, Some(f.id))?.key()?
         } else {
             self.alloc(Cell::Function {
                 unit: f.unit.clone(),
                 id: f.id,
+                source_id: f.id,
                 env: instance.env,
                 receiver: None,
                 properties: JsObject::new(Some(parent), ObjectKind::Ordinary),
@@ -231,7 +232,7 @@ impl Runtime {
             };
             if let Action::Method { kind, .. } = op {
                 let method = self
-                    .make_closure(frame, child(&f.unit, node, 1)?, false, true)?
+                    .make_closure(frame, child(&f.unit, node, 1)?, false, Some(node))?
                     .key()?;
                 self.temporary.push(method);
                 if let Some(token) = token {

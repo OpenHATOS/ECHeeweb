@@ -306,7 +306,8 @@ pub struct Block {
 }
 
 /// Construction is private. No mutable access to code or its pools escapes
-/// verification. No pointer refers to the parser arena, source or a JS heap.
+/// verification. The unit owns the original UTF-16 text for Function.prototype.toString.
+/// No pointer refers to the parser arena or a JS heap.
 #[derive(Debug)]
 pub struct Bytecode {
     goal: Goal,
@@ -315,7 +316,7 @@ pub struct Bytecode {
     constants: Vec<Constant>,
     names: Vec<Name>,
     blocks: Vec<Block>,
-    source_len: u32,
+    source: Box<[u16]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -341,7 +342,11 @@ impl Bytecode {
         &self.blocks
     }
     pub fn source_len(&self) -> u32 {
-        self.source_len
+        self.source.len() as u32
+    }
+    pub(super) fn source_text(&self, id: u32) -> Option<&[u16]> {
+        let span = &self.blocks.get(id as usize)?.code.first()?.span;
+        self.source.get(span.start as usize..span.end as usize)
     }
     pub(super) fn checked(
         goal: Goal,
@@ -349,9 +354,10 @@ impl Bytecode {
         constants: Vec<Constant>,
         names: Vec<Name>,
         mut blocks: Vec<Block>,
-        source_len: u32,
+        source: Box<[u16]>,
     ) -> Result<Self, VerificationError> {
         use VerificationError::*;
+        let source_len = u32::try_from(source.len()).map_err(|_| InvalidMetadata)?;
         let bad_span = |s: &Span| s.start > s.end || s.end > source_len;
         let bad_binding = |name: &str, slot: Option<usize>| {
             slot.is_some_and(|i| metadata.bindings.get(i).is_none_or(|b| b.name != name))
@@ -476,7 +482,7 @@ impl Bytecode {
             constants,
             names,
             blocks,
-            source_len,
+            source,
         })
     }
 }
@@ -532,7 +538,7 @@ mod tests {
             unit.constants,
             unit.names,
             unit.blocks,
-            unit.source_len,
+            unit.source,
         )
     }
 

@@ -584,7 +584,7 @@ impl Runtime {
                 };
                 let mut frame = f.frame(expr);
                 frame.env = self.method_scope(f.env, key)?;
-                let method = self.make_closure(&frame, expr, false, true)?.key()?;
+                let method = self.make_closure(&frame, expr, false, Some(item))?.key()?;
                 self.install_method(key, name.property_key()?.into(), kind, method, true)?;
                 f.index += 1;
             } else {

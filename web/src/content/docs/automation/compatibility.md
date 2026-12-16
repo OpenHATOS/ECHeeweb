@@ -542,7 +542,8 @@ The browser script limit stays the same.
 Call `echeeweb_js::boacam::compile` with a source and a script or module goal.
 Use `parse` for syntax and scope checks only.
 A successful compilation returns a read-only `Bytecode` value.
-It owns the instructions, spans, names, constants and scope data.
+It owns the original UTF-16 text, instructions, spans, names, constants and scope data.
+Closures share this copy of the source. The last reference to a compilation unit keeps its source in memory.
 Block zero is the entry point.
 Each block gives its scope and peak stack depth.
 A jump uses an instruction index in the same block.
@@ -633,6 +634,18 @@ The immutable buffer suite includes nine more Atomics scripts.
 Other scripts need extra agents, asynchronous jobs, waits that block the agent or a host function to detach a buffer.
 Some scripts use `assert.throws` to check the constructor of the exception.
 
+The `prototypes.tsv` report covers 49 scripts in 196 checks.
+These include all 15 `Object.prototype.__proto__` scripts, 21 function prototype scripts and 13 of the 14 `ThrowTypeError` scripts.
+One script needs a second realm.
+The prototype of `Object.prototype` stays null.
+The restricted properties `caller` and `arguments` share one frozen function per realm.
+
+The `function-source.tsv` report checks 59 of 80 scripts for `Function.prototype.toString`.
+It runs 236 checks with the Test262 helper `nativeFunctionMatcher.js` where specified.
+The other 21 scripts require asynchronous functions.
+For JavaScript functions, the method preserves source comments, spacing, line endings and Unicode escapes.
+For callable proxies and bound functions, it returns native function syntax without a property lookup.
+
 The `numeric.tsv` report covers 112 scripts in 448 checks.
 Boacam uses the same functions for the global `parseInt` and `parseFloat` names and their `Number` properties.
 One script checks that `BigInt` has no `parseInt` property.
@@ -668,6 +681,10 @@ The default budget remains 4,194,304 units.
 Use a new file for each report.
 
 ```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_PROTOTYPE_REPORT="$PWD/prototypes.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_prototypes -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_SOURCE_TEXT_REPORT="$PWD/function-source.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_function_source -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_uri -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMERIC_REPORT="$PWD/numeric.tsv" \
@@ -738,21 +755,34 @@ The report contains 5,828 checks in total.
 Use the pinned Test262 checkout and a new file for the report.
 
 ```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_LOCALE_METHOD_REPORT="$PWD/locale-method.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_locale_methods -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_intl -- --ignored --nocapture
 ```
 
-The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
+The locales job saves `intl.tsv`, `number.tsv` and `locale-method.tsv` for 30 days.
+The three reports cover 1,275 different scripts under `test/intl402`.
+Of the other 2,146 scripts, 2,135 need Temporal and 11 need another realm.
+
+The `locale-method.tsv` report adds 272 checks for 68 scripts.
+It covers all 22 scripts at the top level and locale methods on arrays, typed arrays, strings, numbers and BigInts.
+It also checks locale identifiers, the order of option reads, date ranges and duration parts.
+Three scripts use `getLocaleSupportInfo` to test 640 combinations of languages, scripts and regions per constructor.
+The runner gives these scripts up to 64 million instructions and 900 seconds per run.
+The other stress checks in this report have a 90-second time limit.
+
+The following counts apply to `intl.tsv`.
 The suite runs 957 scripts in both strictness modes with normal and stress collection, for 3,828 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
-It excludes tests that require generators or a second realm.
+The locale method report includes two more `Intl.Locale` scripts for Unicode extension values.
 The suite includes all 22 pinned scripts for `getTextInfo` and `getWeekInfo`.
 It also includes all 18 scripts for `getCalendars` and `getHourCycles` and eight of ten scripts for `getNumberingSystems`.
 The number format suite includes the other two scripts. They require `Intl.NumberFormat.supportedLocalesOf()`.
 All six time zone list scripts and all 13 collation list scripts run.
 The suite includes 174 of 246 `Intl.DateTimeFormat` scripts, 12 `Date` scripts and the fallback symbol description.
-The other date format scripts require Temporal, a helper for Temporal, a generator or a second realm.
+The locale method report adds six date format scripts. Of the other scripts, 65 need Temporal and one needs another realm.
 The suite includes 64 of 65 `Intl.Collator` scripts and all ten `String.prototype.localeCompare` scripts.
 One collator script requires another realm.
 The Rust tests check that a call to `Intl.Collator` ignores the receiver.
@@ -760,8 +790,7 @@ The suite includes all 25 `Intl.supportedValuesOf` scripts.
 The currency name script checks all 17,576 three-letter codes. Its limits are 18 million instructions, 524,288 entries and 180 seconds.
 The suite includes 56 of 57 `Intl.DisplayNames` scripts. The other script needs a second realm.
 The Rust tests check invalid receivers directly.
-It includes 100 of 110 `Intl.DurationFormat` scripts. Five use a generator and four require `Temporal.Duration`.
-One needs the Temporal helper.
+It includes 100 of 110 `Intl.DurationFormat` scripts. The locale method report adds six scripts. Four need `Temporal.Duration`.
 Rust tests also check positive duration parts, the length property and option order.
 The suite includes 80 of 81 `Intl.ListFormat` scripts and 79 of 80 `Intl.RelativeTimeFormat` scripts.
 For each formatter, one script requires another realm.
@@ -770,7 +799,7 @@ Three multilingual scripts use up to six million instructions and 120 seconds pe
 These are `containing/iswordlike.js`, `containing/word-iswordlike.js` and `segment-grapheme-iterable.js` under `Segmenter/prototype/segment`.
 The other interpreter limits stay at their defaults for these scripts.
 The suite includes 51 of 53 `Intl.PluralRules` scripts.
-The other two require another realm or the Temporal helper.
+The locale method report adds one script. One needs another realm.
 Rust tests check constructor calls without `new` and the option read order directly.
 
 ### Check Boacam number formats with Test262
@@ -787,7 +816,7 @@ Each script runs in both strictness modes with normal and stress collection. The
 The tests cover options, locale selection, decimal, currency, unit and percent output, rounding, signs, exponents and parts.
 The selection includes all 21 range tests and three tests for the optional legacy constructor behavior.
 The range tests include a generator for comparisons. Rust tests check the part values, sources, prototypes and property attributes directly.
-The locale suite runs `NumberFormat/this-value-ignored.js`. The other two scripts require a second realm or the Temporal helper.
+The locale suite runs `NumberFormat/this-value-ignored.js`. The locale method report checks option read order. One script needs a second realm.
 A Rust test uses a proxy to check the option read order without the Temporal helper.
 The exhaustive unit tests and the significant digit carry test use up to four million instructions each.
 The mixed rounding priority test uses up to 16 million instructions and 16 nested callbacks.
@@ -1060,6 +1089,10 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `JSON` | `json_structures_and_callbacks`, `json_resource_limits`, `json::lexer` | Syntax, UTF-16, source text, callbacks, raw tokens, cycles and quotas |
 | Control flow | `iteration_and_switch` | Per-iteration bindings, iterator close, inherited properties, case selection and fallthrough |
 | `Function` constructor | `dynamic_functions_use_global_scope_and_validate_delimiters` and 50 Test262 scripts | Global scope, parameter conversion, syntax errors, name, length and custom prototypes |
+| `Object.prototype.__proto__`, `Function.prototype` | `immutable_root_and_function_metadata`, `prototypes.tsv` | Prototype changes, restricted accessors and property order |
+| `Function.prototype.toString` | `function_source_spans_and_initial_names`, `function-source.tsv` | Original source, callable proxies and native functions |
+| `RegExp.escape`, `Math.sumPrecise` | `regexp_escape_preserves_utf16`, `exact_sum_rounds_after_cancellation`, `builtins.tsv` | Lone surrogates, syntax characters, cancellation, signed zero and iterator closure |
+| Numeric parsers and URI functions | `numeric_prefix_parsers`, `uri_utf8_and_reserved_characters`, `numeric.tsv`, `uri.tsv` | Prefixes, radix conversion, UTF-8 and reserved characters |
 | `Function.prototype.bind` | `bound_calls_and_construction` | Receiver, arguments, name, length, construction and `new.target` |
 | Global object | `global_property_descriptors` | Property attributes, accessors, declarations and lexical scope |
 | `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |

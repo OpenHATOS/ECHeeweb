@@ -142,7 +142,10 @@ fn preflight(source: &Source, raw: bool) -> Result<(), Error> {
         if !raw && matches!(ch, '\'' | '"') {
             quote = Some(ch);
         }
-        let next_word = ch.is_alphanumeric() || matches!(ch, '_' | '$');
+        // Backslashes in a run of escaped letters are not expression
+        // operators. Count the run as one word, but still visit every
+        // character so no escape can hide nesting or an operator chain.
+        let next_word = ch.is_alphanumeric() || matches!(ch, '_' | '$' | '\\');
         if !ch.is_whitespace() && !(word && next_word) {
             work[depth] += 1;
         }
@@ -581,6 +584,12 @@ mod tests {
             assert!(matches!(script(&input), Err(Error::Limit { .. })));
         }
         assert!(script(&"x++;".repeat(10000)).is_ok());
+        let escaped = r"\u0041".repeat(3000);
+        assert!(script(&format!("/[{escaped}]/;")).is_ok());
+        assert!(matches!(
+            script(&format!("/[{escaped}]/;{}1", "!".repeat(8000))),
+            Err(Error::Limit { .. })
+        ));
     }
     #[test]
     fn surrogate_ranges_use_original_endpoints() {

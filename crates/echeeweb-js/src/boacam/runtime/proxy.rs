@@ -32,7 +32,7 @@ impl Runtime {
                     && !matches!(properties.kind, Kind::Method | Kind::GeneratorFunction)
             }
             Some(Cell::Object(o)) => match o.kind {
-                Kind::Builtin(id) => {
+                Kind::Builtin(id, _) => {
                     matches!(id, "Proxy" | "TypedArray" | "GeneratorFunction")
                         || builtin::CONSTRUCTORS.iter().any(|c| c.0 == id)
                 }

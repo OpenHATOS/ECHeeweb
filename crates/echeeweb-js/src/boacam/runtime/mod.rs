@@ -167,6 +167,7 @@ enum Cell {
     Function {
         unit: Rc<Bytecode>,
         id: u32,
+        source_id: u32,
         env: Key,
         receiver: Option<V>,
         properties: JsObject,

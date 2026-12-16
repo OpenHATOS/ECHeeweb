@@ -3274,3 +3274,48 @@ fn uri_utf8_and_reserved_characters() {
         }
     }
 }
+
+#[test]
+fn immutable_root_and_function_metadata() {
+    for stress in [false, true] {
+        for script in [
+            "let p=Object.prototype;Reflect.setPrototypeOf(p,null)&&!Reflect.setPrototypeOf(p,{})&&p.__proto__===null",
+            "let o={},p={value:2};o.__proto__=p;o.__proto__=1;o.value===2&&o.__proto__===p",
+            "let f=Object.getOwnPropertyDescriptor(Function.prototype,'caller').get;Object.isFrozen(f)&&Object.getOwnPropertyNames(f).join()==='length,name'",
+            "Object.getOwnPropertyNames(Math.abs).slice(0,2).join()==='length,name'&&Function.prototype.name===''&&Function.prototype.length===0",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm.evaluate_script(script).unwrap(),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}
+
+#[test]
+fn function_source_spans_and_initial_names() {
+    for stress in [false, true] {
+        for script in [
+            "delete decodeURI.length;decodeURI.length===0&&!Object.hasOwn(decodeURI,'length')",
+            r"function \u0061(x) { /* c */ return x } a.toString()==='function \\u0061(x) { /* c */ return x }'",
+            "let f=(x /*🦀*/) => x;f.toString()==='(x /*🦀*/) => x'",
+            "let obj={get /* x */ a(){return 4}};Object.getOwnPropertyDescriptor(obj,'a').get.toString()==='get /* x */ a(){return 4}'",
+            "class A { constructor(x){} } A.toString()==='class A { constructor(x){} }'",
+            "class A {static /* comment */ ['a'] () {}} A.a.toString()===\"['a'] () {}\"",
+            "let f=Math.abs;Object.defineProperty(f,'name',{get(){throw 2}});f.toString()==='function abs() { [native code] }'",
+            "let p=new Proxy(function(){},{get(){throw 1}});Function.prototype.toString.call(p)==='function () { [native code] }'",
+            r"let f=new Function('return 2');f.toString()==='function anonymous(\n) {\nreturn 2\n}'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(script)
+                    .unwrap_or_else(|e| panic!("{script}: {e:?}")),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}
