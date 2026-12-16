@@ -153,6 +153,7 @@ impl Runtime {
         }
         let mut instance = f.frame(body);
         instance.env = self.method_scope(scope, proto)?;
+        self.env_mut(instance.env)?.eval_context = Some(eval::Context::Field);
         let class = if let Some(id) = ctor {
             self.make_closure(&instance, id, false, Some(f.id))?.key()?
         } else {
@@ -187,6 +188,7 @@ impl Runtime {
         )?;
         let mut statics = f.frame(body);
         statics.env = self.method_scope(scope, class)?;
+        self.env_mut(statics.env)?.eval_context = Some(eval::Context::Field);
         statics.receiver = V::Object(class);
         statics.new_target = V::Undefined;
         let mut methods = PrivateMethods::default();

@@ -295,7 +295,7 @@ const METHODS: &[(&str, usize)] = &[
     ("BigInt.asUintN", 2),
     ("BigInt.asIntN", 2),
     ("BigInt.prototype.valueOf", 0),
-    ("BigInt.prototype.toString", 1),
+    ("BigInt.prototype.toString", 0),
     ("ArrayBuffer.prototype.byteLength", 0),
     ("ArrayBuffer.prototype.maxByteLength", 0),
     ("ArrayBuffer.prototype.resizable", 0),
@@ -859,15 +859,21 @@ impl Runtime {
                     .insert(name.into(), Property::hidden(V::Object(constructor)));
             }
         }
-        for name in ["JSON", "Atomics", "Intl", "DisposableStack.prototype"]
-            .into_iter()
-            .chain(
-                CONSTRUCTORS
-                    .iter()
-                    .filter(|c| c.0.starts_with("Intl."))
-                    .map(|c| c.1),
-            )
-        {
+        for name in [
+            "JSON",
+            "Atomics",
+            "Intl",
+            "DisposableStack.prototype",
+            "BigInt.prototype",
+            "Symbol.prototype",
+        ]
+        .into_iter()
+        .chain(
+            CONSTRUCTORS
+                .iter()
+                .filter(|c| c.0.starts_with("Intl."))
+                .map(|c| c.1),
+        ) {
             let namespace = self.intrinsic(name)?;
             let key = self.symbols.well_known("toStringTag")?;
             let field: Rc<str> = key.symbol_name().into();
@@ -881,19 +887,34 @@ impl Runtime {
                 },
             );
         }
-        let date = self.intrinsic("Date.prototype")?;
-        let symbol = self.symbols.well_known("toPrimitive")?;
-        let func = self.install_function("Date.primitive", "[Symbol.toPrimitive]", 1)?;
-        let target = self.object_mut(date)?;
-        let field: Rc<str> = symbol.symbol_name().into();
-        target.symbols.insert(field.clone(), symbol);
-        target.insert(
-            field,
+        let error = self.intrinsic("Error.prototype")?;
+        let get = self.install_function("Error.getStack", "get stack", 0)?;
+        let set = self.install_function("Error.setStack", "set stack", 1)?;
+        self.object_mut(error)?.insert(
+            "stack".into(),
             Property {
-                writable: false,
-                ..Property::hidden(V::Object(func))
+                enumerable: false,
+                ..Property::accessor(V::Object(get), V::Object(set))
             },
         );
+        for (prototype, method) in [
+            ("Date.prototype", "Date.primitive"),
+            ("Symbol.prototype", "Symbol.primitive"),
+        ] {
+            let proto = self.intrinsic(prototype)?;
+            let symbol = self.symbols.well_known("toPrimitive")?;
+            let func = self.install_function(method, "[Symbol.toPrimitive]", 1)?;
+            let target = self.object_mut(proto)?;
+            let field: Rc<str> = symbol.symbol_name().into();
+            target.symbols.insert(field.clone(), symbol);
+            target.insert(
+                field,
+                Property {
+                    writable: false,
+                    ..Property::hidden(V::Object(func))
+                },
+            );
+        }
         for &(id, length) in METHODS {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
@@ -1056,7 +1077,7 @@ impl Runtime {
         {
             return Err(Fault::Native(NativeError::Type, "Not a constructor"));
         }
-        if id.ends_with("Error") || id == "Error.prototype.toString" {
+        if id.ends_with("Error") || id.starts_with("Error.") {
             return self.error_builtin(id, this, args, new_target);
         }
         if matches!(

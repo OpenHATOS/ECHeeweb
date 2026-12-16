@@ -340,7 +340,7 @@ impl Runtime {
                         "Array"
                     } else if self.callable(&this) {
                         "Function"
-                    } else if matches!(self.object(k)?.kind, ObjectKind::Error) {
+                    } else if matches!(self.object(k)?.kind, ObjectKind::Error(_)) {
                         "Error"
                     } else {
                         match self.object(k)?.kind {

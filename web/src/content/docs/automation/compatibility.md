@@ -654,6 +654,11 @@ Strict code keeps its declarations in a separate scope.
 For a runtime syntax error, the outer script must compile first.
 A thrown string does not satisfy the check.
 
+The `primitive.tsv` report covers 858 of 893 scripts in 3,402 checks.
+It tests `Boolean`, `Number`, `BigInt`, `Symbol`, the global object, global constants, `isFinite` and `isNaN`.
+It also tests the error constructors, `ThrowTypeError` and the `stack` accessor.
+Of the other scripts, 34 need another realm and one needs `Promise`.
+
 The `numeric.tsv` report covers 112 scripts in 448 checks.
 Boacam uses the same functions for the global `parseInt` and `parseFloat` names and their `Number` properties.
 One script checks that `BigInt` has no `parseInt` property.
@@ -695,6 +700,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_SOURCE_TEXT_REPORT="$PWD/function-sourc
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_function_source -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_EVAL_REPORT="$PWD/eval-code.tsv" BOACAM_EVAL_FN_REPORT="$PWD/eval.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_eval -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_PRIMITIVE_REPORT="$PWD/primitive.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_uri -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMERIC_REPORT="$PWD/numeric.tsv" \
@@ -739,10 +746,10 @@ The report includes 1,070 runtime checks and 74 syntax checks.
 It covers class definitions, method names, accessors, parameters, strict mode, `super` and subclasses of built-in constructors.
 The other eight scripts require asynchronous execution.
 
-The element report covers 2,166 of 3,082 scripts.
+The element report covers 2,352 of 3,082 scripts.
 It uses `expressions/class/elements`, `statements/class/elements` and the `private-field-*` files under `expressions/in` in `test/language`.
-It runs 1,436 scripts in 5,740 runtime checks. The compiler checks 730 invalid scripts in 1,444 syntax checks.
-The other 916 scripts need asynchronous execution, modules or `eval`.
+It runs 1,622 scripts in 6,468 runtime checks. The compiler checks 730 invalid scripts in 1,444 syntax checks.
+The other 730 scripts need asynchronous execution or modules.
 The class and element reports use separate sets of files.
 
 A separate Linux job saves `iterator.tsv` for 30 days.
@@ -950,7 +957,16 @@ A public property named `"#value"` is separate from the private field.
 Neither `Reflect.ownKeys()` nor the legacy accessor methods expose private elements.
 An auto-accessor such as `accessor size = 1` uses a private slot for each instance.
 
-Decorators, `eval`, async calls and modules remain incomplete.
+A direct `eval` in a class method can use the private names in its scope.
+A field initializer can use `super.x` in a direct call to `eval`.
+It cannot use `arguments` or call `super()` in that code.
+
+The `Error.prototype.stack` getter returns a string for an error object.
+Boacam records up to 32 source offsets in UTF-16 code units.
+The trace excludes host file paths and local variables.
+The setter accepts only strings. It can create an own property that hides the trace.
+
+Decorators, async calls and modules remain incomplete.
 The interpreter does not send unsupported scripts to Boa.
 
 #### Iterator methods and patterns
@@ -1093,7 +1109,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Math` | `math_numbers_and_conversions` | Signed zero, powers, rounding, integer multiplication and conversion order |
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
-| `Error` and native error types | `javascript_error_objects` | Constructor identity, messages, causes, aggregate errors and explicit throw values |
+| `Error` and native error types | `javascript_error_objects`, `primitive.tsv` | Constructor identity, messages, causes, aggregate errors and explicit throw values |
 | `Proxy` | `proxy_traps_and_invariants`, `proxy_descriptor_presence_and_new_target` | Trap results, target restrictions, descriptor fields and constructor arguments |
 | `Proxy.revocable` | `proxy_lifetime_and_recursion` | Revocation during trap access, collection and the recursion limit |
 | `JSON` | `json_structures_and_callbacks`, `json_resource_limits`, `json::lexer` | Syntax, UTF-16, source text, callbacks, raw tokens, cycles and quotas |

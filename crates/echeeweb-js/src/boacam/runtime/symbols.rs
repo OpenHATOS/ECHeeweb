@@ -86,14 +86,7 @@ impl Runtime {
             let registered = id == "Symbol.for";
             let description = match first {
                 V::Undefined if !registered => V::Undefined,
-                V::String(_) => first,
-                V::Symbol(_) => {
-                    return Err(Fault::Native(
-                        NativeError::Type,
-                        "Cannot convert symbol to string",
-                    ));
-                }
-                _ => V::text(&first.display()),
+                _ => self.text_value(first)?,
             };
             if registered
                 && let V::String(s) = &description
@@ -139,7 +132,7 @@ impl Runtime {
         match id {
             "Symbol.keyFor" if !registered => Ok(V::Undefined),
             "Symbol.keyFor" | "Symbol.prototype.description" => Ok(description.clone()),
-            "Symbol.prototype.valueOf" => Ok(value),
+            "Symbol.prototype.valueOf" | "Symbol.primitive" => Ok(value),
             "Symbol.prototype.toString" => {
                 let d = description.clone();
                 if d == V::Undefined {

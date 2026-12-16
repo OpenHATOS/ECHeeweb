@@ -2930,6 +2930,50 @@ fn boacam_yield() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_primitive() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Boolean",
+            "test/built-ins/Infinity",
+            "test/built-ins/NaN",
+            "test/built-ins/undefined",
+            "test/built-ins/isFinite",
+            "test/built-ins/isNaN",
+            "test/built-ins/ThrowTypeError",
+            "test/built-ins/global",
+            "test/built-ins/Error",
+            "test/built-ins/NativeErrors",
+            "test/built-ins/AggregateError",
+            "test/built-ins/SuppressedError",
+            "test/built-ins/Symbol",
+            "test/built-ins/BigInt",
+            "test/built-ins/Number",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .collect();
+    assert_eq!(cases.len(), 893);
+    // Realm identity requires a second realm. The species getter test
+    // also inspects the Promise constructor.
+    let selected: Vec<_> = cases
+        .into_iter()
+        .filter(|p| !p.ends_with("realm.js") && *p != "Symbol/species/builtin-getter-name.js")
+        .collect();
+    assert_eq!(selected.len(), 858);
+    run_suite("built-ins", &selected, "BOACAM_PRIMITIVE_REPORT", 3402)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_eval_builtin() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3334,27 +3378,23 @@ fn boacam_elements() -> Result<(), String> {
         .map_err(super::err)?;
         let meta = metadata(&source)?;
         // Preserve syntax checks even when the corresponding execution
-        // feature is pending. Identify eval calls in code, outside metadata.
-        if meta.negative.is_none() {
-            let (_, body) = source.split_once("---*/").ok_or("missing frontmatter")?;
-            if meta
+        // feature is pending.
+        if meta.negative.is_none()
+            && (meta
                 .flags
                 .iter()
                 .any(|v| matches!(v.as_str(), "async" | "module"))
                 || meta
                     .features
                     .iter()
-                    .any(|v| v.contains("async") || v.contains("Promise"))
-                || body.contains("eval(")
-                || body.contains("eval)")
-            {
-                continue;
-            }
+                    .any(|v| v.contains("async") || v.contains("Promise")))
+        {
+            continue;
         }
         selected.push(path);
     }
-    assert_eq!(selected.len(), 2166);
-    run_suite("language", &selected, "BOACAM_ELEMENT_REPORT", 7184)
+    assert_eq!(selected.len(), 2352);
+    run_suite("language", &selected, "BOACAM_ELEMENT_REPORT", 7912)
 }
 
 #[test]
@@ -3514,6 +3554,8 @@ fn run_suite(
                         | "resizableArrayBufferUtils.js"
                         | "byteConversionValues.js"
                         | "detachArrayBuffer.js"
+                        | "nativeErrors.js"
+                        | "promiseHelper.js"
                         | "nans.js"
                 ))
                 && meta.flags.iter().all(|f| matches!(

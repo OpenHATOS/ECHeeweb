@@ -213,12 +213,15 @@ pub(super) fn builtin(rt: &mut Runtime, id: &str, this: V, args: &[V]) -> Js<V> 
                 .to_big(false)?;
             Ok(V::big(truncate(n, width as usize, id == "BigInt.asIntN")?))
         }
-        "BigInt.prototype.valueOf" => Ok(V::big(this.to_big(false)?)),
+        "BigInt.prototype.valueOf" | "BigInt.prototype.toString" if !matches!(this, V::Big(_)) => {
+            Err(Fault::Native(NativeError::Type, "Expected BigInt"))
+        }
+        "BigInt.prototype.valueOf" => Ok(this),
         "BigInt.prototype.toString" => {
             let radix = if x == V::Undefined {
                 10
             } else {
-                x.number()? as u32
+                rt.primitive(x, "number")?.number()? as u32
             };
             if !(2..=36).contains(&radix) {
                 return Err(Fault::Native(NativeError::Range, "Invalid radix"));

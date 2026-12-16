@@ -26,6 +26,33 @@ impl NativeError {
 }
 
 impl Runtime {
+    // Capture bounded JavaScript source offsets without retaining frames,
+    // source text, host paths or references to the caller's variables.
+    fn error_stack(&mut self) -> Js<Rc<[u16]>> {
+        use std::fmt::Write;
+        let mut stack = String::new();
+        for frame in self
+            .frames
+            .iter()
+            .rev()
+            .filter(|frame| {
+                matches!(
+                    vm::action(&frame.unit, frame.id),
+                    Some((Action::Call { .. } | Action::FunctionBody, _))
+                ) || frame.id == 0
+            })
+            .take(32)
+        {
+            let offset = frame.unit.blocks()[frame.id as usize].code[0].span.start;
+            if !stack.is_empty() {
+                stack.push('\n');
+            }
+            write!(stack, "at <script>+{offset}").map_err(|_| Fault::Internal)?;
+        }
+        self.charge_text(stack.len())?;
+        Ok(stack.encode_utf16().collect())
+    }
+
     fn error_property(&mut self, key: Key, name: &str, value: V) -> Js<()> {
         if !self.define_own(key, name.into(), Property::hidden(value))? {
             return Err(Fault::Internal);
@@ -36,7 +63,11 @@ impl Runtime {
     pub(super) fn native_error(&mut self, kind: NativeError, message: &str) -> Js<V> {
         let proto = self.intrinsic(&format!("{}.prototype", kind.name()))?;
         self.charge_text(message.len())?;
-        let key = self.alloc(Cell::Object(JsObject::new(Some(proto), ObjectKind::Error)))?;
+        let stack = self.error_stack()?;
+        let key = self.alloc(Cell::Object(JsObject::new(
+            Some(proto),
+            ObjectKind::Error(stack),
+        )))?;
         self.error_property(key, "message", V::text(message))?;
         Ok(V::Object(key))
     }
@@ -56,9 +87,32 @@ impl Runtime {
         args: &[V],
         new_target: Option<Key>,
     ) -> Js<V> {
+        if id == "Error.getStack" {
+            return Ok(match &self.object(this.key()?)?.kind {
+                ObjectKind::Error(stack) => V::String(stack.clone()),
+                _ => V::Undefined,
+            });
+        }
+        if id == "Error.setStack" {
+            let k = this.key()?;
+            let value = arg(args, 0);
+            if !matches!(value, V::String(_)) {
+                return Err(Fault::Native(NativeError::Type, "Expected stack string"));
+            }
+            if k != self.intrinsic("Error.prototype")? {
+                if self.own(k, "stack")?.is_none() {
+                    self.property(k, "stack".into(), value)?;
+                    return Ok(V::Undefined);
+                }
+                if self.set(k, "stack".into(), value)? {
+                    return Ok(V::Undefined);
+                }
+            }
+            return Err(Fault::Native(NativeError::Type, "Cannot set error stack"));
+        }
         if id == "Error.isError" {
             return Ok(V::Bool(
-                matches!(args.first(),Some(V::Object(k)) if self.object(*k).is_ok_and(|o|matches!(o.kind,ObjectKind::Error))),
+                matches!(args.first(),Some(V::Object(k)) if self.object(*k).is_ok_and(|o|matches!(o.kind,ObjectKind::Error(_)))),
             ));
         }
         if id == "Error.prototype.toString" {
@@ -82,7 +136,11 @@ impl Runtime {
         } else {
             default
         };
-        let key = self.alloc(Cell::Object(JsObject::new(Some(proto), ObjectKind::Error)))?;
+        let stack = self.error_stack()?;
+        let key = self.alloc(Cell::Object(JsObject::new(
+            Some(proto),
+            ObjectKind::Error(stack),
+        )))?;
         let offset = match id {
             "AggregateError" => 1,
             "SuppressedError" => 2,

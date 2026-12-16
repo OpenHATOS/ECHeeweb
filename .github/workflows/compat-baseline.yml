@@ -111,6 +111,14 @@ jobs:
           test -s "$BOACAM_EVAL_REPORT"
           test -s "$BOACAM_EVAL_FN_REPORT"
 
+      - name: Check primitive values and errors
+        env:
+          ECHEEWEB_TEST262: ${{ runner.temp }}/test262
+          BOACAM_PRIMITIVE_REPORT: ${{ runner.temp }}/results/primitive.tsv
+        run: |
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
+          test -s "$BOACAM_PRIMITIVE_REPORT"
+
       - name: Check global and Number parsing functions
         env:
           ECHEEWEB_TEST262: ${{ runner.temp }}/test262
@@ -171,6 +179,7 @@ jobs:
             ${{ runner.temp }}/results/function-source.tsv
             ${{ runner.temp }}/results/eval-code.tsv
             ${{ runner.temp }}/results/eval.tsv
+            ${{ runner.temp }}/results/primitive.tsv
             ${{ runner.temp }}/results/numeric.tsv
             ${{ runner.temp }}/results/keyed.tsv
             ${{ runner.temp }}/results/generator.tsv

@@ -1258,6 +1258,24 @@ fn proxy_lifetime_and_recursion() {
 }
 
 #[test]
+fn error_stack_uses_bounded_offsets() {
+    for stress in [false, true] {
+        for script in [
+            "function f(n){return n?f(n-1):Error('private').stack}let s=f(40);s.split('\\n').length===32&&!s.includes('private')&&s.startsWith('at <script>+')",
+            "let e=Error();let s=e.stack;try{e.stack=1}catch(err){err instanceof TypeError && e.stack===s && !Object.hasOwn(e,'stack')}",
+            "let e=Error();let s=e.stack;e.stack='new';e.stack==='new'&&delete e.stack&&e.stack===s",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm.evaluate_script(script).unwrap(),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}
+
+#[test]
 fn javascript_error_objects() {
     compare(&[
         (
@@ -3332,6 +3350,10 @@ fn eval_realm_strictness_and_bindings() {
             "function f(){let x=0;try{eval('new.target;x=1;if(true)return')}catch(e){return e instanceof SyntaxError&&x===0}}f()",
             "function f(){try{eval('new.target;}function g(){')}catch(e){return e instanceof SyntaxError}}f()",
             "function f(){return eval('new.target;function g(){return 4}g()')}f()===4",
+            "class A{#x=4; y=eval('this.#x');m(){return function(o){return eval('o.#x')}}}let a=new A();a.y===4&&a.m()(a)===4",
+            "class A{#x=4;m(){return class B{#x=7;get(){return eval('this.#x')}}}}let B=new A().m();new B().get()===7",
+            "let changed=false;class A{x=eval('changed=true;()=>arguments')}try{new A()}catch(e){!changed&&e instanceof SyntaxError}",
+            "class A{static x=eval('new.target');y=eval('function f(){return arguments[0]}f(9)')}A.x===undefined&&new A().y===9",
             "let a={};eval(a)===a&&eval()===undefined",
             "function f(x){return eval('arguments[0]+x')}f(7)===14",
             "function f(){'use strict';return eval('var x;')===undefined&&typeof x==='undefined'}f()",

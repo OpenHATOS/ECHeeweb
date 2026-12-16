@@ -7,6 +7,7 @@ pub(super) enum Context {
     Function,
     Method,
     Derived,
+    Field,
 }
 
 fn fault(error: Error) -> Fault {
@@ -53,16 +54,23 @@ impl Runtime {
         }
         self.charge_text(size)?;
         text.extend_from_slice(&units);
-        let source = Source::from_utf16(&text).map_err(|_| Fault::Limit("eval source"))?;
-        let (unit, body) = match compile(&source, Goal::Script) {
-            Ok(unit) => (unit, 0),
-            Err(Error::Syntax { .. }) if caller.is_some() => {
-                self.contextual_eval(&text, caller.unwrap().env)?
+        let parent = caller.map_or(self.lexical, |f| f.env);
+        let context = self.eval_context(parent)?;
+        let (unit, body) = if matches!(context, Some(Context::Field)) {
+            // Field initializers prohibit arguments even in nested arrows.
+            self.contextual_eval(&text, parent, Context::Field)?
+        } else {
+            let source = Source::from_utf16(&text).map_err(|_| Fault::Limit("eval source"))?;
+            match (compile(&source, Goal::Script), context) {
+                (Ok(unit), _) => (unit, 0),
+                (Err(Error::Syntax { .. }), Some(context)) => {
+                    self.contextual_eval(&text, parent, context)?
+                }
+                (Err(error), _) => return Err(fault(error)),
             }
-            Err(error) => return Err(fault(error)),
         };
         self.interrupt()?;
-        let env = self.extend(caller.map_or(self.lexical, |f| f.env))?;
+        let env = self.extend(parent)?;
         self.temporary.push(env);
         let mut entry = Frame::new(
             Rc::new(unit),
@@ -89,31 +97,58 @@ impl Runtime {
 }
 
 impl Runtime {
-    // Oxc checks new.target and super against their enclosing syntax. Supply
-    // only the context of the nearest non-arrow function, then execute the
-    // verified body directly in the eval environment.
-    fn contextual_eval(&mut self, text: &[u16], mut env: Key) -> Js<(Bytecode, u32)> {
-        let context = loop {
-            if env == self.global {
-                return Err(invalid());
-            }
+    fn eval_context(&self, mut env: Key) -> Js<Option<Context>> {
+        while env != self.global {
             let record = self.environment(env)?;
-            if let Some(context) = record.eval_context {
-                break context;
+            if record.eval_context.is_some() {
+                return Ok(record.eval_context);
             }
             env = record.outer.ok_or(Fault::Internal)?;
-        };
+        }
+        Ok(None)
+    }
+
+    // Supply the enclosing syntax to Oxc. Only the verified body runs.
+    // The generated declarations establish lexical validity. Runtime
+    // lookups still use the original class's private tokens.
+    fn contextual_eval(
+        &mut self,
+        text: &[u16],
+        mut env: Key,
+        context: Context,
+    ) -> Js<(Bytecode, u32)> {
+        let mut names = std::collections::BTreeSet::new();
+        while env != self.global && env != self.lexical {
+            let record = self.environment(env)?;
+            names.extend(record.slots.keys().filter(|s| s.starts_with('#')).cloned());
+            env = record.outer.ok_or(Fault::Internal)?;
+        }
         let (prefix, suffix) = match context {
-            Context::Function => ("function f()", ""),
-            Context::Method => ("({m()", "})"),
-            Context::Derived => ("class C extends B {constructor()", "}"),
+            Context::Function if names.is_empty() => ("function f()", ""),
+            Context::Method if names.is_empty() => ("({m()", "})"),
+            Context::Function => ("m(){function f()", "}}"),
+            Context::Method => ("m()", "}"),
+            Context::Derived => ("constructor()", "}"),
+            Context::Field => ("x=()=>", "}"),
         };
-        let size = prefix.len() + suffix.len() + 4 + text.len();
+        let mut wrapped = Vec::new();
+        if !names.is_empty() || matches!(context, Context::Derived | Context::Field) {
+            wrapped.extend("class C extends B {".encode_utf16());
+            for name in names {
+                self.tick()?;
+                if wrapped.len() + name.len() > super::super::MAX_CODE_UNITS {
+                    return Err(Fault::Limit("eval source"));
+                }
+                wrapped.extend(name.encode_utf16());
+                wrapped.push(u16::from(b';'));
+            }
+        }
+        wrapped.extend(prefix.encode_utf16());
+        let size = wrapped.len() + suffix.len() + 4 + text.len();
         if size > super::super::MAX_CODE_UNITS {
             return Err(Fault::Limit("eval source"));
         }
         self.charge_text(size)?;
-        let mut wrapped: Vec<u16> = prefix.encode_utf16().collect();
         let start = wrapped.len() as u32;
         wrapped.extend("{\n".encode_utf16());
         wrapped.extend_from_slice(text);

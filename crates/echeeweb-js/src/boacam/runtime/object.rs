@@ -16,7 +16,7 @@ pub(super) enum Kind {
         set: bool,
     },
     Arrow(V),
-    Error,
+    Error(Rc<[u16]>),
     DisposableStack(Option<disposable::Resources>),
     Date(f64),
     Locale(Rc<str>),
