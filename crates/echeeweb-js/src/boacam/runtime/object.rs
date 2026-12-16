@@ -10,6 +10,7 @@ pub(super) enum Kind {
     Class(Rc<classes::Class>),
     Method,
     GeneratorFunction,
+    AsyncFunction,
     Generator(generator::State),
     AutoAccessor {
         token: Key,

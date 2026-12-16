@@ -3051,6 +3051,40 @@ fn boacam_date() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_object() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Object",
+            "test/built-ins/AsyncFunction",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        // Two cases require another realm and two require Promises (#90).
+        .filter(|p| {
+            !matches!(
+                *p,
+                "Object/proto-from-ctor-realm.js"
+                    | "AsyncFunction/proto-from-ctor-realm.js"
+                    | "Object/seal/seal-promise.js"
+                    | "Object/prototype/toString/symbol-tag-promise-builtin.js"
+            )
+        })
+        .collect();
+    assert_eq!(cases.len(), 3425);
+    run_suite("built-ins", &cases, "BOACAM_OBJECT_REPORT", 13660)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_utility() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3648,6 +3682,7 @@ fn run_suite(
     let parallel = matches!(
         report_var,
         "BOACAM_IMMUTABLE_REPORT"
+            | "BOACAM_OBJECT_REPORT"
             | "BOACAM_TYPED_REPORT"
             | "BOACAM_ITERATOR_REPORT"
             | "BOACAM_NUMERIC_REPORT"
@@ -3851,6 +3886,16 @@ fn run_suite(
                 // Concurrent stress runs share CPU time. Keep the same
                 // instruction budget for the immutable buffer checks.
                 if report_var == "BOACAM_IMMUTABLE_REPORT" && stress_gc {
+                    limits.timeout = std::time::Duration::from_secs(90);
+                }
+                if stress_gc
+                    && matches!(
+                        *path,
+                        "Object/defineProperties/typedarray-backed-by-resizable-buffer.js"
+                            | "Object/defineProperty/typedarray-backed-by-resizable-buffer.js"
+                    )
+                {
+                    // Each script forces more than half a million collections.
                     limits.timeout = std::time::Duration::from_secs(90);
                 }
                 if report_var == "BOACAM_TYPED_REPORT" {

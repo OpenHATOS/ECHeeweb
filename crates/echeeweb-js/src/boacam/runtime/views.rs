@@ -139,6 +139,12 @@ impl Runtime {
         };
         Ok(v)
     }
+    pub(super) fn fixed_typed_array(&self, v: View) -> Js<bool> {
+        let store = self.storage(v.buffer)?;
+        // A fixed view of growable shared storage cannot lose indices.
+        // Resizable non-shared storage can shrink even a fixed view.
+        Ok(store.maximum.is_none() || (store.shared && v.bytes.is_some()))
+    }
     fn reserve_bytes(&mut self, n: usize) -> Js<()> {
         if n > self
             .limits

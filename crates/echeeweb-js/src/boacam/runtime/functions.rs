@@ -319,6 +319,20 @@ impl Runtime {
         method_source: Option<u32>,
     ) -> Js<V> {
         let method = method_source.is_some();
+        let asynchronous = matches!(
+            action(&f.unit, id),
+            Some((
+                Action::Function {
+                    asynchronous: true,
+                    generator: false,
+                    ..
+                } | Action::Arrow {
+                    asynchronous: true,
+                    ..
+                },
+                _
+            ))
+        );
         let generator = matches!(
             action(&f.unit, id),
             Some((
@@ -347,7 +361,9 @@ impl Runtime {
             source_id: method_source.unwrap_or(id),
             env,
             properties: JsObject::new(
-                Some(self.intrinsic(if generator {
+                Some(self.intrinsic(if asynchronous {
+                    "AsyncFunction.prototype"
+                } else if generator {
                     "GeneratorFunction.prototype"
                 } else {
                     "Function.prototype"
@@ -356,6 +372,8 @@ impl Runtime {
                     ObjectKind::GeneratorFunction
                 } else if arrow {
                     ObjectKind::Arrow(f.new_target.clone())
+                } else if asynchronous {
+                    ObjectKind::AsyncFunction
                 } else if method {
                     ObjectKind::Method
                 } else {
@@ -383,7 +401,7 @@ impl Runtime {
             V::text("")
         };
         self.function_metadata(key, length as f64, name)?;
-        if generator || (!arrow && !method) {
+        if generator || (!asynchronous && !arrow && !method) {
             let prototype = if generator {
                 self.ordinary(Some(self.intrinsic("Generator.prototype")?))?
             } else {
@@ -717,6 +735,12 @@ impl Runtime {
         if self.calls >= self.limits.calls {
             return Err(Fault::Limit("call depth"));
         }
+        if new_target.is_some() && !self.constructor(key) {
+            return Err(Fault::Native(
+                NativeError::Type,
+                "Function is not a constructor",
+            ));
+        }
         let (expression, arity) = match action(&unit, id) {
             Some((
                 Action::Arrow {
@@ -772,12 +796,6 @@ impl Runtime {
             self.define(env, classes::THIS.into(), V::Uninitialized, true, false)?;
             self.resolve(env, classes::THIS, true)?
         } else if let Some(new) = new_target {
-            if !self.constructor(key) {
-                return Err(Fault::Native(
-                    NativeError::Type,
-                    "Function is not a constructor",
-                ));
-            }
             let proto = match self.get(new, "prototype")? {
                 V::Object(k) => k,
                 _ => self.intrinsic("Object.prototype")?,
@@ -1054,7 +1072,7 @@ impl Runtime {
         &mut self,
         args: &[V],
         new_target: Option<Key>,
-        generator: bool,
+        constructor: &str,
     ) -> Js<V> {
         let syntax = || Fault::Native(NativeError::Syntax, "Invalid Function constructor source");
         let (body, params) = args
@@ -1069,16 +1087,13 @@ impl Runtime {
             units.extend_from_slice(text);
             Ok(units.len())
         };
-        append(
-            self,
-            &(if generator {
-                "function* anonymous("
-            } else {
-                "function anonymous("
-            })
-            .encode_utf16()
-            .collect::<Vec<_>>(),
-        )?;
+        let (prefix, prototype) = match constructor {
+            "Function" => ("function anonymous(", "Function.prototype"),
+            "GeneratorFunction" => ("function* anonymous(", "GeneratorFunction.prototype"),
+            "AsyncFunction" => ("async function anonymous(", "AsyncFunction.prototype"),
+            _ => return Err(Fault::Internal),
+        };
+        append(self, &prefix.encode_utf16().collect::<Vec<_>>())?;
         for (index, param) in params.iter().enumerate() {
             self.tick()?;
             if index != 0 {
@@ -1128,11 +1143,7 @@ impl Runtime {
         if unit.blocks()[body as usize].code[0].span != (start as u32..end as u32) {
             return Err(syntax());
         }
-        let mut proto = self.intrinsic(if generator {
-            "GeneratorFunction.prototype"
-        } else {
-            "Function.prototype"
-        })?;
+        let mut proto = self.intrinsic(prototype)?;
         if let Some(target) = new_target
             && let V::Object(key) = self.get(target, "prototype")?
         {

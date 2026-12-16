@@ -189,14 +189,16 @@ jobs:
           path: test262-checkout
           persist-credentials: false
 
-      - name: Check prototype accessors and function source text
+      - name: Check objects, prototype accessors and function source text
         if: matrix.suite == 'intrinsics'
         env:
+          BOACAM_OBJECT_REPORT: ${{ runner.temp }}/boacam-reports/object.tsv
           BOACAM_PROTOTYPE_REPORT: ${{ runner.temp }}/boacam-reports/prototypes.tsv
           BOACAM_SOURCE_TEXT_REPORT: ${{ runner.temp }}/boacam-reports/function-source.tsv
         run: |
           mkdir -p "$RUNNER_TEMP/boacam-reports"
-          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_prototypes boacam_function_source
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_object boacam_prototypes boacam_function_source
+          test -s "$BOACAM_OBJECT_REPORT"
           test -s "$BOACAM_PROTOTYPE_REPORT"
           test -s "$BOACAM_SOURCE_TEXT_REPORT"
 

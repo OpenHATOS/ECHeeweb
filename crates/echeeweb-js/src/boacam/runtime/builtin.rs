@@ -1071,40 +1071,42 @@ impl Runtime {
             self.install_cell(id, proto)?;
         }
         let function = self.intrinsic("Function.prototype")?;
-        let prototype = self.install_cell(
-            "GeneratorFunction.prototype",
-            JsObject::new(Some(function), ObjectKind::Ordinary),
-        )?;
-        let ctor = self.install_function("GeneratorFunction", "GeneratorFunction", 1)?;
-        self.object_mut(ctor)?.proto = Some(self.intrinsic("Function")?);
-        self.object_mut(ctor)?
-            .insert("prototype".into(), Property::fixed(V::Object(prototype)));
-        let generator = self.intrinsic("Generator.prototype")?;
-        for (obj, name, value) in [
-            (prototype, "constructor", ctor),
-            (prototype, "prototype", generator),
-            (generator, "constructor", prototype),
+        for (name, prototype_name) in [
+            ("GeneratorFunction", "GeneratorFunction.prototype"),
+            ("AsyncFunction", "AsyncFunction.prototype"),
         ] {
-            self.object_mut(obj)?.insert(
-                name.into(),
+            let prototype = self.install_cell(
+                prototype_name,
+                JsObject::new(Some(function), ObjectKind::Ordinary),
+            )?;
+            let ctor = self.install_function(name, name, 1)?;
+            self.object_mut(ctor)?.proto = Some(self.intrinsic("Function")?);
+            self.object_mut(ctor)?
+                .insert("prototype".into(), Property::fixed(V::Object(prototype)));
+            let link = |key| Property {
+                configurable: true,
+                ..Property::fixed(V::Object(key))
+            };
+            self.object_mut(prototype)?
+                .insert("constructor".into(), link(ctor));
+            if name == "GeneratorFunction" {
+                let generator = self.intrinsic("Generator.prototype")?;
+                self.object_mut(prototype)?
+                    .insert("prototype".into(), link(generator));
+                self.object_mut(generator)?
+                    .insert("constructor".into(), link(prototype));
+            }
+            let tag = self.symbols.well_known("toStringTag")?;
+            let key: Rc<str> = tag.symbol_name().into();
+            self.object_mut(prototype)?.symbols.insert(key.clone(), tag);
+            self.object_mut(prototype)?.insert(
+                key,
                 Property {
                     configurable: true,
-                    ..Property::fixed(V::Object(value))
+                    ..Property::fixed(V::text(name))
                 },
             );
         }
-        let tag = self.symbols.well_known("toStringTag")?;
-        let name: Rc<str> = tag.symbol_name().into();
-        self.object_mut(prototype)?
-            .symbols
-            .insert(name.clone(), tag);
-        self.object_mut(prototype)?.insert(
-            name,
-            Property {
-                configurable: true,
-                ..Property::fixed(V::text("GeneratorFunction"))
-            },
-        );
         self.install_math()?;
         for &(id, _, _) in CONSTRUCTORS {
             if let Some((namespace, name)) = id.split_once('.') {
@@ -1388,8 +1390,8 @@ impl Runtime {
         if id == "Proxy" || id == "Proxy.revocable" && !construct {
             return self.new_proxy(args, !construct);
         }
-        if id == "GeneratorFunction" {
-            return self.dynamic_function(args, new_target, true);
+        if matches!(id, "GeneratorFunction" | "AsyncFunction") {
+            return self.dynamic_function(args, new_target, id);
         }
         if construct
             && (matches!(id, "BigInt" | "Symbol")
@@ -1573,7 +1575,7 @@ impl Runtime {
         let first = arg(args, 0);
         match id {
             "eval" => self.evaluate_text(first, None),
-            "Function" => self.dynamic_function(args, new_target, false),
+            "Function" => self.dynamic_function(args, new_target, id),
             "get __proto__" => {
                 let k = self.box_value(this)?;
                 Ok(self.prototype(k)?.map_or(V::Null, V::Object))

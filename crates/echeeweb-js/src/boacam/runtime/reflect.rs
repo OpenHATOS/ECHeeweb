@@ -110,7 +110,12 @@ impl Runtime {
         }
         Ok(V::Object(result))
     }
-    pub(super) fn define_descriptor(&mut self, k: Key, name: Rc<str>, d: Descriptor) -> Js<bool> {
+    pub(super) fn define_descriptor(
+        &mut self,
+        k: Key,
+        name: Rc<str>,
+        mut d: Descriptor,
+    ) -> Js<bool> {
         if self.is_proxy(k) {
             return self.proxy_define(k, name, d);
         }
@@ -141,10 +146,23 @@ impl Runtime {
             }
             return Ok(true);
         }
+        if &*name == "length"
+            && matches!(self.object(k)?.kind, ObjectKind::Array)
+            && let Some(input) = d.value.take()
+        {
+            // ArraySetLength calls ToUint32 and ToNumber separately. Either
+            // conversion can change the array before we read its descriptor.
+            let size = value::int32(self.primitive(input.clone(), "number")?.number()?) as u32;
+            if f64::from(size) != self.primitive(input, "number")?.number()? {
+                return Err(Fault::Native(NativeError::Range, "Invalid array length"));
+            }
+            d.value = Some(V::Number(f64::from(size)));
+        }
         let p = d.complete(self.own(k, &name)?);
         self.define_own(k, name, p)
     }
-    fn define_many(&mut self, k: Key, props: Key) -> Js<()> {
+    fn define_many(&mut self, k: Key, props: V) -> Js<()> {
+        let props = self.box_value(props)?;
         let mut pending = Vec::new();
         for name in self.own_keys(props)? {
             if !self.enumerable(props, &name)? {
@@ -287,7 +305,7 @@ impl Runtime {
             };
             let k = self.ordinary(proto)?;
             if second != V::Undefined {
-                self.define_many(k, second.key()?)?
+                self.define_many(k, second)?
             }
             return Ok(V::Object(k));
         }
@@ -304,6 +322,18 @@ impl Runtime {
                     "[object Undefined]"
                 }));
             }
+            if id == "Object.prototype.isPrototypeOf" && !matches!(target, V::Object(_)) {
+                return Ok(V::Bool(false));
+            }
+            // ToPropertyKey precedes ToObject for both own-property checks.
+            let target = if matches!(
+                id,
+                "Object.prototype.hasOwnProperty" | "Object.prototype.propertyIsEnumerable"
+            ) {
+                self.primitive(target, "string")?
+            } else {
+                target
+            };
             let k = self.box_value(this)?;
             if matches!(
                 id,
@@ -315,14 +345,6 @@ impl Runtime {
                 return self.legacy_accessor(id, k, target, second);
             }
             let this = V::Object(k);
-            let target = if matches!(
-                id,
-                "Object.prototype.hasOwnProperty" | "Object.prototype.propertyIsEnumerable"
-            ) {
-                self.primitive(target, "string")?
-            } else {
-                target
-            };
             return match id {
                 "Object.prototype.hasOwnProperty" => {
                     Ok(V::Bool(self.own(k, &target.property_key()?)?.is_some()))
@@ -373,6 +395,12 @@ impl Runtime {
                 "isExtensible" => return Ok(V::Bool(false)),
                 "isFrozen" | "isSealed" => return Ok(V::Bool(true)),
                 "preventExtensions" | "freeze" | "seal" => return Ok(target),
+                "setPrototypeOf"
+                    if !target.nullish()
+                        && (second == V::Null || matches!(second, V::Object(_))) =>
+                {
+                    return Ok(target);
+                }
                 "defineProperty" | "defineProperties" | "setPrototypeOf" => {
                     return Err(Fault::Native(NativeError::Type, "Expected object"));
                 }
@@ -462,7 +490,7 @@ impl Runtime {
                 outcome(self.define_descriptor(k, name.into(), desc)?)
             }
             "defineProperties" => {
-                self.define_many(k, second.key()?)?;
+                self.define_many(k, second)?;
                 Ok(target)
             }
             "getOwnPropertyDescriptor" => match self.own(k, &second.property_key()?)? {
@@ -496,7 +524,7 @@ impl Runtime {
             )?),
             "assign" => {
                 for source in args.iter().skip(1).filter(|v| !v.nullish()) {
-                    let from = source.key()?;
+                    let from = self.box_value(source.clone())?;
                     for name in self.own_keys(from)? {
                         if self.enumerable(from, &name)? {
                             let v = self.get(from, &name)?;

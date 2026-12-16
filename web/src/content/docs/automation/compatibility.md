@@ -634,13 +634,18 @@ The immutable buffer suite includes nine more Atomics scripts.
 Other scripts need extra agents, asynchronous jobs, waits that block the agent or a host function to detach a buffer.
 Some scripts use `assert.throws` to check the constructor of the exception.
 
+The `object.tsv` report covers 3,408 of 3,411 `Object` scripts and 17 of 18 `AsyncFunction` scripts in 13,660 checks.
+It checks property descriptors, primitive conversions, array length changes and the effects of resizable buffers on typed arrays.
+The async function checks cover construction, prototypes and function attributes. Async calls need the job queue.
+Two scripts need another realm. Two `Object` scripts need promises.
+
 The `prototypes.tsv` report covers 49 scripts in 196 checks.
 These include all 15 `Object.prototype.__proto__` scripts, 21 function prototype scripts and 13 of the 14 `ThrowTypeError` scripts.
 One script needs a second realm.
 The prototype of `Object.prototype` stays null.
 The restricted properties `caller` and `arguments` share one frozen function per realm.
 
-The `intrinsics` job saves the prototype, function source, `eval`, primitive, date, instant, duration, utility and numeric reports for 30 days.
+The `intrinsics` job saves the object, prototype, function source, `eval`, primitive, date, instant, duration, utility and numeric reports for 30 days.
 The `function-source.tsv` report checks 59 of 80 scripts for `Function.prototype.toString`.
 It runs 236 checks with the Test262 helper `nativeFunctionMatcher.js` where specified.
 The other 21 scripts require asynchronous functions.
@@ -729,6 +734,8 @@ The default budget remains 4,194,304 units.
 Use a new file for each report.
 
 ```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_OBJECT_REPORT="$PWD/object.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_object -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PROTOTYPE_REPORT="$PWD/prototypes.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_prototypes -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_SOURCE_TEXT_REPORT="$PWD/function-source.tsv" \

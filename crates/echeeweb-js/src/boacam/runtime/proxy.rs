@@ -29,12 +29,17 @@ impl Runtime {
                 ..
             }) => {
                 receiver.is_none()
-                    && !matches!(properties.kind, Kind::Method | Kind::GeneratorFunction)
+                    && !matches!(
+                        properties.kind,
+                        Kind::Method | Kind::GeneratorFunction | Kind::AsyncFunction
+                    )
             }
             Some(Cell::Object(o)) => match o.kind {
                 Kind::Builtin(id, _) => {
-                    matches!(id, "Proxy" | "TypedArray" | "GeneratorFunction")
-                        || builtin::CONSTRUCTORS.iter().any(|c| c.0 == id)
+                    matches!(
+                        id,
+                        "Proxy" | "TypedArray" | "GeneratorFunction" | "AsyncFunction"
+                    ) || builtin::CONSTRUCTORS.iter().any(|c| c.0 == id)
                 }
                 Kind::Proxy { constructor, .. } | Kind::Bound { constructor, .. } => constructor,
                 _ => false,
@@ -337,6 +342,12 @@ impl Runtime {
     }
     pub(super) fn prevent_extensions(&mut self, k: Key) -> Js<bool> {
         if !self.is_proxy(k) {
+            if let Kind::View(v) = self.object(k)?.kind
+                && v.element.is_some()
+                && !self.fixed_typed_array(v)?
+            {
+                return Ok(false);
+            }
             self.object_mut(k)?.extensible = false;
             return Ok(true);
         }
