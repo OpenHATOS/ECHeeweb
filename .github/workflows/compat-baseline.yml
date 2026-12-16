@@ -16,7 +16,7 @@ concurrency:
 jobs:
   baseline:
     name: Deterministic shell and browser baseline
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     env:
       PYTHONDONTWRITEBYTECODE: "1"
@@ -154,7 +154,7 @@ jobs:
 
   conformance:
     name: Boacam ${{ matrix.suite }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     strategy:
       fail-fast: false
       matrix:
