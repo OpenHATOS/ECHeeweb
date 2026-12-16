@@ -683,6 +683,12 @@ Each of these 42 rows has `phase=parse`. Only a syntax error passes this check. 
 
 All 54 scripts for the four legacy accessor methods on `Object.prototype` run.
 These methods are `__defineGetter__`, `__defineSetter__`, `__lookupGetter__` and `__lookupSetter__`.
+For a fractional number, `Number.prototype.toString(radix)` accepts each integer base from 2 through 36.
+For bases other than 10, the interpreter uses the shortest fraction that rounds back to the input.
+It calculates the rounding interval with integer arithmetic. This includes subnormal values and powers of two.
+A [reference comparison](https://github.com/OpenHATOS/ECHeeweb/issues/96#issuecomment-7781449652) records nine differences between Chrome and SpiderMonkey in bases 3 and 5.
+Boacam matched SpiderMonkey on all 55 examples. The release review remains open.
+
 The suite includes all 48 scripts for `Number.prototype.toFixed`, `toExponential` and `toPrecision`.
 It includes 64 of 65 scripts for `ArrayBuffer.prototype.slice` and `SharedArrayBuffer.prototype.slice`.
 The immutable buffer suite includes the other script.
@@ -1405,7 +1411,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `DisposableStack` and iterator disposal | `disposable_stack_roots_reentry_and_suppression` | Callback order, nested disposal, moves, receivers and errors |
 | `Intl.DateTimeFormat` and `Date` locale methods | `localized_dates_preserve_offsets_fields_and_range_sources`, `timezone_identifiers_and_transitions` | Zone names, offsets, clock changes, field widths and range sources |
 | Buffer subclasses | `buffer_species_can_change_the_source` | Source resize, detachment, shared storage and custom constructors |
-| Number formatting | `number_digit_rounding_and_receivers` | Decimal ties, exponent changes, subnormal values, precision and receiver checks |
+| Number formatting | `number_digit_rounding_and_receivers`, `nondecimal_fractional_numbers` | Fractional radix conversion, decimal ties, exponent changes, subnormal values, precision and receiver checks |
 | Private elements | `private_names_and_receiver_identity` | Class identity, field order, methods, getters, setters, auto-accessors, proxy receivers and private membership |
 | Classes | `class_construction_and_method_receivers` | Lexical names, inheritance, field order, accessors, method receivers, derived constructors and static blocks |
 | Lazy iterator helpers | `lazy_iterator_state_and_close_order` | Callback reentry, nested cleanup, joint iteration, padding, partial groups and symbol keys |
@@ -1504,7 +1510,9 @@ Use `formatToParts` for individual fields. For a date range, use `formatRange` o
 The source of a range part is `startRange`, `endRange` or `shared`.
 The same formatter supplies `Date.prototype.toLocaleString`, `toLocaleDateString` and `toLocaleTimeString`.
 The tests do not cover all combinations of calendar, field width, time zone name and range pattern.
-The formatter does not yet accept Temporal objects.
+The formatter accepts `Temporal.Instant` and the five plain Temporal types when the calendar and field options agree.
+For a `Temporal.ZonedDateTime` value, call its `toLocaleString()` method.
+If you pass that value directly to `Intl.DateTimeFormat.prototype.format`, the method throws a `TypeError`.
 
 Use `new Intl.DisplayNames('fr', {type:'region'}).of('DE')` to get `Allemagne`.
 The other types are `language`, `script`, `currency`, `calendar` and `dateTimeField`.

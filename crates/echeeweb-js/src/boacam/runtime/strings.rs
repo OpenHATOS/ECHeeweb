@@ -2,6 +2,7 @@
 //! operations combine surrogate pairs. Lone code units survive ordinary copies.
 use super::*;
 mod decimal;
+mod radix;
 use builtin::arg;
 use icu_locale_core::LanguageIdentifier;
 
@@ -149,11 +150,13 @@ impl Runtime {
                     return Err(range());
                 }
                 if base != 10. && n.is_finite() && n != 0. {
-                    if n.fract() != 0. {
-                        return Err(Fault::Unsupported("fractional nondecimal conversion"));
-                    }
-                    let integer = V::Number(n).to_big(true)?;
-                    return Ok(V::text(&integer.in_radix(base as u32).to_string()));
+                    let text = if n.fract() == 0. {
+                        V::Number(n).to_big(true)?.in_radix(base as u32).to_string()
+                    } else {
+                        radix::fraction(n, base as u32)?
+                    };
+                    self.charge_text(text.len())?;
+                    return Ok(V::text(&text));
                 }
             }
             return self.text_value(value);

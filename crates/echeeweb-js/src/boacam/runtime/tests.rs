@@ -3827,3 +3827,43 @@ fn shadow_realm_cannot_catch_resource_limits() {
         .unwrap_err();
     assert_eq!(e.kind(), ExceptionKind::Limit);
 }
+
+#[test]
+fn nondecimal_fractional_numbers() {
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        for (input, expected) in [
+            ("(-12.375).toString(16)", "-c.6"),
+            ("(0.1).toString(16)", "0.1999999999999a"),
+            ("(0.1).toString(5)", "0.022222222222222222222223"),
+            ("(0.5).toString(5)", "0.22222222222222222222223"),
+            (
+                "(0.25).toString(3)",
+                "0.02020202020202020202020202020202021",
+            ),
+            ("(0.1).toString(36)", "0.3lllllllllm"),
+            ("new Number(1.125).toString(2.9)", "1.001"),
+            ("(1.9999999999999998).toString(16)", "1.fffffffffffff"),
+            ("(-0).toString(2)", "0"),
+            ("(Infinity).toString(2)", "Infinity"),
+        ] {
+            assert_eq!(
+                realm.evaluate_script(input).unwrap(),
+                ScriptValue::String(expected.into()),
+                "{input}"
+            );
+        }
+        assert_eq!(
+            realm
+                .evaluate_script("Number.MIN_VALUE.toString(2)")
+                .unwrap(),
+            ScriptValue::String(format!("0.{}1", "0".repeat(1073)))
+        );
+        assert_eq!(
+            realm
+                .evaluate_script("Number.MIN_VALUE.toString(16)")
+                .unwrap(),
+            ScriptValue::String(format!("0.{}4", "0".repeat(268)))
+        );
+    }
+}
