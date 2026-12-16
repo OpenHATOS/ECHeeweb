@@ -725,10 +725,27 @@ impl Runtime {
         args: &[V],
         new_target: Option<Key>,
     ) -> Js<V> {
+        self.admit_callback()?;
+        self.invoke_admitted(callee, receiver, args, new_target)
+    }
+
+    pub(super) fn admit_callback(&mut self) -> Js<()> {
         self.tick()?;
         if self.nested >= self.limits.nested_callbacks.min(16) || self.calls >= self.limits.calls {
             return Err(Fault::Limit("nested callbacks"));
         }
+        Ok(())
+    }
+
+    // Only after admit_callback succeeds. Registry cleanup commits the
+    // removal of its record between admission and dispatch.
+    pub(super) fn invoke_admitted(
+        &mut self,
+        callee: V,
+        receiver: V,
+        args: &[V],
+        new_target: Option<Key>,
+    ) -> Js<V> {
         let start = self.temporary.len();
         for v in [&callee, &receiver].into_iter().chain(args) {
             v.trace(&mut |k| self.temporary.push(k))

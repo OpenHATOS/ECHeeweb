@@ -509,6 +509,9 @@ impl Engine for Runtime {
         Run::Ran(result)
     }
     fn checkpoint(&mut self) -> Result<(), Exception> {
+        // The host can pause at CheckpointStart. Charge only execution
+        // time here, without resetting instruction or allocation budgets.
+        self.started = Instant::now();
         self.cleanup_registries().map_err(Fault::exception)
     }
     fn budget_remaining(&self) -> usize {

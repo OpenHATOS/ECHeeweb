@@ -4112,3 +4112,31 @@ fn named_defaults_for_in_initializers_and_eval_hashbangs() {
         }
     }
 }
+
+#[test]
+fn cleanup_waits_for_admission_and_excludes_hook_time() {
+    let mut rt = runtime(true);
+    let setup = "let hits=0,reg=new FinalizationRegistry(v=>{hits+=v;throw 1});reg.register({},2)";
+    assert!(matches!(rt.run(setup, false, &mut || {}), Run::Ran(Ok(_))));
+    let max = rt.limits.nested_callbacks;
+    rt.limits.nested_callbacks = 0;
+    assert!(matches!(rt.checkpoint(),Err(e) if e.kind()==ExceptionKind::Limit));
+    rt.limits.nested_callbacks = max;
+    rt.started -= rt.limits.timeout;
+    rt.checkpoint().unwrap();
+    rt.checkpoint().unwrap();
+    assert_eq!(rt.into_realm().evaluate_script("hits").unwrap(), Number(2.));
+}
+
+#[test]
+fn live_function_keeps_weakly_observed_template_identity() {
+    let mut realm = runtime(true).into_realm();
+    realm
+        .evaluate_script("function run(){return (s=>s)\u{60}abc\u{60}} let weak=new WeakRef(run())")
+        .unwrap();
+    realm.evaluate_script("0").unwrap();
+    assert_eq!(
+        realm.evaluate_script("weak.deref()===run()").unwrap(),
+        Boolean(true)
+    );
+}

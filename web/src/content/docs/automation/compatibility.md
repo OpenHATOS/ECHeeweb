@@ -210,6 +210,8 @@ The module method reports an unsupported operation. It does not execute the sour
 A local Rust test can use `set_debug_hook` to observe script and checkpoint events.
 The checkpoint runs after a return or an exception.
 If the script and the checkpoint each report an error, the caller gets the script error.
+Boacam starts its checkpoint timer after the debug hook returns.
+The script and checkpoint share the instruction and allocation limits.
 The hook does not start a server.
 
 ## Run the browser fixtures

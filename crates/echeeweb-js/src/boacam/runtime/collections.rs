@@ -472,15 +472,22 @@ impl Runtime {
             while let Some(Cell::Object(JsObject {
                 kind: Kind::Registry(r),
                 ..
-            })) = self.heap.get_mut(key)
+            })) = self.heap.get(key)
             {
                 let Some(index) = r.records.iter().position(|rec| rec.target.is_none()) else {
                     break;
                 };
+                if let Err(e) = self.admit_callback() {
+                    result = Err(e);
+                    break;
+                }
+                let Kind::Registry(r) = &mut self.object_mut(key)?.kind else {
+                    return Err(Fault::Internal);
+                };
                 let held = r.records.swap_remove(index).held;
                 let callback = r.callback.clone();
                 self.temporary.push(key);
-                let outcome = self.invoke(callback, V::Undefined, &[held], false);
+                let outcome = self.invoke_admitted(callback, V::Undefined, &[held], None);
                 self.temporary.clear();
                 self.kept.clear();
                 if let Err(e) = outcome {
