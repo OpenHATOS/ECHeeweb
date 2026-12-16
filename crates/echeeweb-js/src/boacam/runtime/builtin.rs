@@ -207,6 +207,17 @@ const METHODS: &[(&str, usize)] = &[
     ("Date.prototype.toTemporalInstant", 0),
     ("Temporal.Instant.fromEpochMilliseconds", 1),
     ("Temporal.Instant.fromEpochNanoseconds", 1),
+    ("Temporal.Duration.from", 1),
+    ("Temporal.Duration.compare", 2),
+    ("Temporal.Duration.prototype.add", 1),
+    ("Temporal.Duration.prototype.subtract", 1),
+    ("Temporal.Duration.prototype.negated", 0),
+    ("Temporal.Duration.prototype.abs", 0),
+    ("Temporal.Duration.prototype.total", 1),
+    ("Temporal.Duration.prototype.toString", 0),
+    ("Temporal.Duration.prototype.toJSON", 0),
+    ("Temporal.Duration.prototype.toLocaleString", 0),
+    ("Temporal.Duration.prototype.valueOf", 0),
     ("Temporal.Duration.prototype.years", 0),
     ("Temporal.Duration.prototype.months", 0),
     ("Temporal.Duration.prototype.weeks", 0),
@@ -282,8 +293,13 @@ const METHODS: &[(&str, usize)] = &[
     ("Temporal.Instant.prototype.epochNanoseconds", 0),
     ("Temporal.Instant.prototype.valueOf", 0),
     ("Temporal.Instant.prototype.equals", 1),
+    ("Temporal.Instant.prototype.add", 1),
+    ("Temporal.Instant.prototype.subtract", 1),
+    ("Temporal.Instant.prototype.since", 1),
+    ("Temporal.Instant.prototype.until", 1),
     ("Temporal.Instant.prototype.round", 1),
     ("Temporal.Instant.prototype.toString", 0),
+    ("Temporal.Instant.prototype.toLocaleString", 0),
     ("Temporal.Instant.prototype.toJSON", 0),
     ("Date.prototype.toISOString", 0),
     ("Date.prototype.toUTCString", 0),
@@ -1025,13 +1041,49 @@ impl Runtime {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
             let getter = (base.starts_with("Temporal.")
-                && base.ends_with(".prototype")
-                && base != "Temporal.Instant.prototype"
-                && name != "toInstant")
-                || matches!(
+                && matches!(
                     name,
-                    "size" | "description" | "disposed" | "epochMilliseconds" | "epochNanoseconds"
-                )
+                    "year"
+                        | "month"
+                        | "day"
+                        | "hour"
+                        | "minute"
+                        | "second"
+                        | "millisecond"
+                        | "microsecond"
+                        | "nanosecond"
+                        | "years"
+                        | "months"
+                        | "weeks"
+                        | "days"
+                        | "hours"
+                        | "minutes"
+                        | "seconds"
+                        | "milliseconds"
+                        | "microseconds"
+                        | "nanoseconds"
+                        | "calendarId"
+                        | "monthCode"
+                        | "era"
+                        | "eraYear"
+                        | "dayOfWeek"
+                        | "dayOfYear"
+                        | "weekOfYear"
+                        | "yearOfWeek"
+                        | "daysInWeek"
+                        | "daysInMonth"
+                        | "daysInYear"
+                        | "monthsInYear"
+                        | "inLeapYear"
+                        | "timeZoneId"
+                        | "offset"
+                        | "offsetNanoseconds"
+                        | "sign"
+                        | "blank"
+                        | "epochMilliseconds"
+                        | "epochNanoseconds"
+                ))
+                || matches!(name, "size" | "description" | "disposed")
                 || id == "Intl.Collator.prototype.compare"
                 || id == "Intl.DateTimeFormat.prototype.format"
                 || id == "Intl.NumberFormat.prototype.format"
@@ -1192,6 +1244,12 @@ impl Runtime {
                 || !CONSTRUCTORS.iter().any(|(name, _, _)| *name == id))
         {
             return Err(Fault::Native(NativeError::Type, "Not a constructor"));
+        }
+        if id == "Temporal.Duration.prototype.toLocaleString" {
+            return self.duration_builtin(id, this, args, new_target);
+        }
+        if id == "Temporal.Instant.prototype.toLocaleString" {
+            return self.datetime_builtin(id, this, args, new_target);
         }
         if id.starts_with("Temporal.") || id == "Date.prototype.toTemporalInstant" {
             return self.temporal_builtin(id, this, args, new_target);

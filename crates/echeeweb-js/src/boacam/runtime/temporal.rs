@@ -4,6 +4,7 @@ use super::*;
 use builtin::arg;
 use temporal_rs::{
     Instant, TimeZone,
+    options::DifferenceSettings,
     options::{RoundingIncrement, RoundingMode, RoundingOptions, ToStringRoundingOptions, Unit},
     parsers::Precision,
 };
@@ -86,6 +87,36 @@ impl Runtime {
                     return Err(range());
                 }
                 Instant::from_epoch_milliseconds(ms as i64).map_err(|_| range())?
+            }
+            "Temporal.Instant.prototype.add" | "Temporal.Instant.prototype.subtract" => {
+                let ObjectKind::Instant(value) = self.object(this.key()?)?.kind else {
+                    return Err(incompatible());
+                };
+                let duration = self.duration_argument(first)?;
+                if id.ends_with("add") {
+                    value.add(&duration)
+                } else {
+                    value.subtract(&duration)
+                }
+                .map_err(|_| range())?
+            }
+            "Temporal.Instant.prototype.since" | "Temporal.Instant.prototype.until" => {
+                let ObjectKind::Instant(value) = self.object(this.key()?)?.kind else {
+                    return Err(incompatible());
+                };
+                let other = self.instant_argument(first)?;
+                let options = self.temporal_difference_options(arg(args, 1))?;
+                let duration = if id.ends_with("since") {
+                    value.since(&other, options)
+                } else {
+                    value.until(&other, options)
+                }
+                .map_err(|_| range())?;
+                return self.temporal_object(
+                    "Temporal.Duration",
+                    None,
+                    ObjectKind::Duration(Rc::new(duration)),
+                );
             }
             "Temporal.Instant.prototype.round" => {
                 let ObjectKind::Instant(value) = self.object(this.key()?)?.kind else {
@@ -173,6 +204,38 @@ impl Runtime {
             .map(Some)
             .map_err(|_| range())
     }
+    fn temporal_difference_options(&mut self, input: V) -> Js<DifferenceSettings> {
+        let mut options = DifferenceSettings::default();
+        if input == V::Undefined {
+            return Ok(options);
+        }
+        let k = input.key()?;
+        let largest = self.get(k, "largestUnit")?;
+        if largest != V::Undefined {
+            options.largest_unit = Some(
+                self.text_value(largest)?
+                    .display()
+                    .parse()
+                    .map_err(|_| range())?,
+            );
+        }
+        let step = self.get(k, "roundingIncrement")?;
+        if step != V::Undefined {
+            let number = self.primitive(step, "number")?.number()?;
+            options.increment = Some(RoundingIncrement::try_from(number).map_err(|_| range())?);
+        }
+        options.rounding_mode = self.instant_mode(k)?;
+        let smallest = self.get(k, "smallestUnit")?;
+        if smallest != V::Undefined {
+            options.smallest_unit = Some(
+                self.text_value(smallest)?
+                    .display()
+                    .parse()
+                    .map_err(|_| range())?,
+            );
+        }
+        Ok(options)
+    }
     fn instant_rounding(&mut self, input: V) -> Js<RoundingOptions> {
         let mut options = RoundingOptions::default();
         let unit = if matches!(input, V::String(_)) {
@@ -198,12 +261,9 @@ impl Runtime {
         );
         Ok(options)
     }
-    fn instant_string(&mut self, value: Instant, options: V) -> Js<V> {
+    fn temporal_string_options(&mut self, options: Option<Key>) -> Js<ToStringRoundingOptions> {
         let mut settings = ToStringRoundingOptions::default();
-        let mut zone = None;
-        let provider = zone::provider();
-        if options != V::Undefined {
-            let k = options.key()?;
+        if let Some(k) = options {
             settings.precision = match self.get(k, "fractionalSecondDigits")? {
                 V::Undefined => Precision::Auto,
                 V::Number(n) if (0.0..10.0).contains(&n) => Precision::Digit(n as u8),
@@ -220,6 +280,19 @@ impl Runtime {
                         .map_err(|_| range())?,
                 );
             }
+        }
+        Ok(settings)
+    }
+    fn instant_string(&mut self, value: Instant, options: V) -> Js<V> {
+        let provider = zone::provider();
+        let key = if options == V::Undefined {
+            None
+        } else {
+            Some(options.key()?)
+        };
+        let settings = self.temporal_string_options(key)?;
+        let mut zone = None;
+        if let Some(k) = key {
             let tz = self.get(k, "timeZone")?;
             if tz != V::Undefined {
                 zone = Some(self.temporal_zone(tz)?);

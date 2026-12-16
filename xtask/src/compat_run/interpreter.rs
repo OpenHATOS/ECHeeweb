@@ -2942,36 +2942,13 @@ fn boacam_instant() -> Result<(), String> {
             "test/built-ins/Temporal/Instant",
         ],
     )?;
-    let mut cases = Vec::new();
-    for path in names
+    let cases: Vec<_> = names
         .split_terminator('\0')
         .filter_map(|p| p.strip_prefix("test/built-ins/"))
         .filter(|p| p.ends_with(".js"))
-    {
-        let (dir, _) = path.rsplit_once('/').unwrap();
-        if matches!(
-            dir,
-            "Temporal/Instant"
-                | "Temporal/Instant/prototype"
-                | "Temporal/Instant/compare"
-                | "Temporal/Instant/from"
-                | "Temporal/Instant/fromEpochMilliseconds"
-                | "Temporal/Instant/fromEpochNanoseconds"
-                | "Temporal/Instant/prototype/epochMilliseconds"
-                | "Temporal/Instant/prototype/epochNanoseconds"
-                | "Temporal/Instant/prototype/equals"
-                | "Temporal/Instant/prototype/valueOf"
-                | "Temporal/Instant/prototype/round"
-                | "Temporal/Instant/prototype/toString"
-                | "Temporal/Instant/prototype/toJSON"
-                | "Temporal/Instant/prototype/toStringTag"
-                | "Temporal/Instant/prototype/toZonedDateTimeISO"
-        ) {
-            cases.push(path);
-        }
-    }
-    assert_eq!(cases.len(), 264);
-    run_suite("built-ins", &cases, "BOACAM_INSTANT_REPORT", 1056)
+        .collect();
+    assert_eq!(cases.len(), 467);
+    run_suite("built-ins", &cases, "BOACAM_INSTANT_REPORT", 1868)
 }
 
 #[test]
@@ -3166,6 +3143,10 @@ fn boacam_locale_methods() -> Result<(), String> {
         "DateTimeFormat/prototype/formatRangeToParts/en-US.js",
         "DateTimeFormat/prototype/formatRangeToParts/fractionalSecondDigits.js",
         "DurationFormat/constructor-options-order.js",
+        "DurationFormat/prototype/format/taint-temporal-duration-prototype.js",
+        "DurationFormat/prototype/format/temporal-duration-object-arg.js",
+        "DurationFormat/prototype/formatToParts/taint-temporal-duration-prototype.js",
+        "DurationFormat/prototype/formatToParts/temporal-duration-object-arg.js",
         "DurationFormat/prototype/formatToParts/formatToParts-style-default-en.js",
         "DurationFormat/prototype/formatToParts/formatToParts-style-digital-en.js",
         "DurationFormat/prototype/formatToParts/formatToParts-style-long-en.js",
@@ -3215,7 +3196,7 @@ fn boacam_locale_methods() -> Result<(), String> {
         "supportedLocalesOf-throws-if-element-not-string-or-object.js",
         "supportedLocalesOf-unicode-extensions-ignored.js",
     ];
-    run_suite("intl402", cases, "BOACAM_LOCALE_METHOD_REPORT", 272)
+    run_suite("intl402", cases, "BOACAM_LOCALE_METHOD_REPORT", 288)
 }
 
 #[test]

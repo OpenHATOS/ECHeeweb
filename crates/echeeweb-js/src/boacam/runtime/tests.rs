@@ -3400,6 +3400,8 @@ fn temporal_instants_and_calendar_fields() {
             "let v=new Date(-1).toTemporalInstant();v.epochNanoseconds===-1000000n&&v.toString()==='1969-12-31T23:59:59.999Z'",
             "let d=new Temporal.PlainDateTime(2024,2,29,13);d.monthCode==='M02'&&d.daysInMonth===29&&d.inLeapYear&&d.hour===13",
             "let t=new Temporal.PlainTime(23,59,58,999,998,997);t.minute===59&&t.nanosecond===997",
+            "let i=new Temporal.Instant(0n);let d=i.until(i.add({seconds:1,milliseconds:500}));d.toString()==='PT1.5S'&&d.total('milliseconds')===1500",
+            "let d=Temporal.Duration.from({minutes:3});let f=new Intl.DurationFormat('en');let s=d.toLocaleString('en');Object.defineProperty(d,'minutes',{get(){throw 1}});s===f.format(d)&&s===f.format({minutes:3})",
             "let d=new Temporal.Duration(0,0,0,0,0,-1);d.sign===-1&&!d.blank&&d.minutes===-1",
             "let i=Temporal.Instant.from('2024-03-10T07:00Z');let d=i.toZonedDateTimeISO('America/New_York');d.hour===3&&d.offset==='-04:00'&&d.toInstant().equals(i)",
             "let i=Temporal.Instant.fromEpochNanoseconds(-1n);i.epochMilliseconds===-1&&i.round('second').epochNanoseconds===0n",

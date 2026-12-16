@@ -64,6 +64,17 @@ impl Runtime {
         args: &[V],
         new: Option<Key>,
     ) -> Js<V> {
+        if id == "Temporal.Instant.prototype.toLocaleString" {
+            let ObjectKind::Instant(instant) = self.object(this.key()?)?.kind else {
+                return Err(incompatible_date());
+            };
+            let state = self.date_options(args, Mode::Both)?;
+            return self.date_output(
+                state.render(instant.epoch_milliseconds(), None)?,
+                false,
+                false,
+            );
+        }
         if id.starts_with("Date.prototype.") {
             let ObjectKind::Date(n) = self.object(this.key()?)?.kind else {
                 return Err(incompatible_date());

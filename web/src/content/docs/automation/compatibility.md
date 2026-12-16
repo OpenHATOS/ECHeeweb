@@ -664,9 +664,9 @@ The `date.tsv` report covers 607 of 610 scripts for `Date` in 2,428 checks.
 The local time zone in Boacam is UTC.
 Three scripts test the constructor with a prototype from another realm.
 
-The `instant.tsv` report covers 264 of 467 scripts for `Temporal.Instant` in 1,056 checks.
+The `instant.tsv` report covers all 467 scripts under `test/built-ins/Temporal/Instant` in 1,868 checks.
 It tests constructors, epoch values, comparisons, rounding, ISO text, JSON and conversion to a zoned date and time.
-The other 203 scripts cover `add`, `subtract`, `since`, `until` and `toLocaleString`.
+It also checks `add`, `subtract`, `since`, `until` and `toLocaleString`. The separate `intl402` tests have their own reports.
 
 The `utility.tsv` report covers 917 of 957 scripts in 3,642 checks.
 It includes all 327 scripts for `Math` and all 153 for `Reflect`.
@@ -801,10 +801,10 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The locales job saves `intl.tsv`, `number.tsv` and `locale-method.tsv` for 30 days.
-The three reports cover 1,275 different scripts under `test/intl402`.
-Of the other 2,146 scripts, 2,135 need Temporal and 11 need another realm.
+The three reports cover 1,279 different scripts under `test/intl402`.
+Of the other 2,142 scripts, 2,131 need Temporal and 11 need another realm.
 
-The `locale-method.tsv` report adds 272 checks for 68 scripts.
+The `locale-method.tsv` report adds 288 checks for 72 scripts.
 It covers all 22 scripts at the top level and locale methods on arrays, typed arrays, strings, numbers and BigInts.
 It also checks locale identifiers, the order of option reads, date ranges and duration parts.
 Three scripts use `getLocaleSupportInfo` to test 640 combinations of languages, scripts and regions per constructor.
@@ -829,7 +829,7 @@ The suite includes all 25 `Intl.supportedValuesOf` scripts.
 The currency name script checks all 17,576 three-letter codes. Its limits are 18 million instructions, 524,288 entries and 180 seconds.
 The suite includes 56 of 57 `Intl.DisplayNames` scripts. The other script needs a second realm.
 The Rust tests check invalid receivers directly.
-It includes 100 of 110 `Intl.DurationFormat` scripts. The locale method report adds six scripts. Four need `Temporal.Duration`.
+It includes 100 of 110 `Intl.DurationFormat` scripts. The locale method report adds the other ten scripts.
 Rust tests also check positive duration parts, the length property and option order.
 The suite includes 80 of 81 `Intl.ListFormat` scripts and 79 of 80 `Intl.RelativeTimeFormat` scripts.
 For each formatter, one script requires another realm.
@@ -1003,7 +1003,11 @@ The result has hour 3 and offset `-04:00`.
 The interpreter uses the same IANA data as `Intl`.
 It uses [temporal_rs 0.2.6](https://docs.rs/temporal_rs/0.2.6/temporal_rs/) for calendar arithmetic with default features off.
 Boacam supplies the JavaScript objects, type conversions and time zone provider.
-Support for `Temporal.Duration`, `PlainTime`, `PlainDateTime` and `ZonedDateTime` currently covers constructors and selected fields.
+Use `instant.add({seconds: 1})` to get an instant one second later.
+The methods `since` and `until` return a `Temporal.Duration`.
+For example, `new Temporal.Instant(0n).until(new Temporal.Instant(1500000000n)).toString()` returns `PT1.5S`.
+Duration fields use JavaScript number precision. The formatter reads these fields directly from a duration object.
+The other Temporal types have partial support. The interpreter does not yet support all calendar operations.
 
 #### Iterator methods and patterns
 

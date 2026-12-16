@@ -175,6 +175,17 @@ impl Runtime {
         args: &[V],
         new: Option<Key>,
     ) -> Js<V> {
+        if id == "Temporal.Duration.prototype.toLocaleString" {
+            if !matches!(self.object(this.key()?)?.kind, ObjectKind::Duration(_)) {
+                return Err(incompatible());
+            }
+            let state = self.duration_options(args)?;
+            let parts = state.parts(self.duration_fields(this)?)?;
+            self.charge_text(parts.iter().map(|(_, s, _)| s.encode_utf16().count()).sum())?;
+            return Ok(V::text(
+                &parts.into_iter().map(|(_, s, _)| s).collect::<String>(),
+            ));
+        }
         if id == "Intl.DurationFormat" {
             let target = new.ok_or_else(incompatible)?;
             let proto = match self.get(target, "prototype")? {

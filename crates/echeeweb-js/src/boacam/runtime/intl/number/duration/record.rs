@@ -39,6 +39,22 @@ impl Runtime {
         let V::Object(key) = value else {
             return Err(incompatible());
         };
+        // Branded durations expose internal slots even when their
+        // prototype getters have been replaced.
+        if let ObjectKind::Duration(v) = &self.object(key)?.kind {
+            return Ok([
+                v.years().into(),
+                v.months().into(),
+                v.weeks().into(),
+                v.days().into(),
+                v.hours().into(),
+                v.minutes().into(),
+                v.seconds().into(),
+                v.milliseconds().into(),
+                v.microseconds(),
+                v.nanoseconds(),
+            ]);
+        }
         let mut values = [0; 10];
         let mut found = false;
         // ECMA-402 reads the fields in alphabetical order, not display order.

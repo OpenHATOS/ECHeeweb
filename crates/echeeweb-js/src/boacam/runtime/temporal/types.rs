@@ -1,5 +1,6 @@
 //! Constructors and branded accessors for Temporal values.
 use super::*;
+use temporal_rs::options::RelativeTo;
 use temporal_rs::{Calendar, Duration, PlainDateTime, PlainTime, ZonedDateTime};
 
 fn wrong_type() -> Fault {
@@ -13,7 +14,68 @@ fn calendar(input: V) -> Js<Calendar> {
     }
 }
 
+fn duration(numbers: [i128; 10]) -> Js<Duration> {
+    let [y, m, w, d, h, min, s, ms, us, ns] = numbers;
+    let narrow = |n| i64::try_from(n).map_err(|_| range());
+    let value = Duration::new(
+        narrow(y)?,
+        narrow(m)?,
+        narrow(w)?,
+        narrow(d)?,
+        narrow(h)?,
+        narrow(min)?,
+        narrow(s)?,
+        narrow(ms)?,
+        us,
+        ns,
+    )
+    .map_err(|_| range())?;
+    Ok(value)
+}
+
 impl Runtime {
+    pub(super) fn duration_argument(&mut self, input: V) -> Js<Duration> {
+        let key = match input {
+            V::String(_) => {
+                return Duration::from_utf8(input.display().as_bytes()).map_err(|_| range());
+            }
+            V::Object(k) => k,
+            _ => return Err(wrong_type()),
+        };
+        if let ObjectKind::Duration(v) = &self.object(key)?.kind {
+            return Ok(**v);
+        }
+        let mut values = [0; 10];
+        let mut any = false;
+        // Property reads and number conversions are interleaved in name order.
+        for (name, i) in [
+            ("days", 3),
+            ("hours", 4),
+            ("microseconds", 8),
+            ("milliseconds", 7),
+            ("minutes", 5),
+            ("months", 1),
+            ("nanoseconds", 9),
+            ("seconds", 6),
+            ("weeks", 2),
+            ("years", 0),
+        ] {
+            let field = self.get(key, name)?;
+            if field != V::Undefined {
+                let n = self.primitive(field, "number")?.number()?;
+                if n.fract() != 0. {
+                    return Err(range());
+                }
+                values[i] = n as i128;
+                any = true;
+            }
+        }
+        if !any {
+            return Err(wrong_type());
+        }
+        duration(values)
+    }
+
     pub(super) fn temporal_zone(&self, v: V) -> Js<TimeZone> {
         match v {
             V::Object(k) => match &self.object(k)?.kind {
@@ -49,7 +111,41 @@ impl Runtime {
         args: &[V],
         target: Option<Key>,
     ) -> Js<V> {
+        if matches!(id, "Temporal.Duration.from" | "Temporal.Duration.compare") {
+            let value = self.duration_argument(arg(args, 0))?;
+            if id.ends_with("compare") {
+                let other = self.duration_argument(arg(args, 1))?;
+                let relative = self.duration_relative(arg(args, 2))?;
+                let order = value
+                    .compare_with_provider(&other, relative, &zone::provider())
+                    .map_err(|_| range())?;
+                return Ok(V::Number(order as i8 as f64));
+            }
+            return self.temporal_object(
+                "Temporal.Duration",
+                None,
+                ObjectKind::Duration(Rc::new(value)),
+            );
+        }
         if let Some((class, field)) = id.split_once(".prototype.") {
+            if class == "Temporal.Duration"
+                && matches!(
+                    field,
+                    "add"
+                        | "subtract"
+                        | "abs"
+                        | "negated"
+                        | "total"
+                        | "toString"
+                        | "toJSON"
+                        | "valueOf"
+                )
+            {
+                let ObjectKind::Duration(v) = &self.object(this.key()?)?.kind else {
+                    return Err(wrong_type());
+                };
+                return self.duration_method(**v, field, arg(args, 0));
+            }
             return self.temporal_field(class, field, this.key()?);
         }
         if target.is_none() {
@@ -67,21 +163,7 @@ impl Runtime {
                         *slot = n as i128;
                     }
                 }
-                let [y, m, w, d, h, min, s, ms, us, ns] = numbers;
-                let narrow = |n| i64::try_from(n).map_err(|_| range());
-                let value = Duration::new(
-                    narrow(y)?,
-                    narrow(m)?,
-                    narrow(w)?,
-                    narrow(d)?,
-                    narrow(h)?,
-                    narrow(min)?,
-                    narrow(s)?,
-                    narrow(ms)?,
-                    us,
-                    ns,
-                )
-                .map_err(|_| range())?;
+                let value = duration(numbers)?;
                 ObjectKind::Duration(Rc::new(value))
             }
             "Temporal.ZonedDateTime" => {
@@ -245,5 +327,78 @@ impl Runtime {
             _ => return Err(wrong_type()),
         };
         Ok(V::Number(n))
+    }
+}
+
+impl Runtime {
+    fn duration_relative(&mut self, options: V) -> Js<Option<RelativeTo>> {
+        if options == V::Undefined {
+            return Ok(None);
+        }
+        let relative = self.get(options.key()?, "relativeTo")?;
+        match relative {
+            V::Undefined => Ok(None),
+            V::String(_) => {
+                RelativeTo::try_from_str_with_provider(&relative.display(), &zone::provider())
+                    .map(Some)
+                    .map_err(|_| range())
+            }
+            V::Object(k) => match &self.object(k)?.kind {
+                ObjectKind::ZonedDateTime(z) => Ok(Some(RelativeTo::ZonedDateTime((**z).clone()))),
+                ObjectKind::PlainDateTime(t) => Ok(Some(RelativeTo::PlainDate(t.to_plain_date()))),
+                _ => Err(wrong_type()),
+            },
+            _ => Err(wrong_type()),
+        }
+    }
+    fn duration_method(&mut self, value: Duration, field: &str, input: V) -> Js<V> {
+        let next = match field {
+            "abs" => value.abs(),
+            "negated" => value.negated(),
+            "add" => value
+                .add(&self.duration_argument(input)?)
+                .map_err(|_| range())?,
+            "subtract" => value
+                .subtract(&self.duration_argument(input)?)
+                .map_err(|_| range())?,
+            "valueOf" => return Err(wrong_type()),
+            "total" => {
+                let (unit, relative) = if matches!(input, V::String(_)) {
+                    (input, None)
+                } else {
+                    let relative = self.duration_relative(input.clone())?;
+                    (self.get(input.key()?, "unit")?, relative)
+                };
+                let unit = self
+                    .text_value(unit)?
+                    .display()
+                    .parse()
+                    .map_err(|_| range())?;
+                if unit == Unit::Auto {
+                    return Err(range());
+                }
+                let total = value
+                    .total_with_provider(unit, relative, &zone::provider())
+                    .map_err(|_| range())?;
+                return Ok(V::Number(total.as_inner()));
+            }
+            "toJSON" | "toString" => {
+                let options = if field == "toJSON" || input == V::Undefined {
+                    None
+                } else {
+                    Some(input.key()?)
+                };
+                let settings = self.temporal_string_options(options)?;
+                let text = value.as_temporal_string(settings).map_err(|_| range())?;
+                self.charge_text(text.len())?;
+                return Ok(V::text(&text));
+            }
+            _ => return Err(Fault::Internal),
+        };
+        self.temporal_object(
+            "Temporal.Duration",
+            None,
+            ObjectKind::Duration(Rc::new(next)),
+        )
     }
 }
