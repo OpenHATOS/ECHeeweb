@@ -321,11 +321,12 @@ impl Runtime {
         name: &str,
         callback: impl FnMut(&mut Callback<'_>) -> Response + 'static,
     ) -> Result<(), Exception> {
+        let field = V::text(name).property_key().map_err(Fault::exception)?;
         if self
             .object(self.global)
             .map_err(Fault::exception)?
             .fields()
-            .contains_key(name)
+            .contains_key(field.as_str())
         {
             return Err(Exception::new(ExceptionKind::Engine, "Duplicate host name"));
         }
@@ -346,8 +347,12 @@ impl Runtime {
                 ),
             ))
             .map_err(Fault::exception)?;
-        self.define_own(self.global, name.into(), Property::fixed(V::Object(key)))
-            .map_err(Fault::exception)?;
+        // Registration precedes script execution on the ordinary global.
+        // Count the original UTF-16 units, excluding internal key escapes.
+        self.charge_slot(name).map_err(Fault::exception)?;
+        self.object_mut(self.global)
+            .map_err(Fault::exception)?
+            .insert(field.into(), Property::fixed(V::Object(key)));
         self.natives.push(Box::new(callback));
         self.publish();
         Ok(())

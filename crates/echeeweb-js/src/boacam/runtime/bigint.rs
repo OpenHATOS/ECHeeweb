@@ -167,7 +167,7 @@ pub(super) fn binary(op: &str, a: &V, b: &V) -> Js<V> {
                 zero
             } else if !left {
                 a >> shift.min(MAX_BITS + 1)
-            } else if shift > MAX_BITS - bits(a) {
+            } else if shift > MAX_BITS.checked_sub(bits(a)).ok_or_else(limit)? {
                 return Err(limit());
             } else {
                 a << shift
@@ -175,6 +175,10 @@ pub(super) fn binary(op: &str, a: &V, b: &V) -> Js<V> {
         }
         _ => return Err(Fault::Native(NativeError::Type, "Invalid BigInt operator")),
     };
+    checked(result)
+}
+
+pub(super) fn checked(result: IBig) -> Js<V> {
     if bits(&result) > MAX_BITS {
         return Err(limit());
     }

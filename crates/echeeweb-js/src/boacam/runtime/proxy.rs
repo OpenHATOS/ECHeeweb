@@ -436,9 +436,7 @@ impl Runtime {
             let result = rt.invoke(f, h, &[V::Object(t)], false)?.key()?;
             let mut names = Vec::new();
             let mut seen = std::collections::HashSet::new();
-            for item in rt.list(result)? {
-                require(matches!(item, V::String(_) | V::Symbol(_)))?;
-                item.trace(&mut |k| rt.temporary.push(k));
+            for item in rt.list(result, true)? {
                 let name: Rc<str> = item.property_key()?.into();
                 require(seen.insert(name.clone()))?;
                 names.push(name);

@@ -1715,7 +1715,7 @@ impl Runtime {
                 let values = if list.nullish() && id == "Function.prototype.apply" {
                     vec![]
                 } else {
-                    self.list(list.key()?)?
+                    self.list(list.key()?, false)?
                 };
                 self.invoke_target(callee, receiver, &values, new_target)
             }
@@ -1725,14 +1725,17 @@ impl Runtime {
             _ => Err(Fault::Unsupported("built-in function")),
         }
     }
-    pub(super) fn list(&mut self, k: Key) -> Js<Vec<V>> {
-        let n = self.get(k, "length")?.number()? as usize;
+    pub(super) fn list(&mut self, k: Key, keys_only: bool) -> Js<Vec<V>> {
+        let n = self.array_like_length(k)?;
         if n > self.limits.operands {
             return Err(Fault::Limit("argument list"));
         }
         (0..n)
             .map(|i| {
                 let v = self.get(k, &i.to_string())?;
+                if keys_only && !matches!(v, V::String(_) | V::Symbol(_)) {
+                    return Err(Fault::Native(NativeError::Type, "Invalid property key"));
+                }
                 v.trace(&mut |key| self.temporary.push(key));
                 Ok(v)
             })

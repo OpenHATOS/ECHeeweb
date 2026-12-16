@@ -222,7 +222,7 @@ impl V {
         if let Self::Big(n) = self {
             match op {
                 "-" => return Ok(V::big(-&**n)),
-                "~" => return Ok(V::big(!&**n)),
+                "~" => return bigint::checked(!&**n),
                 _ => {}
             }
         }

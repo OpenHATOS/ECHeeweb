@@ -3918,3 +3918,57 @@ fn array_from_close_propagates_limits() {
     let e=r.evaluate_script("let it={[Symbol.iterator](){return this}, next(){return {value:1}},return(){while(true){}}}; try {Array.from(it,()=>{throw 1})} catch(e){42}").unwrap_err();
     assert_eq!(e.kind(), ExceptionKind::Limit);
 }
+
+#[test]
+fn bigint_complement_obeys_magnitude_limit() {
+    for source in [
+        "let high=1n<<262143n; ~(high | (high-1n))",
+        "let high=1n<<262143n; (~(high | (high-1n))) << 1n",
+        "1n << 262144n",
+    ] {
+        assert_eq!(
+            runtime(false)
+                .into_realm()
+                .evaluate_script(source)
+                .unwrap_err()
+                .kind(),
+            ExceptionKind::Limit
+        );
+    }
+}
+
+#[test]
+fn array_like_conversion_and_proxy_key_order() {
+    for stress in [false, true] {
+        for source in [
+            "Reflect.apply(x=>x,null,{length:{valueOf(){return 1}},0:42})===42",
+            "let hit=false;let trap={0:1,get 1(){hit=true},length:2};try{Reflect.ownKeys(new Proxy({},{ownKeys(){return trap}}))}catch(e){!hit&&e instanceof TypeError}",
+            "let hit=false;let trap={0:'x',1:'x',get 2(){hit=true;return 'y'},length:{valueOf(){return 3}}};try{Reflect.ownKeys(new Proxy({},{ownKeys(){return trap}}))}catch(e){hit&&e instanceof TypeError}",
+        ] {
+            assert_eq!(
+                runtime(stress)
+                    .into_realm()
+                    .evaluate_script(source)
+                    .unwrap(),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn registered_host_names_preserve_nul() {
+    let mut rt = runtime(true);
+    let before = rt.stats.text_units;
+    rt.register("a\0b", |_| Response::Primitive(Number(42.)))
+        .unwrap();
+    assert_eq!(rt.stats.text_units - before, 3);
+    assert!(rt.register("a\0b", |_| Response::Argument(0)).is_err());
+    assert_eq!(
+        rt.into_realm()
+            .evaluate_script(r#"globalThis["a\0b"]()"#)
+            .unwrap(),
+        Number(42.)
+    );
+}
