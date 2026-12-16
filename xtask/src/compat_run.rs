@@ -153,6 +153,7 @@ fn now() -> Result<String, String> {
 }
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
+        .arg("--no-replace-objects")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -184,6 +185,7 @@ fn tracked_input(repo: &Path, relative: &Path) -> Result<Vec<u8>, String> {
             .replace('\\', "/")
     );
     let blob = Command::new("git")
+        .arg("--no-replace-objects")
         .arg("-C")
         .arg(repo)
         .args(["show", &spec])
@@ -1699,6 +1701,23 @@ mod tests {
             );
         }
         let revision = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        // Replacement refs in a local checkout must not affect pinned reads.
+        let sta = git(&repo, &["rev-parse", "HEAD:harness/sta.js"]).unwrap();
+        let replacement = git(&repo, &["rev-parse", "HEAD:harness/assert.js"]).unwrap();
+        git(&repo, &["replace", &sta, &replacement]).unwrap();
+        assert_eq!(
+            interpreter::pinned_input(&repo, &revision, "harness/sta.js").unwrap(),
+            "// sta fixture\n"
+        );
+        assert_eq!(
+            git(&repo, &["show", "HEAD:harness/sta.js"]).unwrap(),
+            "// sta fixture"
+        );
+        assert_eq!(
+            tracked_input(&repo, Path::new("harness/sta.js")).unwrap(),
+            b"// sta fixture\n"
+        );
+        git(&repo, &["replace", "-d", &sta]).unwrap();
         let shell = root.join("fake-shell");
         fs::write(&shell, r##"#!/bin/sh
 if [ "$1" = --version ]; then echo 'compat-boa-shell 0.1.0'; exit; fi

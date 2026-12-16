@@ -585,7 +585,7 @@ They also check callbacks, cancellation, resource limits and the lifetime of han
 The baseline workflow saves a separate `interpreter.tsv` file.
 The interpreter suites check the Test262 revision before they create a report.
 They read the harness and test scripts from Git blobs at that revision.
-Local edits and Git line ending conversion have no effect on these inputs.
+Local edits, Git replacement refs and line ending conversion have no effect on these inputs.
 The list in `xtask/src/compat_run/interpreter.rs` selects 202 scripts.
 The list includes 105 scripts for the arguments object and two tests of parameter scope.
 It includes all 43 mapped and five unmapped cases in the two Test262 subdirectories under `language/arguments-object`.
@@ -613,7 +613,9 @@ It checks the Test262 revision in each report and the required strictness and co
 The date-time report uses the separate revision in the locale instructions.
 The reports do not identify the engine commit. Do not combine artifacts from different builds for a release decision.
 
-Use `coverage.tsv` to compare runtime checks, parse-only checks and missing scripts by directory.
+Use `coverage.tsv` to compare default runtime checks, parse-only checks, proposal-only checks and missing scripts by directory.
+The audit counts a script under `proposal_only` if every complete report for it requires a proposal.
+A complete default run takes precedence over a proposal run.
 Each script counts once, even if several reports include it.
 The audit excludes direct Rust tests of Unicode tables and `_FIXTURE.js` files that supply input modules for other tests.
 Use `missing.txt` for the list of scripts without a report.
@@ -1035,7 +1037,7 @@ The locales job saves `intl.tsv`, `number.tsv` and `locale-method.tsv` for 30 da
 The three reports cover 1,279 different scripts under `test/intl402`.
 The temporal job adds 15 locale scripts for `PlainTime` and `Now`.
 Two jobs check 2,116 more scripts in both strictness modes with normal and stress collection.
-The `realms-intl.tsv` report adds 11 scripts. Together, the reports cover all 3,421 locale scripts.
+The `realms-intl.tsv` report adds 11 scripts. Together, the reports cover 3,417 default scripts and four proposal-only scripts.
 
 | Job | Report | Scripts | Scope |
 | --- | --- | ---: | --- |
@@ -1218,6 +1220,8 @@ The interpreter supports class declarations, class expressions, public fields, m
 Use `extends` to inherit from another class. A derived constructor can use `this` after `super()` returns.
 An arrow function in the constructor shares this binding.
 The interpreter evaluates computed keys once per class. It creates instance fields for each new object.
+For a computed assignment such as `obj[key] += 1`, the interpreter converts the key once and reuses it for the write.
+The [reference comparison](https://github.com/OpenHATOS/ECHeeweb/issues/96#issuecomment-7784001797) records differences between Chrome and SpiderMonkey.
 For example, `class Counter extends Iterator { n = 0; next() { return { value: this.n++ }; } }` defines an infinite iterator.
 The expression `new Counter().take(3).toArray()` returns `[0, 1, 2]`.
 
@@ -1509,6 +1513,7 @@ Use `Intl.supportedValuesOf('numberingSystem')` to list the 78 decimal digit set
 The other keys are `calendar`, `collation`, `currency`, `timeZone` and `unit`. Each call returns a new sorted array.
 The lists use 16 calendar identifiers, ten collations, 306 default locale currency codes and 45 simple units.
 The 450 primary time zone names include IANA zones, country links from `zone.tab` and `UTC`.
+Temporal and Intl use the same IANA names and transition data. The `temporal_accepts_every_advertised_zone` test checks all 450 identifiers.
 `DateTimeFormat.resolvedOptions()` returns the [primary identifier](https://tc39.es/ecma402/#sec-createdatetimeformat).
 For example, `Asia/Calcutta` resolves to `Asia/Kolkata`. Temporal preserves the supplied link.
 The runner enables link preservation for DateTimeFormat scripts tagged `canonical-tz`.

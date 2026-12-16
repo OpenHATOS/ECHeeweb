@@ -21,7 +21,7 @@ REPORTS = {
 
 def inventory(repo):
     def git(*args):
-        return subprocess.check_output(["git", "-C", repo, *args], text=True).splitlines()
+        return subprocess.check_output(["git", "--no-replace-objects", "-C", repo, *args], text=True).splitlines()
 
     roots = ["test/" + name for name in REPORTS]
     paths = {p.removeprefix("test/") for p in git("ls-tree", "-r", "--name-only", BASE, *roots)
@@ -48,6 +48,7 @@ def variants(flags):
 def check_report(file, suite, expected):
     pin = DATETIME if file.stem == "datetime-intl" else BASE
     seen = defaultdict(set)
+    profiles = {}
     with file.open(encoding="utf-8") as report:
         if report.readline().rstrip() != "revision\t" + pin:
             raise ValueError(f"{file}: incorrect Test262 revision")
@@ -63,24 +64,31 @@ def check_report(file, suite, expected):
                 d.startswith("steps=") and d[6:].isdecimal() for d in details
             ):
                 raise ValueError(f"{file}:{line}: missing execution statistics")
+            markers = [d for d in details if d.startswith("proposal=")]
+            if len(markers) > 1 or markers == ["proposal="]:
+                raise ValueError(f"{file}:{line}: invalid proposal for {path}")
+            profile = markers[0] if markers else "default"
+            if profiles.setdefault(path, profile) != profile:
+                raise ValueError(f"{file}:{line}: inconsistent profiles for {path}")
             seen[path].add(key)
     if not seen:
         raise ValueError(f"{file}: empty report")
     for path, checks in seen.items():
         if checks != expected[path]:
             raise ValueError(f"{file}: missing variants for {path}")
-    return set(seen)
+    return profiles
 
 
 def audit(repo, reports, output):
     expected = inventory(repo)
-    covered = set()
+    covered = defaultdict(set)
     for suite, names in REPORTS.items():
         for name in names:
             files = list(reports.rglob(name + ".tsv"))
             if len(files) != 1:
                 raise ValueError(f"Expected one {name}.tsv, found {len(files)}")
-            covered.update(check_report(files[0], suite, expected))
+            for path, profile in check_report(files[0], suite, expected).items():
+                covered[path].add(profile)
     counts = defaultdict(Counter)
     missing = []
     for path, checks in sorted(expected.items()):
@@ -91,13 +99,15 @@ def audit(repo, reports, output):
         if path not in covered:
             missing.append(path)
             kind = "missing"
+        elif "default" not in covered[path]:
+            kind = "proposal"
         counts[suite, group][kind] += 1
     output.mkdir(parents=True, exist_ok=True)
     (output / "missing.txt").write_text("".join(p + "\n" for p in missing))
     with (output / "coverage.tsv").open("w") as table:
-        print("suite", "group", "runtime", "parse_only", "missing", "total", sep="\t", file=table)
+        print("suite", "group", "runtime", "parse_only", "proposal_only", "missing", "total", sep="\t", file=table)
         for (suite, group), count in sorted(counts.items()):
-            print(suite, group, count["runtime"], count["parse"], count["missing"],
+            print(suite, group, count["runtime"], count["parse"], count["proposal"], count["missing"],
                   count.total(), sep="\t", file=table)
     for suite in REPORTS:
         rows = [count for (root, _), count in counts.items() if root == suite]

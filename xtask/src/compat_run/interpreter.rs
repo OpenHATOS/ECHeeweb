@@ -4118,8 +4118,13 @@ fn suite_revision(report_var: &str) -> Result<String, String> {
 
 // Read exact blob bytes. Git checkout filters can change line terminators,
 // and a concurrent checkout can change HEAD after the report starts.
-fn pinned_input(repo: &std::path::Path, revision: &str, path: &str) -> Result<String, String> {
+pub(super) fn pinned_input(
+    repo: &std::path::Path,
+    revision: &str,
+    path: &str,
+) -> Result<String, String> {
     let blob = std::process::Command::new("git")
+        .arg("--no-replace-objects")
         .arg("-C")
         .arg(repo)
         .args(["cat-file", "blob", &format!("{revision}:{path}")])

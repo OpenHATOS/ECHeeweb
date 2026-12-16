@@ -51,4 +51,19 @@ class CoverageTests(unittest.TestCase):
             coverage.audit(self.root, self.root, self.root)
         self.assertEqual((self.root / "missing.txt").read_text(), "built-ins/Array/c.js\n")
         self.assertEqual((self.root / "coverage.tsv").read_text().splitlines()[1],
-                         "built-ins\tArray\t2\t1\t1\t4")
+                         "built-ins\tArray\t2\t1\t0\t1\t4")
+
+    def test_proposal_only_and_default_overlap(self):
+        self.expected["built-ins/Array/b.js"] = coverage.variants("onlyStrict")
+        self.report.write_text(self.header + "".join(self.rows))
+        tagged = "".join(self.rows).replace("\n", "\tproposal=example\n")
+        with patch.object(coverage, "inventory", return_value=self.expected), \
+                patch.object(coverage, "REPORTS", {"built-ins": ["array", "builtins"]}):
+            second = self.root / "builtins.tsv"
+            second.write_text(self.header + tagged + tagged.replace("a.js", "b.js"))
+            coverage.audit(self.root, self.root, self.root)
+            self.assertEqual((self.root / "coverage.tsv").read_text().splitlines()[1],
+                             "built-ins\tArray\t1\t0\t1\t0\t2")
+            second.write_text(self.header + tagged.replace("\tproposal=example", "", 1))
+            with self.assertRaises(ValueError):
+                coverage.audit(self.root, self.root, self.root)
