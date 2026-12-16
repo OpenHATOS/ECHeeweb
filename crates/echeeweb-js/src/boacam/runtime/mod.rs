@@ -9,6 +9,7 @@ mod control;
 mod errors;
 use errors::NativeError;
 mod date;
+mod disposable;
 mod math;
 mod object;
 mod proxy;

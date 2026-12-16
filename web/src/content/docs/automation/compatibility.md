@@ -601,18 +601,22 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-The report contains 4,200 checks. The interpreter runs 1,049 scripts with normal and stress collection.
+The report contains 4,560 checks. The interpreter runs 1,139 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts, eight iterator scripts and nine function scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
-It accepts `compareArray.js`, `compareIterator.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
+It accepts `compareArray.js`, `compareIterator.js`, `deepEqual.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
 The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
-The 4,158 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+The 4,518 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
 The regular expression tests include all 114 generated Unicode set scripts and seven positive scripts for properties of strings.
 The compiler checks 21 more scripts for invalid properties of strings in both strictness modes.
 Each of these 42 rows has `phase=parse`. Only a syntax error passes this check. The runner does not execute these scripts.
+
+The suite includes 84 of 93 `DisposableStack` scripts and all six `Iterator.prototype[Symbol.dispose]` scripts.
+Five stack scripts require `AsyncDisposableStack`, three need classes and one needs a second realm.
+The Rust tests check invalid receivers, error identity and nested errors directly.
 
 The suite includes 242 of the 389 pinned Atomics scripts.
 The other scripts need extra agents, asynchronous jobs, blocking waits, immutable buffers or a host function to detach a buffer.
@@ -783,6 +787,30 @@ Only fully qualified sequences and the individual components match. The code poi
 General destructuring, classes, async calls and modules remain incomplete.
 The interpreter does not send unsupported scripts to Boa.
 
+#### Synchronous resource disposal
+
+Use `new DisposableStack()` to collect resources for an explicit call to `dispose()`.
+Use `stack.use(resource)` for an object with a `Symbol.dispose` method.
+Use `stack.adopt(value, callback)` to pass a value to a callback at disposal.
+Use `stack.defer(callback)` to register a callback without arguments.
+
+```js
+const stack = new DisposableStack();
+const order = [];
+stack.defer(() => order.push("first"));
+stack.adopt("last", value => order.push(value));
+stack.dispose();
+order.join(","); // "last,first"
+```
+
+The stack sets `disposed` to `true` before the first callback. A second call to `dispose()` has no effect.
+A call to `move()` transfers the resources to a new stack and marks the old stack as disposed.
+If a callback throws, the stack calls the remaining callbacks in reverse order.
+A single exception keeps its identity. Each subsequent exception becomes the `error` of a new `SuppressedError`.
+The `suppressed` property holds the previous exception.
+The iterator disposal method calls `return` if available and discards the result.
+The interpreter does not yet support `using` declarations or `AsyncDisposableStack`.
+
 #### JSON
 
 `JSON.parse` reads UTF-16 input. The reviver receives a context object as its third argument.
@@ -835,6 +863,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Intl.NumberFormat`, `Number` and `BigInt` locale methods | `number_format_precision_locales_and_receivers`, `localized_units_follow_rounded_values`, `compact_notation_scales_and_carries`, `number_range_conversion_parts_and_legacy_receivers`, `localized_currency_names` | Exact digits, rounding, grouping, parts, signs, receiver checks and locale data |
 | `Intl.Collator`, `String.prototype.localeCompare` | `collator_comparison_and_options` | Locale lookup, extension overrides, option order, comparison functions, numeric order and accents |
 | Unicode patterns | `regexp_unicode_and_modifiers` | Script extensions, categories, binary properties, case closure, set operations and scoped flags |
+| `DisposableStack` and iterator disposal | `disposable_stack_roots_reentry_and_suppression` | Callback order, nested disposal, moves, receivers and errors |
+| `Intl.DateTimeFormat` and `Date` locale methods | `localized_dates_preserve_offsets_fields_and_range_sources`, `timezone_identifiers_and_transitions` | Zone names, offsets, clock changes, field widths and range sources |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
 | String pattern methods | `regexp_match_and_search` | Custom symbol methods, empty matches, UTF-16 positions and restoration of `lastIndex` |
 | Nested array and object patterns | `nested_pattern_iteration` | Rest elements, default values, skipped elements, iterator close order and exceptions |

@@ -21,6 +21,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("String", "String.prototype", 1),
     ("RegExp", "RegExp.prototype", 2),
     ("Date", "Date.prototype", 7),
+    ("DisposableStack", "DisposableStack.prototype", 0),
     ("Number", "Number.prototype", 1),
     ("Boolean", "Boolean.prototype", 1),
     ("Error", "Error.prototype", 1),
@@ -377,6 +378,12 @@ const METHODS: &[(&str, usize)] = &[
     ("MapIterator.prototype.next", 0),
     ("SetIterator.prototype.next", 0),
     ("StringIterator.prototype.next", 0),
+    ("DisposableStack.prototype.adopt", 2),
+    ("DisposableStack.prototype.defer", 1),
+    ("DisposableStack.prototype.dispose", 0),
+    ("DisposableStack.prototype.disposed", 0),
+    ("DisposableStack.prototype.move", 0),
+    ("DisposableStack.prototype.use", 1),
     ("Iterator.prototype.identity", 0),
     ("Array.prototype.keys", 0),
     ("Array.prototype.entries", 0),
@@ -627,12 +634,15 @@ impl Runtime {
                     .insert(name.into(), Property::hidden(V::Object(constructor)));
             }
         }
-        for name in ["JSON", "Atomics", "Intl"].into_iter().chain(
-            CONSTRUCTORS
-                .iter()
-                .filter(|c| c.0.starts_with("Intl."))
-                .map(|c| c.1),
-        ) {
+        for name in ["JSON", "Atomics", "Intl", "DisposableStack.prototype"]
+            .into_iter()
+            .chain(
+                CONSTRUCTORS
+                    .iter()
+                    .filter(|c| c.0.starts_with("Intl."))
+                    .map(|c| c.1),
+            )
+        {
             let namespace = self.intrinsic(name)?;
             let key = self.symbols.well_known("toStringTag")?;
             let field: Rc<str> = key.symbol_name().into();
@@ -662,7 +672,7 @@ impl Runtime {
         for &(id, length) in METHODS {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
-            let getter = matches!(name, "size" | "description")
+            let getter = matches!(name, "size" | "description" | "disposed")
                 || id == "Intl.Collator.prototype.compare"
                 || id == "Intl.DateTimeFormat.prototype.format"
                 || id == "Intl.NumberFormat.prototype.format"
@@ -689,6 +699,22 @@ impl Runtime {
                 self.object_mut(target)?.insert(name.into(), desc);
             }
         }
+        let iter_dispose =
+            self.install_function("Iterator.prototype.dispose", "[Symbol.dispose]", 0)?;
+        let symbol = self.symbols.well_known("dispose")?;
+        for (proto, method) in [
+            (iterator, iter_dispose),
+            (
+                self.intrinsic("DisposableStack.prototype")?,
+                self.intrinsic("DisposableStack.prototype.dispose")?,
+            ),
+        ] {
+            let field: Rc<str> = symbol.symbol_name().into();
+            let target = self.object_mut(proto)?;
+            target.symbols.insert(field.clone(), symbol);
+            target.insert(field, Property::hidden(V::Object(method)));
+        }
+
         let constructor = self.intrinsic("RegExp")?;
         let species = self.symbols.well_known("species")?;
         let getter = self.install_function("RegExp.species", "get [Symbol.species]", 0)?;
@@ -838,6 +864,9 @@ impl Runtime {
         }
         if let Some(method) = id.strip_prefix("Math.") {
             return self.math_builtin(method, args);
+        }
+        if id.starts_with("DisposableStack") {
+            return self.disposable_builtin(id, this, args, new_target);
         }
         if id.starts_with("Date") {
             return self.date_builtin(id, this, args, new_target);

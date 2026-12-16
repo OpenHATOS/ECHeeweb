@@ -2774,3 +2774,31 @@ fn localized_dates_preserve_offsets_fields_and_range_sources() {
         }
     }
 }
+
+#[test]
+fn disposable_stack_roots_reentry_and_suppression() {
+    for stress in [false, true] {
+        for source in [
+            "let p=DisposableStack.prototype;[p.use,p.adopt,p.move,p.defer,p.dispose,Object.getOwnPropertyDescriptor(p,'disposed').get].every(f=>[{'[[DisposableState]]':{}},p,DisposableStack,new Proxy(new DisposableStack(),{}),Object.create(p)].every(x=>{try{f.call(x,()=>{},()=>{})}catch(e){return e instanceof TypeError}}))",
+            "let s=new DisposableStack(),i=[1].values(),n=0;s.use(i);i.return=function(){if(this===i)n++;return 3};s.dispose();n===1",
+            "let i=[].values(),d=i[Symbol.dispose];try{d.call({return:42})}catch(e){e instanceof TypeError}",
+            "let s=new DisposableStack(),a={},b={},c={};s.defer(()=>{throw a});s.defer(()=>{throw b});s.defer(()=>{throw c});let E=SuppressedError;SuppressedError=null;try{s.dispose()}catch(e){s.disposed&&e instanceof E&&e.error===a&&e.suppressed instanceof E&&e.suppressed.error===b&&e.suppressed.suppressed===c&&!Object.hasOwn(e,'message')}",
+            "let s=new DisposableStack(),a={};s.defer(()=>{throw a});try{s.dispose()}catch(e){s.disposed&&e===a}",
+            "let s=new DisposableStack(),a=[];s.adopt({x:17},function(v){'use strict';a.push(this===undefined,v.x)});s.defer(()=>{s.dispose();a.push(s.disposed);null.foo});try{s.dispose()}catch(e){e instanceof TypeError&&a.join()==='true,true,17'}",
+            "let s=new DisposableStack(),a=0,m;s.use({get [Symbol.dispose](){m=s.move();return function(){a++}}});m.dispose();s.disposed&&m.disposed&&a===1",
+            "let s=new DisposableStack(),a=0;s.use({get [Symbol.dispose](){s.dispose();return ()=>a++}});s.dispose();s.disposed&&a===0",
+            "let s=new DisposableStack(),a=[];s.use({x:1,[Symbol.dispose](){a.push(this.x)}});s.adopt({x:2},r=>a.push(r.x));s.defer(()=>a.push(3));let t=s.move();t[Symbol.dispose]();s.dispose();a.join()==='3,2,1'",
+            "let s=new DisposableStack();Object.setPrototypeOf(s,{});let moved=DisposableStack.prototype.move.call(s);Object.getPrototypeOf(moved)===DisposableStack.prototype&&!moved.disposed",
+            "let s=new DisposableStack();s.dispose();try{s.adopt(null,null)}catch(e){e instanceof ReferenceError}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

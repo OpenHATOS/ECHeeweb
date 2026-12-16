@@ -122,6 +122,7 @@ impl Trace for Kind {
             Kind::Collator(_, Some(compare))
             | Kind::NumberFormat(_, Some(compare))
             | Kind::DateTimeFormat(_, Some(compare)) => visit(*compare),
+            Kind::DisposableStack(Some(resources)) => resources.trace(visit),
             Kind::Matches(Some(iter)) => visit(iter.matcher),
             Kind::Bound {
                 target,
@@ -313,7 +314,19 @@ impl Runtime {
             return self.collection_new(id, first);
         };
         if class == "Iterator" {
-            return Ok(this);
+            return match method {
+                "identity" => Ok(this),
+                "dispose" => {
+                    let key = self.box_value(this.clone())?;
+                    let callback = self.get_with_receiver(key, "return", this.clone())?;
+                    if !callback.nullish() {
+                        // Symbol.dispose ignores the return value, even a primitive.
+                        self.invoke(callback, this, &[], false)?;
+                    }
+                    Ok(V::Undefined)
+                }
+                _ => Err(Fault::Internal),
+            };
         }
         let k = if class == "Array" {
             self.box_value(this.clone())?

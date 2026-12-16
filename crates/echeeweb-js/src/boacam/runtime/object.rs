@@ -8,6 +8,7 @@ pub(super) enum Kind {
     // property stores only the attributes until the mapping is removed.
     Arguments(HashMap<u32, (Key, Rc<str>)>),
     Error,
+    DisposableStack(Option<disposable::Resources>),
     Date(f64),
     Locale(Rc<str>),
     Collator(Rc<intl::Collation>, Option<Key>),
