@@ -640,7 +640,7 @@ One script needs a second realm.
 The prototype of `Object.prototype` stays null.
 The restricted properties `caller` and `arguments` share one frozen function per realm.
 
-The `intrinsics` job saves the prototype, function source, `eval`, primitive, date, instant, utility and numeric reports for 30 days.
+The `intrinsics` job saves the prototype, function source, `eval`, primitive, date, instant, duration, utility and numeric reports for 30 days.
 The `function-source.tsv` report checks 59 of 80 scripts for `Function.prototype.toString`.
 It runs 236 checks with the Test262 helper `nativeFunctionMatcher.js` where specified.
 The other 21 scripts require asynchronous functions.
@@ -667,6 +667,9 @@ Three scripts test the constructor with a prototype from another realm.
 The `instant.tsv` report covers all 467 scripts under `test/built-ins/Temporal/Instant` in 1,868 checks.
 It tests constructors, epoch values, comparisons, rounding, ISO text, JSON and conversion to a zoned date and time.
 It also checks `add`, `subtract`, `since`, `until` and `toLocaleString`. The separate `intl402` tests have their own reports.
+
+The `duration.tsv` report covers all 545 scripts under `test/built-ins/Temporal/Duration` in 2,180 checks.
+It tests property access order, calendar arithmetic, time zone transitions, totals and rounding.
 
 The `utility.tsv` report covers 917 of 957 scripts in 3,642 checks.
 It includes all 327 scripts for `Math` and all 153 for `Reflect`.
@@ -720,6 +723,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_DATE_REPORT="$PWD/date.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_date -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_INSTANT_REPORT="$PWD/instant.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_instant -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_DURATION_REPORT="$PWD/duration.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_duration -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_UTILITY_REPORT="$PWD/utility.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_utility -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
@@ -1007,6 +1012,14 @@ Use `instant.add({seconds: 1})` to get an instant one second later.
 The methods `since` and `until` return a `Temporal.Duration`.
 For example, `new Temporal.Instant(0n).until(new Temporal.Instant(1500000000n)).toString()` returns `PT1.5S`.
 Duration fields use JavaScript number precision. The formatter reads these fields directly from a duration object.
+
+Use `Temporal.Duration.from("PT1H30M").round("hour")` to get a duration of two hours.
+The `with` method returns a new duration and keeps the original value.
+For calendar units, supply a reference date.
+For example, `Temporal.Duration.from("P1M").total({unit: "days", relativeTo: "2024-02-01"})` returns 29.
+A time zone can change the length of a day.
+For example, `Temporal.Duration.from("P1D").total({unit: "hours", relativeTo: "2024-03-10[America/New_York]"})` returns 23.
+
 The other Temporal types have partial support. The interpreter does not yet support all calendar operations.
 
 #### Iterator methods and patterns
@@ -1149,6 +1162,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Math` | `math_numbers_and_conversions`, `utility.tsv` | Signed zero, powers, rounding, integer multiplication and conversion order |
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
+| `Temporal.Duration` | `temporal_instants_and_calendar_fields`, `duration.tsv` | Field changes, calendar units, time zones and rounding |
 | `Date`, `Temporal.Instant` | `temporal_instants_and_calendar_fields`, `date.tsv`, `instant.tsv` | Time limits, epoch conversion, rounding and time zones |
 | `Error` and native error types | `javascript_error_objects`, `primitive.tsv` | Constructor identity, messages, causes, aggregate errors and explicit throw values |
 | `Proxy` | `proxy_traps_and_invariants`, `proxy_descriptor_presence_and_new_target`, `utility.tsv` | Trap results, target restrictions, descriptor fields and constructor arguments |

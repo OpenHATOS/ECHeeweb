@@ -8,11 +8,12 @@ use temporal_rs::{
     options::{RoundingIncrement, RoundingMode, RoundingOptions, ToStringRoundingOptions, Unit},
     parsers::Precision,
 };
+mod fields;
 mod types;
 mod zone;
 
 fn range() -> Fault {
-    Fault::Native(NativeError::Range, "Invalid Temporal instant")
+    Fault::Native(NativeError::Range, "Invalid Temporal value")
 }
 fn incompatible() -> Fault {
     Fault::Native(NativeError::Type, "Expected Temporal.Instant")

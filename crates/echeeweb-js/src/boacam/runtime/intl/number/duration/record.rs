@@ -31,7 +31,7 @@ fn validate(values: [i128; 10]) -> Js<[i128; 10]> {
 }
 
 impl Runtime {
-    pub(super) fn duration_fields(&mut self, value: V) -> Js<[i128; 10]> {
+    pub(in super::super::super::super) fn duration_fields(&mut self, value: V) -> Js<[i128; 10]> {
         if let V::String(units) = value {
             self.charge_text(units.len())?;
             return parse(&String::from_utf16(&units).map_err(|_| invalid())?);
@@ -42,20 +42,29 @@ impl Runtime {
         // Branded durations expose internal slots even when their
         // prototype getters have been replaced.
         if let ObjectKind::Duration(v) = &self.object(key)?.kind {
-            return Ok([
-                v.years().into(),
-                v.months().into(),
-                v.weeks().into(),
-                v.days().into(),
-                v.hours().into(),
-                v.minutes().into(),
-                v.seconds().into(),
-                v.milliseconds().into(),
-                v.microseconds(),
-                v.nanoseconds(),
-            ]);
+            return Ok(Self::stored_duration(v));
         }
-        let mut values = [0; 10];
+        self.update_duration(key, [0; 10])
+    }
+    pub(in super::super::super::super) fn stored_duration(v: &temporal_rs::Duration) -> [i128; 10] {
+        [
+            v.years().into(),
+            v.months().into(),
+            v.weeks().into(),
+            v.days().into(),
+            v.hours().into(),
+            v.minutes().into(),
+            v.seconds().into(),
+            v.milliseconds().into(),
+            v.microseconds(),
+            v.nanoseconds(),
+        ]
+    }
+    pub(in super::super::super::super) fn update_duration(
+        &mut self,
+        key: Key,
+        mut values: [i128; 10],
+    ) -> Js<[i128; 10]> {
         let mut found = false;
         // ECMA-402 reads the fields in alphabetical order, not display order.
         for index in [3, 4, 8, 7, 5, 1, 9, 6, 2, 0] {

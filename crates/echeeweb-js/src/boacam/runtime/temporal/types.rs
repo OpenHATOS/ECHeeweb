@@ -1,9 +1,9 @@
 //! Constructors and branded accessors for Temporal values.
 use super::*;
 use temporal_rs::options::RelativeTo;
-use temporal_rs::{Calendar, Duration, PlainDateTime, PlainTime, ZonedDateTime};
+use temporal_rs::{Calendar, Duration, PlainDate, PlainDateTime, PlainTime, ZonedDateTime};
 
-fn wrong_type() -> Fault {
+pub(super) fn wrong_type() -> Fault {
     Fault::Native(NativeError::Type, "Invalid Temporal receiver or argument")
 }
 fn calendar(input: V) -> Js<Calendar> {
@@ -35,45 +35,7 @@ fn duration(numbers: [i128; 10]) -> Js<Duration> {
 
 impl Runtime {
     pub(super) fn duration_argument(&mut self, input: V) -> Js<Duration> {
-        let key = match input {
-            V::String(_) => {
-                return Duration::from_utf8(input.display().as_bytes()).map_err(|_| range());
-            }
-            V::Object(k) => k,
-            _ => return Err(wrong_type()),
-        };
-        if let ObjectKind::Duration(v) = &self.object(key)?.kind {
-            return Ok(**v);
-        }
-        let mut values = [0; 10];
-        let mut any = false;
-        // Property reads and number conversions are interleaved in name order.
-        for (name, i) in [
-            ("days", 3),
-            ("hours", 4),
-            ("microseconds", 8),
-            ("milliseconds", 7),
-            ("minutes", 5),
-            ("months", 1),
-            ("nanoseconds", 9),
-            ("seconds", 6),
-            ("weeks", 2),
-            ("years", 0),
-        ] {
-            let field = self.get(key, name)?;
-            if field != V::Undefined {
-                let n = self.primitive(field, "number")?.number()?;
-                if n.fract() != 0. {
-                    return Err(range());
-                }
-                values[i] = n as i128;
-                any = true;
-            }
-        }
-        if !any {
-            return Err(wrong_type());
-        }
-        duration(values)
+        duration(self.duration_fields(input)?)
     }
 
     pub(super) fn temporal_zone(&self, v: V) -> Js<TimeZone> {
@@ -111,6 +73,22 @@ impl Runtime {
         args: &[V],
         target: Option<Key>,
     ) -> Js<V> {
+        if id == "Temporal.ZonedDateTime.from" {
+            let date = self.zoned_argument(arg(args, 0), arg(args, 1))?;
+            return self.temporal_object(
+                "Temporal.ZonedDateTime",
+                None,
+                ObjectKind::ZonedDateTime(Rc::new(date)),
+            );
+        }
+        if id == "Temporal.PlainDate.from" {
+            let date = self.plain_date_argument(arg(args, 0), arg(args, 1))?;
+            return self.temporal_object(
+                "Temporal.PlainDate",
+                None,
+                ObjectKind::PlainDate(Rc::new(date)),
+            );
+        }
         if matches!(id, "Temporal.Duration.from" | "Temporal.Duration.compare") {
             let value = self.duration_argument(arg(args, 0))?;
             if id.ends_with("compare") {
@@ -135,6 +113,8 @@ impl Runtime {
                         | "subtract"
                         | "abs"
                         | "negated"
+                        | "round"
+                        | "with"
                         | "total"
                         | "toString"
                         | "toJSON"
@@ -166,6 +146,44 @@ impl Runtime {
                 let value = duration(numbers)?;
                 ObjectKind::Duration(Rc::new(value))
             }
+            "Temporal.PlainMonthDay" | "Temporal.PlainYearMonth" => {
+                let mut integer = |index| -> Js<i32> {
+                    let n = self.primitive(arg(args, index), "number")?.number()?;
+                    if n.is_infinite() {
+                        return Err(range());
+                    }
+                    Ok(n as i32)
+                };
+                let a = integer(0)?;
+                let b = integer(1)?;
+                let cal = calendar(arg(args, 2))?;
+                let reference = if arg(args, 3) == V::Undefined {
+                    None
+                } else {
+                    Some(integer(3)?)
+                };
+                let byte = |v| u8::try_from(v).map_err(|_| range());
+                if id == "Temporal.PlainMonthDay" {
+                    let value = temporal_rs::PlainMonthDay::new_with_overflow(
+                        byte(a)?,
+                        byte(b)?,
+                        cal,
+                        temporal_rs::options::Overflow::Reject,
+                        reference,
+                    )
+                    .map_err(fields::temporal_error)?;
+                    ObjectKind::PlainMonthDay(Rc::new(value))
+                } else {
+                    let value = temporal_rs::PlainYearMonth::try_new(
+                        a,
+                        byte(b)?,
+                        reference.map(byte).transpose()?,
+                        cal,
+                    )
+                    .map_err(fields::temporal_error)?;
+                    ObjectKind::PlainYearMonth(Rc::new(value))
+                }
+            }
             "Temporal.ZonedDateTime" => {
                 let ns = self.primitive(arg(args, 0), "number")?.to_big(false)?;
                 let ns = i128::try_from(&ns).map_err(|_| range())?;
@@ -188,10 +206,15 @@ impl Runtime {
                 .map_err(|_| range())?;
                 ObjectKind::ZonedDateTime(Rc::new(value))
             }
-            "Temporal.PlainTime" | "Temporal.PlainDateTime" => {
+            "Temporal.PlainDate" | "Temporal.PlainTime" | "Temporal.PlainDateTime" => {
                 let mut parts = [0i32; 9];
                 let start = if id == "Temporal.PlainTime" { 3 } else { 0 };
-                for (i, slot) in parts.iter_mut().enumerate().skip(start) {
+                for (i, slot) in parts
+                    .iter_mut()
+                    .enumerate()
+                    .take(if id == "Temporal.PlainDate" { 3 } else { 9 })
+                    .skip(start)
+                {
                     let v = arg(args, i - start);
                     if i < 3 || v != V::Undefined {
                         let n = self.primitive(v, "number")?.number()?;
@@ -204,7 +227,12 @@ impl Runtime {
                 let [year, month, day, h, m, s, ms, us, ns] = parts;
                 let byte = |n| u8::try_from(n).map_err(|_| range());
                 let short = |n| u16::try_from(n).map_err(|_| range());
-                if start == 3 {
+                if id == "Temporal.PlainDate" {
+                    let cal = calendar(arg(args, 3))?;
+                    let value = PlainDate::try_new(year, byte(month)?, byte(day)?, cal)
+                        .map_err(|_| range())?;
+                    ObjectKind::PlainDate(Rc::new(value))
+                } else if start == 3 {
                     let value = PlainTime::try_new(
                         byte(h)?,
                         byte(m)?,
@@ -253,7 +281,7 @@ impl Runtime {
             };
         }
         macro_rules! date {
-            ($v:expr) => {
+            ($v:expr,$fallback:expr) => {
                 match field {
                     "year" => $v.year() as f64,
                     "month" => $v.month() as f64,
@@ -281,7 +309,7 @@ impl Runtime {
                     "monthsInYear" => $v.months_in_year() as f64,
                     "inLeapYear" => return Ok(V::Bool($v.in_leap_year())),
                     "calendarId" => return Ok(V::text($v.calendar().identifier())),
-                    _ => clock!($v),
+                    _ => $fallback,
                 }
             };
         }
@@ -301,8 +329,30 @@ impl Runtime {
                 "blank" => return Ok(V::Bool(v.is_zero())),
                 _ => return Err(Fault::Internal),
             },
+            ("Temporal.PlainMonthDay", ObjectKind::PlainMonthDay(v)) => match field {
+                "calendarId" => return Ok(V::text(v.calendar().identifier())),
+                "monthCode" => return Ok(V::text(v.month_code().as_str())),
+                "day" => v.day() as f64,
+                _ => return Err(Fault::Internal),
+            },
+            ("Temporal.PlainYearMonth", ObjectKind::PlainYearMonth(v)) => match field {
+                "calendarId" => return Ok(V::text(v.calendar().identifier())),
+                "monthCode" => return Ok(V::text(v.month_code().as_str())),
+                "year" => v.year() as f64,
+                "month" => v.month() as f64,
+                "era" => return Ok(v.era().map_or(V::Undefined, |e| V::text(e.as_str()))),
+                "eraYear" => return Ok(v.era_year().map_or(V::Undefined, |e| V::Number(e as f64))),
+                "daysInMonth" => v.days_in_month() as f64,
+                "daysInYear" => v.days_in_year() as f64,
+                "monthsInYear" => v.months_in_year() as f64,
+                "inLeapYear" => return Ok(V::Bool(v.in_leap_year())),
+                _ => return Err(Fault::Internal),
+            },
+            ("Temporal.PlainDate", ObjectKind::PlainDate(v)) => {
+                date!(v, return Err(Fault::Internal))
+            }
             ("Temporal.PlainTime", ObjectKind::PlainTime(v)) => clock!(v),
-            ("Temporal.PlainDateTime", ObjectKind::PlainDateTime(v)) => date!(v),
+            ("Temporal.PlainDateTime", ObjectKind::PlainDateTime(v)) => date!(v, clock!(v)),
             ("Temporal.ZonedDateTime", ObjectKind::ZonedDateTime(v)) => match field {
                 "toInstant" => {
                     return self.temporal_object(
@@ -322,7 +372,7 @@ impl Runtime {
                 "epochMilliseconds" => v.epoch_milliseconds() as f64,
                 "offset" => return Ok(V::text(&v.offset())),
                 "offsetNanoseconds" => v.offset_nanoseconds() as f64,
-                _ => date!(v),
+                _ => date!(v, clock!(v)),
             },
             _ => return Err(wrong_type()),
         };
@@ -345,14 +395,59 @@ impl Runtime {
             }
             V::Object(k) => match &self.object(k)?.kind {
                 ObjectKind::ZonedDateTime(z) => Ok(Some(RelativeTo::ZonedDateTime((**z).clone()))),
+                ObjectKind::PlainDate(d) => Ok(Some(RelativeTo::PlainDate((**d).clone()))),
                 ObjectKind::PlainDateTime(t) => Ok(Some(RelativeTo::PlainDate(t.to_plain_date()))),
-                _ => Err(wrong_type()),
+                _ => self.relative_bag(k).map(Some),
             },
             _ => Err(wrong_type()),
         }
     }
     fn duration_method(&mut self, value: Duration, field: &str, input: V) -> Js<V> {
         let next = match field {
+            "with" => duration(self.update_duration(input.key()?, Self::stored_duration(&value))?)?,
+            "round" => {
+                let mut options = RoundingOptions::default();
+                // The Rust default sets Auto. JS distinguishes it from an absent unit.
+                options.largest_unit = None;
+                let mut relative = None;
+                let smallest = if matches!(input, V::String(_)) {
+                    input
+                } else {
+                    let k = input.key()?;
+                    let largest = self.get(k, "largestUnit")?;
+                    if largest != V::Undefined {
+                        options.largest_unit = Some(
+                            self.text_value(largest)?
+                                .display()
+                                .parse()
+                                .map_err(|_| range())?,
+                        );
+                    }
+                    relative = self.duration_relative(input)?;
+                    let step = self.get(k, "roundingIncrement")?;
+                    if step != V::Undefined {
+                        let number = self.primitive(step, "number")?.number()?;
+                        options.increment =
+                            Some(RoundingIncrement::try_from(number).map_err(|_| range())?);
+                    }
+                    options.rounding_mode = self.instant_mode(k)?;
+                    self.get(k, "smallestUnit")?
+                };
+                if smallest != V::Undefined {
+                    let unit = self
+                        .text_value(smallest)?
+                        .display()
+                        .parse()
+                        .map_err(|_| range())?;
+                    if unit == Unit::Auto {
+                        return Err(range());
+                    }
+                    options.smallest_unit = Some(unit);
+                }
+                value
+                    .round_with_provider(options, relative, &zone::provider())
+                    .map_err(|_| range())?
+            }
             "abs" => value.abs(),
             "negated" => value.negated(),
             "add" => value

@@ -22,6 +22,9 @@ pub(super) enum Kind {
     Instant(temporal_rs::Instant),
     Duration(Rc<temporal_rs::Duration>),
     PlainTime(Rc<temporal_rs::PlainTime>),
+    PlainMonthDay(Rc<temporal_rs::PlainMonthDay>),
+    PlainYearMonth(Rc<temporal_rs::PlainYearMonth>),
+    PlainDate(Rc<temporal_rs::PlainDate>),
     PlainDateTime(Rc<temporal_rs::PlainDateTime>),
     ZonedDateTime(Rc<temporal_rs::ZonedDateTime>),
 

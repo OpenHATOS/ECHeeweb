@@ -2931,6 +2931,16 @@ fn boacam_yield() -> Result<(), String> {
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_instant() -> Result<(), String> {
+    temporal_suite("Instant", "BOACAM_INSTANT_REPORT", 467)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_duration() -> Result<(), String> {
+    temporal_suite("Duration", "BOACAM_DURATION_REPORT", 545)
+}
+
+fn temporal_suite(name: &str, report: &str, count: usize) -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
         &repo,
@@ -2939,7 +2949,7 @@ fn boacam_instant() -> Result<(), String> {
             "-rz",
             "--name-only",
             "HEAD",
-            "test/built-ins/Temporal/Instant",
+            &format!("test/built-ins/Temporal/{name}"),
         ],
     )?;
     let cases: Vec<_> = names
@@ -2947,8 +2957,8 @@ fn boacam_instant() -> Result<(), String> {
         .filter_map(|p| p.strip_prefix("test/built-ins/"))
         .filter(|p| p.ends_with(".js"))
         .collect();
-    assert_eq!(cases.len(), 467);
-    run_suite("built-ins", &cases, "BOACAM_INSTANT_REPORT", 1868)
+    assert_eq!(cases.len(), count);
+    run_suite("built-ins", &cases, report, count * 4)
 }
 
 #[test]
