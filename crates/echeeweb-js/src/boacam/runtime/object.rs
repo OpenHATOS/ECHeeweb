@@ -16,6 +16,7 @@ pub(super) enum Kind {
     Segmenter(Rc<intl::Segmenter>),
     Segments(Rc<intl::Segments>),
     SegmentIterator(Rc<intl::Segments>, usize),
+    DurationFormat(Rc<intl::DurationFormat>),
     ListFormat(Rc<intl::ListFormat>),
     PluralRules(Rc<intl::PluralState>),
     NumberFormat(Rc<intl::NumberFormat>, Option<Key>),

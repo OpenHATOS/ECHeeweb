@@ -6,6 +6,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
     ("Intl.Collator", "Intl.Collator.prototype", 0),
     ("Intl.Segmenter", "Intl.Segmenter.prototype", 0),
+    ("Intl.DurationFormat", "Intl.DurationFormat.prototype", 0),
     ("Intl.ListFormat", "Intl.ListFormat.prototype", 0),
     (
         "Intl.RelativeTimeFormat",
@@ -62,6 +63,10 @@ const METHODS: &[(&str, usize)] = &[
     ("Intl.Segmenter.prototype.resolvedOptions", 0),
     ("Segments.prototype.containing", 1),
     ("SegmentIterator.prototype.next", 0),
+    ("Intl.DurationFormat.supportedLocalesOf", 1),
+    ("Intl.DurationFormat.prototype.format", 1),
+    ("Intl.DurationFormat.prototype.formatToParts", 1),
+    ("Intl.DurationFormat.prototype.resolvedOptions", 0),
     ("Intl.ListFormat.prototype.format", 1),
     ("Intl.RelativeTimeFormat.prototype.format", 2),
     ("Intl.ListFormat.prototype.formatToParts", 1),
@@ -87,6 +92,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Intl.Collator.supportedLocalesOf", 1),
     ("String.prototype.localeCompare", 1),
     ("Intl.getCanonicalLocales", 1),
+    ("Intl.supportedValuesOf", 1),
     ("Intl.Locale.prototype.getCalendars", 0),
     ("Intl.Locale.prototype.getCollations", 0),
     ("Intl.Locale.prototype.getHourCycles", 0),
@@ -753,6 +759,7 @@ impl Runtime {
                 | "Intl.NumberFormat.supportedLocalesOf"
                 | "Intl.PluralRules.supportedLocalesOf"
                 | "Intl.Segmenter.supportedLocalesOf"
+                | "Intl.DurationFormat.supportedLocalesOf"
                 | "Intl.ListFormat.supportedLocalesOf"
                 | "Intl.RelativeTimeFormat.supportedLocalesOf"
         ) {
@@ -763,6 +770,9 @@ impl Runtime {
             || id.starts_with("SegmentIterator.")
         {
             return self.segment_builtin(id, this, args, new_target);
+        }
+        if id.starts_with("Intl.DurationFormat") {
+            return self.duration_builtin(id, this, args, new_target);
         }
         if id.starts_with("Intl.RelativeTimeFormat") {
             return self.relative_builtin(id, this, args, new_target);
@@ -789,6 +799,9 @@ impl Runtime {
         }
         if id.starts_with("Intl.Locale") {
             return self.locale_builtin(id, this, args, new_target);
+        }
+        if id == "Intl.supportedValuesOf" {
+            return self.supported_values(arg(args, 0));
         }
         if id == "Intl.getCanonicalLocales" {
             let list = self.canonical_locales(arg(args, 0))?;

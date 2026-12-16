@@ -6,7 +6,7 @@ pub(in super::super) struct ListFormat {
     locale: &'static str,
     kind: String,
     style: String,
-    patterns: &'static [&'static str; 6],
+    pub(super) patterns: &'static [&'static str; 6],
 }
 
 fn invalid_list() -> Fault {
@@ -17,7 +17,7 @@ fn invalid_list() -> Fault {
 }
 
 impl ListFormat {
-    fn separator(&self, position: usize, count: usize, next: &[u16]) -> &'static str {
+    pub(super) fn separator(&self, position: usize, count: usize, next: &[u16]) -> &'static str {
         let [first, middle, last, _, pair, _] = *self.patterns;
         let separator = if count == 2 {
             pair
@@ -83,6 +83,10 @@ impl Runtime {
             .intl_option(opt, "style", &["long", "short", "narrow"])?
             .unwrap_or_else(|| "long".into());
         let locale = locales.iter().find_map(|s| lookup(s)).unwrap_or("en-US");
+        Self::list_state(locale, kind, style)
+    }
+
+    pub(super) fn list_state(locale: &'static str, kind: String, style: String) -> Js<ListFormat> {
         // CLDR rows contain three widths per type, in long, short, narrow order.
         let offset = match kind.as_str() {
             "conjunction" => 0,

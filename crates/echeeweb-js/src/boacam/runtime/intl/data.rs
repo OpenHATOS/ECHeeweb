@@ -1545,6 +1545,19 @@ pub(super) fn hours(key: &str) -> Option<&'static [&'static str]> {
         _ => None,
     }
 }
+#[rustfmt::skip]
+pub(super) const NUMBERING_SYSTEMS: &[&str] = &[
+    "adlm", "ahom", "arab", "arabext", "bali", "beng", "bhks", "brah",
+    "cakm", "cham", "deva", "diak", "fullwide", "gara", "gong", "gonm",
+    "gujr", "gukh", "guru", "hanidec", "hmng", "hmnp", "java", "kali",
+    "kawi", "khmr", "knda", "krai", "lana", "lanatham", "laoo", "latn",
+    "lepc", "limb", "mathbold", "mathdbl", "mathmono", "mathsanb", "mathsans", "mlym",
+    "modi", "mong", "mroo", "mtei", "mymr", "mymrepka", "mymrpao", "mymrshan",
+    "mymrtlng", "nagm", "newa", "nkoo", "olck", "onao", "orya", "osma",
+    "outlined", "rohg", "saur", "segment", "shrd", "sind", "sinh", "sora",
+    "sund", "sunu", "takr", "talu", "tamldec", "telu", "thai", "tibt",
+    "tirh", "tnsa", "tols", "vaii", "wara", "wcho",
+];
 pub(super) fn digits(key: &str) -> Option<&'static str> {
     match key {
         "adlm" => Some("𞥐𞥑𞥒𞥓𞥔𞥕𞥖𞥗𞥘𞥙"),
@@ -14748,6 +14761,95 @@ pub(super) const RATIOS: &[&str] = &[
     "mile-per-gallon",
     "mile-per-hour",
 ];
+#[rustfmt::skip]
+pub(super) fn duration_clock(locale: &str) -> Option<(bool, &'static str, &'static str)> {
+    match locale {
+        "da-GL" | "da" | "fi" | "id" | "si" | "sr-Cyrl-BA" | "sr-Cyrl-ME" | "sr-Cyrl-XK"
+        | "sr-Cyrl" | "sr-Latn-BA" | "sr-Latn-ME" | "sr-Latn-XK" | "sr-Latn" | "sr" | "su-Latn" | "su" => Some((false, ".", ".")),
+        "ady-JO" | "ady-TR" | "ady" | "agq" | "ak" | "am" | "ar-AE" | "ar-BH"
+        | "ar-DJ" | "ar-DZ" | "ar-EG" | "ar-EH" | "ar-ER" | "ar-IL" | "ar-IQ" | "ar-JO"
+        | "ar-KM" | "ar-KW" | "ar-LB" | "ar-LY" | "ar-MA" | "ar-MR" | "ar-OM" | "ar-PS"
+        | "ar-QA" | "ar-SA" | "ar-SD" | "ar-SO" | "ar-SS" | "ar-SY" | "ar-TD" | "ar-TN"
+        | "ar-YE" | "ar" | "as" | "asa" | "ast" | "az-Cyrl" | "az-Latn" | "az"
+        | "bal-Latn" | "bas" | "bem" | "bez" | "bg" | "bgc" | "bho" | "blo"
+        | "bm" | "bn-IN" | "bn" | "bo-IN" | "bo" | "br" | "brx" | "bs-Cyrl"
+        | "bs-Latn" | "bs" | "bua" | "ca-AD" | "ca-ES-valencia" | "ca-FR" | "ca-IT" | "ca"
+        | "ccp-IN" | "ccp" | "ce" | "ceb" | "cgg" | "chr" | "ckb-IR" | "ckb"
+        | "cop" | "cs" | "csw" | "cv" | "cy" | "dav" | "de-AT" | "de-BE"
+        | "de-CH" | "de-IT" | "de-LI" | "de-LU" | "de" | "dje" | "doi" | "dsb"
+        | "dua" | "dyo" | "dz" | "ebu" | "ee-TG" | "ee" | "el-CY" | "el-polyton"
+        | "el" | "en-001" | "en-150" | "en-AE" | "en-AG" | "en-AI" | "en-AS" | "en-AT"
+        | "en-AU" | "en-BB" | "en-BE" | "en-BI" | "en-BM" | "en-BS" | "en-BW" | "en-BZ"
+        | "en-CA" | "en-CC" | "en-CH" | "en-CK" | "en-CM" | "en-CX" | "en-CY" | "en-CZ"
+        | "en-DE" | "en-DG" | "en-DK" | "en-DM" | "en-EE" | "en-ER" | "en-ES" | "en-FI"
+        | "en-FJ" | "en-FK" | "en-FM" | "en-FR" | "en-GB" | "en-GD" | "en-GE" | "en-GG"
+        | "en-GH" | "en-GI" | "en-GM" | "en-GS" | "en-GU" | "en-GY" | "en-HK" | "en-HU"
+        | "en-ID" | "en-IE" | "en-IL" | "en-IM" | "en-IN" | "en-IO" | "en-IT" | "en-JE"
+        | "en-JM" | "en-JP" | "en-KE" | "en-KI" | "en-KN" | "en-KY" | "en-LC" | "en-LR"
+        | "en-LS" | "en-LT" | "en-LV" | "en-MG" | "en-MH" | "en-MO" | "en-MP" | "en-MS"
+        | "en-MT" | "en-MU" | "en-MV" | "en-MW" | "en-MY" | "en-NA" | "en-NF" | "en-NG"
+        | "en-NL" | "en-NO" | "en-NR" | "en-NU" | "en-NZ" | "en-PG" | "en-PH" | "en-PK"
+        | "en-PL" | "en-PN" | "en-PR" | "en-PT" | "en-PW" | "en-RO" | "en-RW" | "en-SB"
+        | "en-SC" | "en-SD" | "en-SE" | "en-SG" | "en-SH" | "en-SI" | "en-SK" | "en-SL"
+        | "en-SS" | "en-SX" | "en-SZ" | "en-TC" | "en-TK" | "en-TO" | "en-TT" | "en-TV"
+        | "en-TZ" | "en-UA" | "en-UG" | "en-UM" | "en-VC" | "en-VG" | "en-VI" | "en-VU"
+        | "en-WS" | "en-ZA" | "en-ZM" | "en-ZW" | "en" | "eo" | "es-419" | "es-AR"
+        | "es-BO" | "es-BR" | "es-BZ" | "es-CO" | "es-CR" | "es-CU" | "es-DO" | "es-EA"
+        | "es-EC" | "es-GQ" | "es-GT" | "es-HN" | "es-IC" | "es-MX" | "es-NI" | "es-PA"
+        | "es-PE" | "es-PH" | "es-PR" | "es-PY" | "es-SV" | "es-US" | "es-UY" | "es-VE"
+        | "es" | "et" | "eu" | "ewo" | "fa-AF" | "fa" | "ff-Adlm-BF" | "ff-Adlm-CM"
+        | "ff-Adlm-GH" | "ff-Adlm-GM" | "ff-Adlm-GW" | "ff-Adlm-LR" | "ff-Adlm-MR" | "ff-Adlm-NE" | "ff-Adlm-NG" | "ff-Adlm-SL"
+        | "ff-Adlm-SN" | "ff-Adlm" | "ff-Latn-BF" | "ff-Latn-CM" | "ff-Latn-GH" | "ff-Latn-GM" | "ff-Latn-GN" | "ff-Latn-GW"
+        | "ff-Latn-LR" | "ff-Latn-MR" | "ff-Latn-NE" | "ff-Latn-NG" | "ff-Latn-SL" | "ff-Latn" | "ff" | "fil"
+        | "fo-DK" | "fo" | "fr-BE" | "fr-BF" | "fr-BI" | "fr-BJ" | "fr-BL" | "fr-CA"
+        | "fr-CD" | "fr-CF" | "fr-CG" | "fr-CH" | "fr-CI" | "fr-CM" | "fr-DJ" | "fr-DZ"
+        | "fr-GA" | "fr-GF" | "fr-GN" | "fr-GP" | "fr-GQ" | "fr-HT" | "fr-KM" | "fr-LU"
+        | "fr-MA" | "fr-MC" | "fr-MF" | "fr-MG" | "fr-ML" | "fr-MQ" | "fr-MR" | "fr-MU"
+        | "fr-NC" | "fr-NE" | "fr-PF" | "fr-PM" | "fr-RE" | "fr-RW" | "fr-SC" | "fr-SN"
+        | "fr-SY" | "fr-TD" | "fr-TG" | "fr-TN" | "fr-VU" | "fr-WF" | "fr-YT" | "fr"
+        | "fur" | "fy" | "ga-GB" | "ga" | "gaa" | "gd" | "gl" | "gsw-FR"
+        | "gsw-LI" | "gsw" | "gu" | "guz" | "gv" | "ha-GH" | "ha-NE" | "ha"
+        | "haw" | "he" | "hi-Latn" | "hi" | "hr-BA" | "hr" | "hsb" | "hu"
+        | "hy" | "ie" | "ig" | "ii" | "is" | "it-CH" | "it-SM" | "it-VA"
+        | "it" | "ja" | "jgo" | "jmc" | "jv" | "ka" | "kab" | "kam"
+        | "kbd-TR" | "kbd" | "kde" | "kea" | "kek" | "kgp" | "khq" | "ki"
+        | "kk-Arab" | "kk-Cyrl" | "kk-KZ" | "kk" | "kkj" | "kl" | "kln" | "km"
+        | "kn" | "ko-CN" | "ko-KP" | "ko" | "kok-Deva" | "kok-Latn" | "kok" | "ks-Arab"
+        | "ks-Deva" | "ks" | "ksb" | "ksf" | "ksh" | "ku-Latn-IQ" | "ku-Latn-SY" | "ku-Latn"
+        | "ku-TR" | "ku" | "kw" | "kxv-Deva" | "kxv-Latn" | "kxv-Orya" | "kxv-Telu" | "kxv"
+        | "ky" | "lag" | "lb" | "lg" | "lij" | "lkt" | "lld" | "lmo"
+        | "ln-AO" | "ln-CF" | "ln-CG" | "ln" | "lo" | "lrc-IQ" | "lrc" | "lu"
+        | "luo" | "luy" | "lv" | "mai" | "mas-TZ" | "mas" | "mer" | "mfe"
+        | "mg" | "mgh" | "mgo" | "mi" | "mk" | "ml" | "mni-Beng" | "mni"
+        | "mr" | "ms-BN" | "ms-ID" | "ms-SG" | "ms" | "mt" | "mua" | "my"
+        | "mzn" | "naq" | "nb-SJ" | "nb" | "nd" | "nds-NL" | "nds" | "ne-IN"
+        | "ne" | "nl-AW" | "nl-BE" | "nl-BQ" | "nl-CW" | "nl-SR" | "nl-SX" | "nl"
+        | "nmg" | "nn" | "nnh" | "no" | "nqo" | "nso" | "nus" | "nyn"
+        | "oc-ES" | "oc" | "om-KE" | "om" | "or" | "os-RU" | "os" | "pa-Arab"
+        | "pa-Guru" | "pa" | "pcm" | "pl" | "pms" | "prg" | "ps-PK" | "ps"
+        | "pt-AO" | "pt-CH" | "pt-CV" | "pt-GQ" | "pt-GW" | "pt-LU" | "pt-MO" | "pt-MZ"
+        | "pt-PT" | "pt-ST" | "pt-TL" | "pt" | "qu-BO" | "qu-EC" | "qu" | "quc"
+        | "raj" | "rm" | "rn" | "ro-MD" | "ro" | "rof" | "ru-BY" | "ru-KG"
+        | "ru-KZ" | "ru-MD" | "ru-UA" | "ru" | "rw" | "rwk" | "sa" | "sah"
+        | "saq" | "sat-Olck" | "sat" | "sbp" | "sc" | "sd-Arab" | "sd-Deva" | "sd"
+        | "se-FI" | "se-SE" | "se" | "seh" | "ses" | "sg" | "shi-Latn" | "shi-Tfng"
+        | "shi" | "shn-TH" | "shn" | "sk" | "sl" | "smn" | "sn" | "so-DJ"
+        | "so-ET" | "so-KE" | "so" | "sq-MK" | "sq-XK" | "sq" | "st-LS" | "st"
+        | "suz-Sunu" | "sv-AX" | "sv-FI" | "sv" | "sw-CD" | "sw-KE" | "sw-UG" | "sw"
+        | "syr-SY" | "syr" | "szl" | "ta-LK" | "ta-MY" | "ta-SG" | "ta" | "te"
+        | "teo-KE" | "teo" | "tg" | "th" | "ti-ER" | "ti" | "tn-BW" | "tn"
+        | "to" | "tr-CY" | "tr" | "tt" | "twq" | "tyv" | "tzm" | "ug"
+        | "uk" | "und" | "ur-IN" | "ur" | "uz-Arab" | "uz-Cyrl" | "uz-Latn" | "uz"
+        | "vai-Latn" | "vai-Vaii" | "vai" | "vec" | "vi" | "vmw" | "vun" | "wae"
+        | "wo" | "xh" | "xnr" | "xog" | "yav" | "yi" | "yo-BJ" | "yo"
+        | "yrl-CO" | "yrl-VE" | "yrl" | "yue-Hans" | "yue-Hant-CN" | "yue-Hant-MO" | "yue-Hant" | "yue"
+        | "za" | "zgh" | "zh-Hans-HK" | "zh-Hans-MO" | "zh-Hans-MY" | "zh-Hans-SG" | "zh-Hans" | "zh-Hant-HK"
+        | "zh-Hant-MO" | "zh-Hant-MY" | "zh-Hant" | "zh" | "zu" => Some((false, ":", ":")),
+        "af-NA" | "af" | "ba" | "be-tarask" | "be" | "es-CL" | "ia" | "lt"
+        | "mn" | "scn" | "tk" | "tok" => Some((true, ":", ":")),
+        _ => None,
+    }
+}
 #[rustfmt::skip]
 pub(super) const UNIT_PATTERNS: &[&str] = &[
     "{0} ac",
@@ -30549,6 +30651,48 @@ pub(super) fn currency_names(locale: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+#[rustfmt::skip]
+pub(super) const CURRENCIES: &[&str] = &[
+    "ADP", "AED", "AFA", "AFN", "ALK", "ALL", "AMD", "ANG",
+    "AOA", "AOK", "AON", "AOR", "ARA", "ARL", "ARM", "ARP",
+    "ARS", "ATS", "AUD", "AWG", "AZM", "AZN", "BAD", "BAM",
+    "BAN", "BBD", "BDT", "BEC", "BEF", "BEL", "BGL", "BGM",
+    "BGN", "BGO", "BHD", "BIF", "BMD", "BND", "BOB", "BOL",
+    "BOP", "BOV", "BRB", "BRC", "BRE", "BRL", "BRN", "BRR",
+    "BRZ", "BSD", "BTN", "BUK", "BWP", "BYB", "BYN", "BYR",
+    "BZD", "CAD", "CDF", "CHE", "CHF", "CHW", "CLE", "CLF",
+    "CLP", "CNH", "CNY", "COP", "COU", "CRC", "CSD", "CSK",
+    "CUC", "CUP", "CVE", "CYP", "CZK", "DDM", "DEM", "DJF",
+    "DKK", "DOP", "DZD", "ECS", "ECV", "EEK", "EGP", "ERN",
+    "ESA", "ESB", "ESP", "ETB", "EUR", "FIM", "FJD", "FKP",
+    "FRF", "GBP", "GEK", "GEL", "GHC", "GHS", "GIP", "GMD",
+    "GNF", "GNS", "GQE", "GRD", "GTQ", "GWE", "GWP", "GYD",
+    "HKD", "HNL", "HRD", "HRK", "HTG", "HUF", "IDR", "IEP",
+    "ILP", "ILR", "ILS", "INR", "IQD", "IRR", "ISJ", "ISK",
+    "ITL", "JMD", "JOD", "JPY", "KES", "KGS", "KHR", "KMF",
+    "KPW", "KRH", "KRO", "KRW", "KWD", "KYD", "KZT", "LAK",
+    "LBP", "LKR", "LRD", "LSL", "LTL", "LTT", "LUC", "LUF",
+    "LUL", "LVL", "LVR", "LYD", "MAD", "MAF", "MCF", "MDC",
+    "MDL", "MGA", "MGF", "MKD", "MKN", "MLF", "MMK", "MNT",
+    "MOP", "MRO", "MRU", "MTL", "MTP", "MUR", "MVP", "MVR",
+    "MWK", "MXN", "MXP", "MXV", "MYR", "MZE", "MZM", "MZN",
+    "NAD", "NGN", "NIC", "NIO", "NLG", "NOK", "NPR", "NZD",
+    "OMR", "PAB", "PEI", "PEN", "PES", "PGK", "PHP", "PKR",
+    "PLN", "PLZ", "PTE", "PYG", "QAR", "RHD", "ROL", "RON",
+    "RSD", "RUB", "RUR", "RWF", "SAR", "SBD", "SCR", "SDD",
+    "SDG", "SDP", "SEK", "SGD", "SHP", "SIT", "SKK", "SLE",
+    "SLL", "SOS", "SRD", "SRG", "SSP", "STD", "STN", "SUR",
+    "SVC", "SYP", "SZL", "THB", "TJR", "TJS", "TMM", "TMT",
+    "TND", "TOP", "TPE", "TRL", "TRY", "TTD", "TWD", "TZS",
+    "UAH", "UAK", "UGS", "UGX", "USD", "USN", "USS", "UYI",
+    "UYP", "UYU", "UYW", "UZS", "VEB", "VED", "VEF", "VES",
+    "VND", "VNN", "VUV", "WST", "XAD", "XAF", "XAG", "XAU",
+    "XBA", "XBB", "XBC", "XBD", "XCD", "XCG", "XDR", "XEU",
+    "XFO", "XFU", "XOF", "XPD", "XPF", "XPT", "XRE", "XSU",
+    "XTS", "XUA", "XXX", "YDD", "YER", "YUD", "YUM", "YUN",
+    "YUR", "ZAL", "ZAR", "ZMK", "ZMW", "ZRN", "ZRZ", "ZWD",
+    "ZWG", "ZWL", "ZWR",
+];
 type CurrencyRow = (&'static str, &'static str, &'static str);
 #[rustfmt::skip]
 pub(super) fn currency_symbols(locale: &str) -> Option<&'static [CurrencyRow]> {
@@ -36023,6 +36167,11 @@ pub(super) fn symbols(key: &str) -> Option<&'static [&'static str; 16]> {
         _ => None,
     }
 }
+#[rustfmt::skip]
+pub(super) const COLLATIONS: &[&str] = &[
+    "compat", "dict", "emoji", "eor", "phonebk", "pinyin", "stroke", "trad",
+    "unihan", "zhuyin",
+];
 pub(super) fn collations(key: &str) -> Option<&'static [&'static str]> {
     match key {
         "ar" => Some(&["compat", "emoji", "eor"]),
@@ -36036,6 +36185,65 @@ pub(super) fn collations(key: &str) -> Option<&'static [&'static str]> {
     }
 }
 // IANA tzdata 2026f zone.tab (public domain).
+#[rustfmt::skip]
+pub(super) const TIME_ZONES: &[&str] = &[
+    "Africa/Abidjan", "Africa/Accra", "Africa/Addis_Ababa", "Africa/Algiers", "Africa/Asmara", "Africa/Bamako", "Africa/Bangui", "Africa/Banjul",
+    "Africa/Bissau", "Africa/Blantyre", "Africa/Brazzaville", "Africa/Bujumbura", "Africa/Cairo", "Africa/Casablanca", "Africa/Ceuta", "Africa/Conakry",
+    "Africa/Dakar", "Africa/Dar_es_Salaam", "Africa/Djibouti", "Africa/Douala", "Africa/El_Aaiun", "Africa/Freetown", "Africa/Gaborone", "Africa/Harare",
+    "Africa/Johannesburg", "Africa/Juba", "Africa/Kampala", "Africa/Khartoum", "Africa/Kigali", "Africa/Kinshasa", "Africa/Lagos", "Africa/Libreville",
+    "Africa/Lome", "Africa/Luanda", "Africa/Lubumbashi", "Africa/Lusaka", "Africa/Malabo", "Africa/Maputo", "Africa/Maseru", "Africa/Mbabane",
+    "Africa/Mogadishu", "Africa/Monrovia", "Africa/Nairobi", "Africa/Ndjamena", "Africa/Niamey", "Africa/Nouakchott", "Africa/Ouagadougou", "Africa/Porto-Novo",
+    "Africa/Sao_Tome", "Africa/Tripoli", "Africa/Tunis", "Africa/Windhoek", "America/Adak", "America/Anchorage", "America/Anguilla", "America/Antigua",
+    "America/Araguaina", "America/Argentina/Buenos_Aires", "America/Argentina/Catamarca", "America/Argentina/Cordoba", "America/Argentina/Jujuy", "America/Argentina/La_Rioja", "America/Argentina/Mendoza", "America/Argentina/Rio_Gallegos",
+    "America/Argentina/Salta", "America/Argentina/San_Juan", "America/Argentina/San_Luis", "America/Argentina/Tucuman", "America/Argentina/Ushuaia", "America/Aruba", "America/Asuncion", "America/Atikokan",
+    "America/Bahia", "America/Bahia_Banderas", "America/Barbados", "America/Belem", "America/Belize", "America/Blanc-Sablon", "America/Boa_Vista", "America/Bogota",
+    "America/Boise", "America/Cambridge_Bay", "America/Campo_Grande", "America/Cancun", "America/Caracas", "America/Cayenne", "America/Cayman", "America/Chicago",
+    "America/Chihuahua", "America/Ciudad_Juarez", "America/Costa_Rica", "America/Coyhaique", "America/Creston", "America/Cuiaba", "America/Curacao", "America/Danmarkshavn",
+    "America/Dawson", "America/Dawson_Creek", "America/Denver", "America/Detroit", "America/Dominica", "America/Edmonton", "America/Eirunepe", "America/El_Salvador",
+    "America/Fort_Nelson", "America/Fortaleza", "America/Glace_Bay", "America/Goose_Bay", "America/Grand_Turk", "America/Grenada", "America/Guadeloupe", "America/Guatemala",
+    "America/Guayaquil", "America/Guyana", "America/Halifax", "America/Havana", "America/Hermosillo", "America/Indiana/Indianapolis", "America/Indiana/Knox", "America/Indiana/Marengo",
+    "America/Indiana/Petersburg", "America/Indiana/Tell_City", "America/Indiana/Vevay", "America/Indiana/Vincennes", "America/Indiana/Winamac", "America/Inuvik", "America/Iqaluit", "America/Jamaica",
+    "America/Juneau", "America/Kentucky/Louisville", "America/Kentucky/Monticello", "America/Kralendijk", "America/La_Paz", "America/Lima", "America/Los_Angeles", "America/Lower_Princes",
+    "America/Maceio", "America/Managua", "America/Manaus", "America/Marigot", "America/Martinique", "America/Matamoros", "America/Mazatlan", "America/Menominee",
+    "America/Merida", "America/Metlakatla", "America/Mexico_City", "America/Miquelon", "America/Moncton", "America/Monterrey", "America/Montevideo", "America/Montserrat",
+    "America/Nassau", "America/New_York", "America/Nome", "America/Noronha", "America/North_Dakota/Beulah", "America/North_Dakota/Center", "America/North_Dakota/New_Salem", "America/Nuuk",
+    "America/Ojinaga", "America/Panama", "America/Paramaribo", "America/Phoenix", "America/Port-au-Prince", "America/Port_of_Spain", "America/Porto_Velho", "America/Puerto_Rico",
+    "America/Punta_Arenas", "America/Rankin_Inlet", "America/Recife", "America/Regina", "America/Resolute", "America/Rio_Branco", "America/Santarem", "America/Santiago",
+    "America/Santo_Domingo", "America/Sao_Paulo", "America/Scoresbysund", "America/Sitka", "America/St_Barthelemy", "America/St_Johns", "America/St_Kitts", "America/St_Lucia",
+    "America/St_Thomas", "America/St_Vincent", "America/Swift_Current", "America/Tegucigalpa", "America/Thule", "America/Tijuana", "America/Toronto", "America/Tortola",
+    "America/Vancouver", "America/Whitehorse", "America/Winnipeg", "America/Yakutat", "Antarctica/Casey", "Antarctica/Davis", "Antarctica/DumontDUrville", "Antarctica/Macquarie",
+    "Antarctica/Mawson", "Antarctica/McMurdo", "Antarctica/Palmer", "Antarctica/Rothera", "Antarctica/Syowa", "Antarctica/Troll", "Antarctica/Vostok", "Arctic/Longyearbyen",
+    "Asia/Aden", "Asia/Almaty", "Asia/Amman", "Asia/Anadyr", "Asia/Aqtau", "Asia/Aqtobe", "Asia/Ashgabat", "Asia/Atyrau",
+    "Asia/Baghdad", "Asia/Bahrain", "Asia/Baku", "Asia/Bangkok", "Asia/Barnaul", "Asia/Beirut", "Asia/Bishkek", "Asia/Brunei",
+    "Asia/Chita", "Asia/Colombo", "Asia/Damascus", "Asia/Dhaka", "Asia/Dili", "Asia/Dubai", "Asia/Dushanbe", "Asia/Famagusta",
+    "Asia/Gaza", "Asia/Hebron", "Asia/Ho_Chi_Minh", "Asia/Hong_Kong", "Asia/Hovd", "Asia/Irkutsk", "Asia/Jakarta", "Asia/Jayapura",
+    "Asia/Jerusalem", "Asia/Kabul", "Asia/Kamchatka", "Asia/Karachi", "Asia/Kathmandu", "Asia/Khandyga", "Asia/Kolkata", "Asia/Krasnoyarsk",
+    "Asia/Kuala_Lumpur", "Asia/Kuching", "Asia/Kuwait", "Asia/Macau", "Asia/Magadan", "Asia/Makassar", "Asia/Manila", "Asia/Muscat",
+    "Asia/Nicosia", "Asia/Novokuznetsk", "Asia/Novosibirsk", "Asia/Omsk", "Asia/Oral", "Asia/Phnom_Penh", "Asia/Pontianak", "Asia/Pyongyang",
+    "Asia/Qatar", "Asia/Qostanay", "Asia/Qyzylorda", "Asia/Riyadh", "Asia/Sakhalin", "Asia/Samarkand", "Asia/Seoul", "Asia/Shanghai",
+    "Asia/Singapore", "Asia/Srednekolymsk", "Asia/Taipei", "Asia/Tashkent", "Asia/Tbilisi", "Asia/Tehran", "Asia/Thimphu", "Asia/Tokyo",
+    "Asia/Tomsk", "Asia/Ulaanbaatar", "Asia/Urumqi", "Asia/Ust-Nera", "Asia/Vientiane", "Asia/Vladivostok", "Asia/Yakutsk", "Asia/Yangon",
+    "Asia/Yekaterinburg", "Asia/Yerevan", "Atlantic/Azores", "Atlantic/Bermuda", "Atlantic/Canary", "Atlantic/Cape_Verde", "Atlantic/Faroe", "Atlantic/Madeira",
+    "Atlantic/Reykjavik", "Atlantic/South_Georgia", "Atlantic/St_Helena", "Atlantic/Stanley", "Australia/Adelaide", "Australia/Brisbane", "Australia/Broken_Hill", "Australia/Darwin",
+    "Australia/Eucla", "Australia/Hobart", "Australia/Lindeman", "Australia/Lord_Howe", "Australia/Melbourne", "Australia/Perth", "Australia/Sydney", "Etc/GMT+1",
+    "Etc/GMT+10", "Etc/GMT+11", "Etc/GMT+12", "Etc/GMT+2", "Etc/GMT+3", "Etc/GMT+4", "Etc/GMT+5", "Etc/GMT+6",
+    "Etc/GMT+7", "Etc/GMT+8", "Etc/GMT+9", "Etc/GMT-1", "Etc/GMT-10", "Etc/GMT-11", "Etc/GMT-12", "Etc/GMT-13",
+    "Etc/GMT-14", "Etc/GMT-2", "Etc/GMT-3", "Etc/GMT-4", "Etc/GMT-5", "Etc/GMT-6", "Etc/GMT-7", "Etc/GMT-8",
+    "Etc/GMT-9", "Europe/Amsterdam", "Europe/Andorra", "Europe/Astrakhan", "Europe/Athens", "Europe/Belgrade", "Europe/Berlin", "Europe/Bratislava",
+    "Europe/Brussels", "Europe/Bucharest", "Europe/Budapest", "Europe/Busingen", "Europe/Chisinau", "Europe/Copenhagen", "Europe/Dublin", "Europe/Gibraltar",
+    "Europe/Guernsey", "Europe/Helsinki", "Europe/Isle_of_Man", "Europe/Istanbul", "Europe/Jersey", "Europe/Kaliningrad", "Europe/Kirov", "Europe/Kyiv",
+    "Europe/Lisbon", "Europe/Ljubljana", "Europe/London", "Europe/Luxembourg", "Europe/Madrid", "Europe/Malta", "Europe/Mariehamn", "Europe/Minsk",
+    "Europe/Monaco", "Europe/Moscow", "Europe/Oslo", "Europe/Paris", "Europe/Podgorica", "Europe/Prague", "Europe/Riga", "Europe/Rome",
+    "Europe/Samara", "Europe/San_Marino", "Europe/Sarajevo", "Europe/Saratov", "Europe/Simferopol", "Europe/Skopje", "Europe/Sofia", "Europe/Stockholm",
+    "Europe/Tallinn", "Europe/Tirane", "Europe/Ulyanovsk", "Europe/Vaduz", "Europe/Vatican", "Europe/Vienna", "Europe/Vilnius", "Europe/Volgograd",
+    "Europe/Warsaw", "Europe/Zagreb", "Europe/Zurich", "Indian/Antananarivo", "Indian/Chagos", "Indian/Christmas", "Indian/Cocos", "Indian/Comoro",
+    "Indian/Kerguelen", "Indian/Mahe", "Indian/Maldives", "Indian/Mauritius", "Indian/Mayotte", "Indian/Reunion", "Pacific/Apia", "Pacific/Auckland",
+    "Pacific/Bougainville", "Pacific/Chatham", "Pacific/Chuuk", "Pacific/Easter", "Pacific/Efate", "Pacific/Fakaofo", "Pacific/Fiji", "Pacific/Funafuti",
+    "Pacific/Galapagos", "Pacific/Gambier", "Pacific/Guadalcanal", "Pacific/Guam", "Pacific/Honolulu", "Pacific/Kanton", "Pacific/Kiritimati", "Pacific/Kosrae",
+    "Pacific/Kwajalein", "Pacific/Majuro", "Pacific/Marquesas", "Pacific/Midway", "Pacific/Nauru", "Pacific/Niue", "Pacific/Norfolk", "Pacific/Noumea",
+    "Pacific/Pago_Pago", "Pacific/Palau", "Pacific/Pitcairn", "Pacific/Pohnpei", "Pacific/Port_Moresby", "Pacific/Rarotonga", "Pacific/Saipan", "Pacific/Tahiti",
+    "Pacific/Tarawa", "Pacific/Tongatapu", "Pacific/Wake", "Pacific/Wallis", "UTC",
+];
 pub(super) fn zones(key: &str) -> Option<&'static [&'static str]> {
     match key {
         "CI" => Some(&["Africa/Abidjan"]),

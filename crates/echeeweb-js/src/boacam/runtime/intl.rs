@@ -9,7 +9,7 @@ mod list;
 pub(super) use list::ListFormat;
 mod number;
 mod rules;
-pub(super) use number::{NumberFormat, PluralState, RelativeTime};
+pub(super) use number::{DurationFormat, NumberFormat, PluralState, RelativeTime};
 mod segment;
 pub(super) use segment::{Segmenter, Segments};
 mod tag;
@@ -469,6 +469,38 @@ impl Runtime {
         let k = self.box_value(input)?;
         self.temporary.push(k);
         Ok(Some(k))
+    }
+
+    pub(super) fn supported_values(&mut self, key: V) -> Js<V> {
+        // Calendar identifiers from the ECMA-402 calendar table, without aliases.
+        const CALENDARS: &[&str] = &[
+            "buddhist",
+            "chinese",
+            "coptic",
+            "dangi",
+            "ethioaa",
+            "ethiopic",
+            "gregory",
+            "hebrew",
+            "indian",
+            "islamic-civil",
+            "islamic-tbla",
+            "islamic-umalqura",
+            "iso8601",
+            "japanese",
+            "persian",
+            "roc",
+        ];
+        let values = match self.text_value(key)?.display().as_str() {
+            "calendar" => CALENDARS,
+            "collation" => data::COLLATIONS,
+            "currency" => data::CURRENCIES,
+            "numberingSystem" => data::NUMBERING_SYSTEMS,
+            "timeZone" => data::TIME_ZONES,
+            "unit" => data::SIMPLE_UNITS,
+            _ => return Err(invalid()),
+        };
+        self.array_of(values.iter().map(|name| V::text(name)))
     }
 
     pub(super) fn supported_locales(&mut self, args: &[V]) -> Js<V> {

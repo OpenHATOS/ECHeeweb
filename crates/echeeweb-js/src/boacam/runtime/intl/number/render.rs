@@ -13,7 +13,7 @@ pub(super) enum Input {
     Nan,
 }
 
-fn decimal(text: &str) -> Js<Decimal> {
+pub(super) fn decimal(text: &str) -> Js<Decimal> {
     // Leave room for percent scaling, exponents and rounding carry in the
     // fixed_decimal i16 magnitude range.
     if text.len() > 16000 {

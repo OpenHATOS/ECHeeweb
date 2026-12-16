@@ -633,7 +633,7 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 579 scripts in both strictness modes with normal and stress collection, for 2,316 runs.
+The suite runs 698 scripts in both strictness modes with normal and stress collection, for 2,792 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
 It excludes tests that require subclasses, generators or a second realm.
@@ -645,6 +645,10 @@ The suite includes 62 of 65 `Intl.Collator` scripts and all ten `String.prototyp
 Two collator scripts require a subclass or another realm.
 The third, `this-value-ignored.js`, also constructs `Intl.NumberFormat` and `Intl.DateTimeFormat`.
 The Rust tests check that a call to `Intl.Collator` ignores the receiver.
+The suite includes 20 of 25 `Intl.supportedValuesOf` scripts. Five need `DateTimeFormat` or `DisplayNames`.
+It includes 99 of 110 `Intl.DurationFormat` scripts. Five use a generator and four require `Temporal.Duration`.
+One needs the Temporal helper. The last checks `DateTimeFormat` before it checks the length of `DurationFormat.prototype.formatToParts`.
+Rust tests also check positive duration parts, the length property and option order.
 The suite includes 79 of 81 `Intl.ListFormat` scripts and 78 of 80 `Intl.RelativeTimeFormat` scripts.
 For each formatter, the other two scripts require a subclass or another realm.
 The suite includes 76 of 79 `Intl.Segmenter` scripts. One script needs a subclass and two need a separate realm.
@@ -818,6 +822,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
 | `Intl.Segmenter` | `segment_boundaries_and_independent_cursors` | Combining marks, emoji, isolated surrogates, word types, sentence boundaries and independent iterators |
+| `Intl.DurationFormat` | `duration_clock_and_exact_subseconds` | Digital time, fractions, signs, input limits, part units, property order and duration strings |
+| `Intl.supportedValuesOf` | 20 pinned Test262 scripts | Keys, sorted arrays, required values and agreement with other formatters |
 | `Intl.ListFormat` | `list_patterns_and_iterator_close` | Spanish and Hebrew separators, Māori suffixes, UTF-16 strings, option order and iterator errors |
 | `Intl.RelativeTimeFormat` | `relative_time_direction_digits_and_coercion` | Negative zero, exact offsets, Arabic patterns, rounded values, unit parts and option order |
 | `Intl.PluralRules` | `plural_selection_and_option_order`, `cldr_plural_examples` | Cardinal and ordinal categories, ranges, visible digits, compact exponents and CLDR examples |
@@ -884,6 +890,20 @@ The `compare` function retains its options when you pass it to `Array.prototype.
 Use `resolvedOptions()` to inspect the locale, usage, sensitivity, punctuation, collation, numeric order and case order.
 ICU4X 2.4.0 supplies sort data. For German search, Boacam uses the phonebook rules that CLDR specifies.
 Other search requests use the locale sort data. The compiled ICU4X data lacks dedicated search rules.
+
+Use `Intl.supportedValuesOf('numberingSystem')` to list the 78 decimal digit sets.
+The other keys are `calendar`, `collation`, `currency`, `timeZone` and `unit`. Each call returns a new sorted array.
+The lists use 16 calendar identifiers, ten collations, 307 CLDR currency codes and 45 simple units.
+The 445 time zone names come from the IANA country table, fixed offsets in `etcetera` and `UTC`.
+Calendar and time zone lists describe the data available to the interpreter. Date and time formatting remains incomplete.
+
+Use `new Intl.DurationFormat('en', {style:'digital'}).format('PT1.5H')` to get `1:30:00`.
+You can also pass an object such as `{hours:1, minutes:30}`.
+Use integral values with the same sign. Each of `years`, `months` and `weeks` must have a magnitude below 2³².
+The combined time from days through nanoseconds must have a magnitude below 2⁵³ seconds.
+Boacam checks that limit with integer nanoseconds. The `fractionalDigits` option selects zero through nine digits and truncates excess digits.
+Use `formatToParts()` to get the unit for each number or unit label. Clock and list separators have no unit.
+The default style is `short`. CLDR 49 supplies the unit patterns, list separators and digital clock patterns.
 
 Use `new Intl.Segmenter('en').segment('a😀b').containing(2)` to find the grapheme at UTF-16 index 2.
 The result has `segment` equal to `😀` and `index` equal to 1. Both code units belong to the same grapheme.

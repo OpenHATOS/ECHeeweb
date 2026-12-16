@@ -1,5 +1,7 @@
 //! ECMA-402 NumberFormat state shared by the instance and bound formatter.
 use super::*;
+mod duration;
+pub(in super::super) use duration::DurationFormat;
 mod options;
 mod plural;
 pub(in super::super) use plural::PluralState;

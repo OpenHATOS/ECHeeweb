@@ -18,6 +18,7 @@ pub(super) fn prefix<T>(mut base: &str, lookup: impl Fn(&str) -> Option<T>) -> O
     }
 }
 
+#[derive(Clone)]
 pub(super) struct NumberLocale {
     pub(super) base: &'static str,
     pub(super) expanded: String,
@@ -27,7 +28,7 @@ pub(super) struct NumberLocale {
 }
 
 impl Runtime {
-    fn digit_value(&mut self, v: V, low: i16, high: i16, default: i16) -> Js<i16> {
+    pub(super) fn digit_value(&mut self, v: V, low: i16, high: i16, default: i16) -> Js<i16> {
         if v == V::Undefined {
             return Ok(default);
         }

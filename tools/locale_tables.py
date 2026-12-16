@@ -192,6 +192,7 @@ def unit_tables(directory):
     yield f"pub(super) const RATIOS: &[&str] = &{json.dumps(ratios)};"
     categories = CATEGORIES
     patterns = {}
+    clocks = {}
     groups = {}
     with archive(directory, "cldr-units-full-49.0.0.tgz") as f:
         for member in sorted(f, key=lambda m: m.name):
@@ -199,6 +200,10 @@ def unit_tables(directory):
                 continue
             tag = member.name.split("/")[-2]
             data = json.load(f.extractfile(member))["main"][tag]["units"]
+            clock = data["durationUnit-type-hms"]["durationUnitPattern"]
+            if not re.fullmatch(r"hh?[:.]mm[:.]ss", clock):
+                raise ValueError(clock)
+            clocks.setdefault(clock, []).append(tag)
             indices = []
             for width in ("long", "short", "narrow"):
                 units = {key.partition("-")[2]: value for key, value in data[width].items() if "-" in key}
@@ -213,6 +218,18 @@ def unit_tables(directory):
                 text = data[width]["per"]["compoundUnitPattern"]
                 indices.append(patterns.setdefault(text, len(patterns)))
             groups.setdefault(tuple(indices), []).append(tag)
+    yield "#[rustfmt::skip]"
+    yield "pub(super) fn duration_clock(locale: &str) -> Option<(bool, &'static str, &'static str)> {"
+    yield "    match locale {"
+    for clock, tags in sorted(clocks.items()):
+        labels = "\n        | ".join(
+            " | ".join(map(json.dumps, tags[i:i+8])) for i in range(0, len(tags), 8)
+        )
+        padded = "true" if clock.startswith("hh") else "false"
+        yield f'        {labels} => Some(({padded}, "{clock[-6]}", "{clock[-3]}")),'
+    yield "        _ => None,"
+    yield "    }"
+    yield "}"
     if len(patterns) > 65536:
         raise ValueError("Too many unit patterns")
     yield "#[rustfmt::skip]"
@@ -457,6 +474,15 @@ def relative_tables(directory):
     yield "}"
 
 
+def supported(name, keys):
+    yield "#[rustfmt::skip]"
+    yield f"pub(super) const {name}: &[&str] = &["
+    values = sorted(set(keys))
+    for i in range(0, len(values), 8):
+        yield "    " + json.dumps(values[i:i+8])[1:-1] + ","
+    yield "];"
+
+
 def generate(directory):
     with archive(directory, "cldr-core-49.0.0.tgz") as core:
         def supplemental(name):
@@ -495,6 +521,7 @@ def generate(directory):
             hours[key] = [cycles[x[0]] for x in patterns]
         yield from table("hours", hours)
         systems = supplemental("numberingSystems")
+        yield from supported("NUMBERING_SYSTEMS", (k for k, v in systems.items() if v["_type"] == "numeric"))
         yield "pub(super) fn digits(key: &str) -> Option<&'static str> {"
         yield "    match key {"
         for key, system in sorted(systems.items()):
@@ -594,6 +621,7 @@ def generate(directory):
                 raise ValueError(f"Number system mismatch for {tag}")
         yield from compact_tables(compact)
         yield from currency_names(localized_names)
+        yield from supported("CURRENCIES", (k for table in currencies.values() for k in table if re.fullmatch("[A-Z]{3}", k)))
         yield from currency_symbols(currencies)
         yield from table("numbers", distinct)
         yield "#[rustfmt::skip]"
@@ -614,7 +642,9 @@ def generate(directory):
         yield "}"
 
     with archive(directory, "core.zip") as core:
-        yield from table("collations", collations(core))
+        rows = collations(core)
+        yield from supported("COLLATIONS", (k for values in rows.values() for k in values))
+        yield from table("collations", rows)
 
     with archive(directory, "tzdata2026f.tar.gz") as tz:
         # zone.tab preserves country-specific link names for regions that
@@ -625,6 +655,12 @@ def generate(directory):
                 region, _, zone, *_ = line.split("\t")
                 zones.setdefault(region, []).append(zone)
         yield "// IANA tzdata 2026f zone.tab (public domain)."
+        primary = {name for values in zones.values() for name in values}
+        primary.add("UTC")
+        for line in tz.extractfile("etcetera").read().decode().splitlines():
+            if line.startswith("Zone") and line.split()[1].startswith(("Etc/GMT+", "Etc/GMT-")):
+                primary.add(line.split()[1])
+        yield from supported("TIME_ZONES", primary)
         yield from table("zones", {k: sorted(v) for k, v in zones.items()})
 
 

@@ -2695,3 +2695,30 @@ fn dynamic_functions_use_global_scope_and_validate_delimiters() {
         }
     }
 }
+
+#[test]
+fn duration_clock_and_exact_subseconds() {
+    for stress in [false, true] {
+        for source in [
+            "let d=new Intl.DurationFormat('en',{style:'digital'});let p=d.formatToParts('PT7H8M9.123456789S');p.map(x=>x.value).join('')==='7:08:09.123456789'&&p.map(x=>x.unit).join()==='hour,,minute,,second,second,second'&&d.formatToParts.length===1",
+            "['long','short','narrow','digital'].every(style=>{let f=new Intl.DurationFormat('en',{style});let v={years:2,hours:1,seconds:4};return f.formatToParts(v).map(p=>p.value).join('')===f.format(v)})",
+            "let d=new Intl.DurationFormat('en',{style:'digital'});try{d.format({seconds:9007199254740991,nanoseconds:1000000000})}catch(e){e instanceof RangeError}",
+            "let d=new Intl.DurationFormat('en',{style:'digital'});d.format('PT1.5H')==='1:30:00'&&d.format('-PT0,000000001S')==='-0:00:00.000000001'",
+            "let d=new Intl.DurationFormat('en',{style:'digital',fractionalDigits:3});d.format({seconds:1,milliseconds:2,microseconds:999})==='0:00:01.002'",
+            "let d=new Intl.DurationFormat('fi',{style:'digital'});d.format({hours:2,seconds:3})==='2.00.03'",
+            "let d=new Intl.DurationFormat('en',{style:'digital'});d.format({nanoseconds:9007199254740992})==='0:00:9007199.254740992'",
+            "let d=new Intl.DurationFormat('en');['P','PT','P1DT','P1M1Y','PT1S2S','PT1.5H2M','PT1.0000000000S','P1.2D'].every(s=>{try{d.format(s)}catch(e){return e instanceof RangeError}})",
+            "let a=[];new Intl.DurationFormat('en',new Proxy({},{get(t,k){a.push(k)}}));a.join()==='localeMatcher,numberingSystem,style,years,yearsDisplay,months,monthsDisplay,weeks,weeksDisplay,days,daysDisplay,hours,hoursDisplay,minutes,minutesDisplay,seconds,secondsDisplay,milliseconds,millisecondsDisplay,microseconds,microsecondsDisplay,nanoseconds,nanosecondsDisplay,fractionalDigits'",
+            "let a=[];new Intl.DurationFormat('en').format(new Proxy({days:1},{get(t,k){a.push(k);return t[k]}}));a.join()==='days,hours,microseconds,milliseconds,minutes,months,nanoseconds,seconds,weeks,years'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
