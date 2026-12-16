@@ -3917,6 +3917,11 @@ fn run_suite(
                     limits.text_units = 32 * 1024 * 1024;
                     limits.timeout = std::time::Duration::from_secs(240);
                 }
+                // Concurrent stress runs share CPU time. Keep the same
+                // instruction budget for the immutable buffer checks.
+                if report_var == "BOACAM_IMMUTABLE_REPORT" && stress_gc {
+                    limits.timeout = std::time::Duration::from_secs(90);
+                }
                 if report_var == "BOACAM_TYPED_REPORT" {
                     // Test262 repeats cases across element types and buffer modes.
                     limits.instructions = 16_000_000;
