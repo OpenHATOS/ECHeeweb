@@ -4,7 +4,7 @@ use super::types::wrong_type;
 use super::*;
 use temporal_rs::{
     Calendar, PlainDate, ZonedDateTime,
-    options::{Overflow, RelativeTo},
+    options::{Disambiguation, OffsetDisambiguation, Overflow, RelativeTo},
     partial::{PartialDate, PartialZonedDateTime},
 };
 
@@ -96,6 +96,15 @@ impl Runtime {
         kind: DateFields,
         patch: Option<Calendar>,
     ) -> Js<PartialZonedDateTime> {
+        self.read_date_fields(k, kind, patch)
+            .map(|(fields, _)| fields)
+    }
+    pub(super) fn read_date_fields(
+        &mut self,
+        k: Key,
+        kind: DateFields,
+        patch: Option<Calendar>,
+    ) -> Js<(PartialZonedDateTime, bool)> {
         let mut bag = PartialZonedDateTime::new();
         let partial = patch.is_some();
         bag.calendar = if let Some(calendar) = patch {
@@ -121,13 +130,21 @@ impl Runtime {
             fields.era_year = self.bag_number(k, "eraYear")?;
         }
         let time = &mut bag.fields.time;
+        // Options are read after the fields. Remember negative components
+        // for overflow rejection while storing constrained unsigned values.
+        let mut negative = false;
+        let mut clock = |rt: &mut Self, name: &str| -> Js<Option<i32>> {
+            let value = rt.bag_number(k, name)?;
+            negative |= value.is_some_and(|n| n < 0);
+            Ok(value)
+        };
         let byte = |n: i32| n.clamp(0, 255) as u8;
         let short = |n: i32| n.clamp(0, 65535) as u16;
         if matches!(kind, DateFields::DateTime | DateFields::Zoned) {
-            time.hour = self.bag_number(k, "hour")?.map(byte);
-            time.microsecond = self.bag_number(k, "microsecond")?.map(short);
-            time.millisecond = self.bag_number(k, "millisecond")?.map(short);
-            time.minute = self.bag_number(k, "minute")?.map(byte);
+            time.hour = clock(self, "hour")?.map(byte);
+            time.microsecond = clock(self, "microsecond")?.map(short);
+            time.millisecond = clock(self, "millisecond")?.map(short);
+            time.minute = clock(self, "minute")?.map(byte);
         }
         fields.month = self.bag_positive(k, "month")?;
         let code = self.get(k, "monthCode")?;
@@ -139,7 +156,7 @@ impl Runtime {
             fields.month_code = Some(code.display().parse().map_err(temporal_error)?);
         }
         if matches!(kind, DateFields::DateTime | DateFields::Zoned) {
-            time.nanosecond = self.bag_number(k, "nanosecond")?.map(short);
+            time.nanosecond = clock(self, "nanosecond")?.map(short);
             if kind == DateFields::Zoned {
                 let offset = self.get(k, "offset")?;
                 if offset != V::Undefined {
@@ -150,8 +167,8 @@ impl Runtime {
                     bag.fields.offset = Some(offset.display().parse().map_err(temporal_error)?);
                 }
             }
-            time.second = self.bag_number(k, "second")?.map(byte);
-            if kind == DateFields::Zoned {
+            time.second = clock(self, "second")?.map(byte);
+            if kind == DateFields::Zoned && !partial {
                 let tz = self.get(k, "timeZone")?;
                 if tz != V::Undefined {
                     bag.timezone = Some(self.temporal_zone(tz)?);
@@ -160,10 +177,10 @@ impl Runtime {
         }
         fields.year = self.bag_number(k, "year")?;
         if partial {
-            if fields.is_empty() {
+            if fields.is_empty() && time.is_empty() && bag.fields.offset.is_none() {
                 return Err(wrong_type());
             }
-            return Ok(bag);
+            return Ok((bag, negative));
         }
         if (kind != DateFields::YearMonth && fields.day.is_none())
             || (fields.month.is_none() && fields.month_code.is_none())
@@ -171,7 +188,7 @@ impl Runtime {
         {
             return Err(wrong_type());
         }
-        Ok(bag)
+        Ok((bag, negative))
     }
 
     pub(super) fn relative_bag(&mut self, k: Key) -> Js<RelativeTo> {
@@ -185,52 +202,53 @@ impl Runtime {
         }
     }
 
-    pub(super) fn zoned_argument(&mut self, v: V, options: V) -> Js<ZonedDateTime> {
-        use temporal_rs::{
-            options::{Disambiguation, OffsetDisambiguation},
-            parsed_intermediates::ParsedZonedDateTime,
-        };
-        let read_options = |runtime: &mut Runtime| -> Js<_> {
-            let mut disambiguation = Disambiguation::Compatible;
-            let mut offset = OffsetDisambiguation::Reject;
-            if options != V::Undefined {
-                let k = options.key()?;
-                let mode = runtime.get(k, "disambiguation")?;
-                if mode != V::Undefined {
-                    disambiguation = runtime
-                        .text_value(mode)?
-                        .display()
-                        .parse()
-                        .map_err(|_| range())?;
-                }
-                let mode = runtime.get(k, "offset")?;
-                if mode != V::Undefined {
-                    offset = runtime
-                        .text_value(mode)?
-                        .display()
-                        .parse()
-                        .map_err(|_| range())?;
-                }
+    pub(super) fn zoned_options(
+        &mut self,
+        options: V,
+        mut offset: OffsetDisambiguation,
+    ) -> Js<(Disambiguation, OffsetDisambiguation, Option<Overflow>)> {
+        let mut disambiguation = Disambiguation::Compatible;
+
+        if options != V::Undefined {
+            let k = options.key()?;
+            let mode = self.get(k, "disambiguation")?;
+            if mode != V::Undefined {
+                disambiguation = self
+                    .text_value(mode)?
+                    .display()
+                    .parse()
+                    .map_err(|_| range())?;
             }
-            Ok((
-                disambiguation,
-                offset,
-                runtime.overflow_option(options.clone())?,
-            ))
-        };
+            let mode = self.get(k, "offset")?;
+            if mode != V::Undefined {
+                offset = self
+                    .text_value(mode)?
+                    .display()
+                    .parse()
+                    .map_err(|_| range())?;
+            }
+        }
+        Ok((disambiguation, offset, self.overflow_option(options)?))
+    }
+    pub(super) fn zoned_argument(&mut self, v: V, options: V) -> Js<ZonedDateTime> {
+        use temporal_rs::parsed_intermediates::ParsedZonedDateTime;
         let provider = zone::provider();
         match v {
             V::Object(k) => {
                 if let ObjectKind::ZonedDateTime(z) = &self.object(k)?.kind {
                     let result = (**z).clone();
-                    read_options(self)?;
+                    self.zoned_options(options, OffsetDisambiguation::Reject)?;
                     return Ok(result);
                 }
-                let bag = self.date_fields(k, DateFields::Zoned, None)?;
+                let (bag, negative) = self.read_date_fields(k, DateFields::Zoned, None)?;
                 if bag.timezone.is_none() {
                     return Err(wrong_type());
                 }
-                let (dis, offset, overflow) = read_options(self)?;
+                let (dis, offset, overflow) =
+                    self.zoned_options(options, OffsetDisambiguation::Reject)?;
+                if negative && overflow == Some(Overflow::Reject) {
+                    return Err(range());
+                }
                 ZonedDateTime::from_partial_with_provider(
                     bag,
                     overflow,
@@ -246,7 +264,7 @@ impl Runtime {
                 let parsed =
                     ParsedZonedDateTime::from_utf8_with_provider(text.as_bytes(), &provider)
                         .map_err(temporal_error)?;
-                let (dis, offset, _) = read_options(self)?;
+                let (dis, offset, _) = self.zoned_options(options, OffsetDisambiguation::Reject)?;
                 ZonedDateTime::from_parsed_with_provider(parsed, dis, offset, &provider)
                     .map_err(temporal_error)
             }

@@ -9,7 +9,7 @@ use temporal_rs::{
 };
 
 impl Runtime {
-    fn optional_clock(&mut self, value: V) -> Js<Option<PlainTime>> {
+    pub(super) fn optional_clock(&mut self, value: V) -> Js<Option<PlainTime>> {
         if value == V::Undefined {
             return Ok(None);
         }

@@ -240,6 +240,36 @@ const METHODS: &[(&str, usize)] = &[
     ("Temporal.Now.plainTimeISO", 0),
     ("Temporal.Now.timeZoneId", 0),
     ("Temporal.Now.zonedDateTimeISO", 0),
+    ("Temporal.PlainDateTime.compare", 2),
+    ("Temporal.PlainDateTime.prototype.add", 1),
+    ("Temporal.PlainDateTime.prototype.subtract", 1),
+    ("Temporal.PlainDateTime.prototype.since", 1),
+    ("Temporal.PlainDateTime.prototype.until", 1),
+    ("Temporal.PlainDateTime.prototype.withCalendar", 1),
+    ("Temporal.PlainDateTime.prototype.round", 1),
+    ("Temporal.PlainDateTime.prototype.with", 1),
+    ("Temporal.PlainDateTime.prototype.valueOf", 0),
+    ("Temporal.PlainDateTime.prototype.withPlainTime", 0),
+    ("Temporal.PlainDateTime.prototype.toPlainDate", 0),
+    ("Temporal.PlainDateTime.prototype.toPlainTime", 0),
+    ("Temporal.ZonedDateTime.compare", 2),
+    ("Temporal.ZonedDateTime.prototype.add", 1),
+    ("Temporal.ZonedDateTime.prototype.subtract", 1),
+    ("Temporal.ZonedDateTime.prototype.since", 1),
+    ("Temporal.ZonedDateTime.prototype.until", 1),
+    ("Temporal.ZonedDateTime.prototype.with", 1),
+    ("Temporal.ZonedDateTime.prototype.getTimeZoneTransition", 1),
+    ("Temporal.ZonedDateTime.prototype.toLocaleString", 0),
+    ("Temporal.ZonedDateTime.prototype.withCalendar", 1),
+    ("Temporal.ZonedDateTime.prototype.round", 1),
+    ("Temporal.ZonedDateTime.prototype.withTimeZone", 1),
+    ("Temporal.ZonedDateTime.prototype.valueOf", 0),
+    ("Temporal.ZonedDateTime.prototype.withPlainTime", 0),
+    ("Temporal.ZonedDateTime.prototype.toPlainDate", 0),
+    ("Temporal.ZonedDateTime.prototype.toPlainTime", 0),
+    ("Temporal.ZonedDateTime.prototype.startOfDay", 0),
+    ("Temporal.ZonedDateTime.prototype.hoursInDay", 0),
+    ("Temporal.ZonedDateTime.prototype.toPlainDateTime", 0),
     ("Temporal.PlainTime.compare", 2),
     ("Temporal.PlainTime.prototype.add", 1),
     ("Temporal.PlainTime.prototype.subtract", 1),
@@ -1181,6 +1211,7 @@ impl Runtime {
                         | "daysInYear"
                         | "monthsInYear"
                         | "inLeapYear"
+                        | "hoursInDay"
                         | "timeZoneId"
                         | "offset"
                         | "offsetNanoseconds"
@@ -1357,6 +1388,7 @@ impl Runtime {
         if matches!(
             id,
             "Temporal.Instant.prototype.toLocaleString"
+                | "Temporal.ZonedDateTime.prototype.toLocaleString"
                 | "Temporal.PlainTime.prototype.toLocaleString"
                 | "Temporal.PlainDate.prototype.toLocaleString"
                 | "Temporal.PlainDateTime.prototype.toLocaleString"

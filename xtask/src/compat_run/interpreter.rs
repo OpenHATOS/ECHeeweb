@@ -2972,6 +2972,18 @@ fn boacam_plain_time() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_zoned_datetime() -> Result<(), String> {
+    temporal_suite("ZonedDateTime", "BOACAM_ZONED_DATETIME_REPORT", 906)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_plain_datetime() -> Result<(), String> {
+    temporal_suite("PlainDateTime", "BOACAM_PLAIN_DATETIME_REPORT", 779)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_plain_date() -> Result<(), String> {
     temporal_suite("PlainDate", "BOACAM_PLAIN_DATE_REPORT", 656)
 }
@@ -3803,6 +3815,16 @@ fn run_suite(
                     limits.entries = 2_000_000;
                     limits.text_units = 32 * 1024 * 1024;
                     limits.timeout = std::time::Duration::from_secs(240);
+                }
+                // Both equal-epoch tests check all 55 unit pairs at three
+                // instants in four zones, including all ten duration fields.
+                if matches!(
+                    *path,
+                    "Temporal/ZonedDateTime/prototype/since/same-epoch-nanoseconds.js"
+                        | "Temporal/ZonedDateTime/prototype/until/same-epoch-nanoseconds.js"
+                ) {
+                    limits.instructions = 4_000_000;
+                    limits.timeout = std::time::Duration::from_secs(90);
                 }
                 // The date arithmetic tables trigger over 300,000 collections
                 // per stress run. Keep the normal instruction and heap limits.

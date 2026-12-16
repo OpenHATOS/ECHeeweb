@@ -237,6 +237,17 @@ jobs:
           test -s "$BOACAM_NOW_INTL_REPORT"
           test -s "$BOACAM_PLAIN_DATE_REPORT"
 
+      - name: Check plain and zoned date-time operations
+        if: matrix.suite == 'temporal'
+        env:
+          BOACAM_PLAIN_DATETIME_REPORT: ${{ runner.temp }}/boacam-reports/plain-datetime.tsv
+          BOACAM_ZONED_DATETIME_REPORT: ${{ runner.temp }}/boacam-reports/zoned-datetime.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_plain_datetime boacam_zoned_datetime
+          test -s "$BOACAM_PLAIN_DATETIME_REPORT"
+          test -s "$BOACAM_ZONED_DATETIME_REPORT"
+
       - name: Check Date, Temporal.Instant and Temporal.Duration
         if: matrix.suite == 'intrinsics'
         env:

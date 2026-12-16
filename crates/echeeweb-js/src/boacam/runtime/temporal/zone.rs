@@ -13,7 +13,7 @@ use timezone_provider::{
     },
 };
 type Result<T> = std::result::Result<T, Error>;
-pub(super) fn provider() -> impl timezone_provider::provider::TimeZoneProvider {
+pub(in super::super) fn provider() -> impl timezone_provider::provider::TimeZoneProvider {
     NormalizerAndResolver::new(Resolver)
 }
 struct Resolver;

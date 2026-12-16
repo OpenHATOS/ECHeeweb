@@ -94,6 +94,20 @@ impl Runtime {
                 ObjectKind::ZonedDateTime(Rc::new(date)),
             );
         }
+        if id == "Temporal.PlainDateTime.compare" {
+            let a = self.datetime_argument(arg(args, 0), V::Undefined)?;
+            let b = self.datetime_argument(arg(args, 1), V::Undefined)?;
+            return Ok(V::Number(a.compare_iso(&b) as i8 as f64));
+        }
+        if id == "Temporal.ZonedDateTime.compare" {
+            let a = self.zoned_argument(arg(args, 0), V::Undefined)?;
+            let b = self.zoned_argument(arg(args, 1), V::Undefined)?;
+            return Ok(V::Number(
+                a.epoch_nanoseconds()
+                    .as_i128()
+                    .cmp(&b.epoch_nanoseconds().as_i128()) as i8 as f64,
+            ));
+        }
         if id == "Temporal.PlainTime.compare" {
             let a = self.clock_argument(arg(args, 0), V::Undefined)?;
             let b = self.clock_argument(arg(args, 1), V::Undefined)?;
@@ -139,6 +153,12 @@ impl Runtime {
                 && matches!(field, "toString" | "toJSON" | "equals" | "toZonedDateTime")
             {
                 return self.temporal_conversion(class, field, this.key()?, args);
+            }
+            if class == "Temporal.PlainDateTime" {
+                return self.plain_datetime_method(this.key()?, field, args);
+            }
+            if class == "Temporal.ZonedDateTime" {
+                return self.zoned_method(this.key()?, field, args);
             }
             if class == "Temporal.Duration"
                 && matches!(

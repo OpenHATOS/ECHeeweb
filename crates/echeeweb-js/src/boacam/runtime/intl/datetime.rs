@@ -11,6 +11,7 @@ enum Mode {
     Date,
     Time,
     Both,
+    Zoned,
 }
 type Fields = std::collections::BTreeMap<&'static str, String>;
 
@@ -132,6 +133,22 @@ impl Runtime {
         args: &[V],
         new: Option<Key>,
     ) -> Js<V> {
+        if id == "Temporal.ZonedDateTime.prototype.toLocaleString" {
+            let ObjectKind::ZonedDateTime(z) = &self.object(this.key()?)?.kind else {
+                return Err(incompatible_date());
+            };
+            let z = z.clone();
+            let mut state = self.date_options(args, Mode::Zoned)?;
+            if !z.calendar().is_iso() && z.calendar().identifier() != state.calendar {
+                return Err(invalid());
+            }
+            let name = z
+                .time_zone()
+                .identifier_with_provider(&super::super::temporal::zone::provider())
+                .map_err(|_| invalid())?;
+            state.zone = Zone::parse(&name)?;
+            return self.date_output(state.render(z.epoch_milliseconds(), None)?, false, false);
+        }
         if id.starts_with("Temporal.") {
             let mode = match (id, &self.object(this.key()?)?.kind) {
                 ("Temporal.PlainTime.prototype.toLocaleString", ObjectKind::PlainTime(_)) => {

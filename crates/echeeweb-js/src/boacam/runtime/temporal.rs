@@ -9,10 +9,11 @@ use temporal_rs::{
     parsers::Precision,
 };
 mod conversions;
+mod datetime;
 mod fields;
 mod plain;
 mod types;
-mod zone;
+pub(super) mod zone;
 
 fn range() -> Fault {
     Fault::Native(NativeError::Range, "Invalid Temporal value")

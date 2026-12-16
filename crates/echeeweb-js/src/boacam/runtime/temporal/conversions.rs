@@ -26,22 +26,34 @@ pub(super) fn parse_clock(text: &str) -> Js<PlainTime> {
     PlainTime::from_utf8(format!("T{text}").as_bytes()).map_err(temporal_error)
 }
 impl Runtime {
-    fn datetime_argument(&mut self, value: V, options: V) -> Js<PlainDateTime> {
+    pub(super) fn datetime_fields(
+        &mut self,
+        k: Key,
+        patch: Option<temporal_rs::Calendar>,
+        options: V,
+    ) -> Js<(PartialDateTime, Option<temporal_rs::options::Overflow>)> {
+        let (bag, negative) = self.read_date_fields(k, DateFields::DateTime, patch)?;
+        let overflow = self.overflow_option(options)?;
+        if negative && overflow == Some(temporal_rs::options::Overflow::Reject) {
+            return Err(range());
+        }
+        let mut partial = PartialDateTime {
+            calendar: bag.calendar,
+            ..Default::default()
+        };
+        partial.fields.calendar_fields = bag.fields.calendar_fields;
+        partial.fields.time = bag.fields.time;
+        Ok((partial, overflow))
+    }
+    pub(super) fn datetime_argument(&mut self, value: V, options: V) -> Js<PlainDateTime> {
         let result = match value {
             V::Object(k) => match &self.object(k)?.kind {
                 ObjectKind::PlainDateTime(v) => (**v).clone(),
                 ObjectKind::PlainDate(v) => v.to_plain_date_time(None).map_err(temporal_error)?,
                 ObjectKind::ZonedDateTime(v) => v.to_plain_date_time(),
                 _ => {
-                    let bag = self.date_fields(k, DateFields::DateTime, None)?;
-                    let mut partial = PartialDateTime {
-                        calendar: bag.calendar,
-                        ..Default::default()
-                    };
-                    partial.fields.calendar_fields = bag.fields.calendar_fields;
-                    partial.fields.time = bag.fields.time;
-                    return PlainDateTime::from_partial(partial, self.overflow_option(options)?)
-                        .map_err(temporal_error);
+                    let (partial, overflow) = self.datetime_fields(k, None, options)?;
+                    return PlainDateTime::from_partial(partial, overflow).map_err(temporal_error);
                 }
             },
             V::String(_) => {

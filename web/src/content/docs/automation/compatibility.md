@@ -680,6 +680,12 @@ It saves the 48 checks for 12 locale scripts in `time-intl.tsv`.
 The `now.tsv` report has 284 checks for the 66 `Temporal.Now` scripts and five scripts for the `Temporal` object.
 The `now-intl.tsv` report adds 12 checks for three time zone scripts.
 
+The `plain-datetime.tsv` report covers 779 scripts for `Temporal.PlainDateTime` in 3,116 checks.
+The `zoned-datetime.tsv` report covers 906 scripts for `Temporal.ZonedDateTime` in 3,624 checks.
+The two equal-epoch tests for `since` and `until` check 660 combinations each.
+Each test has a limit of four million instructions and 90 seconds.
+These reports cover the built-ins directory. The locale tests run separately.
+
 The `utility.tsv` report covers 917 of 957 scripts in 3,642 checks.
 It includes all 327 scripts for `Math` and all 153 for `Reflect`.
 It also covers 164 of 166 scripts for `JSON` and 273 of 311 for `Proxy`.
@@ -736,6 +742,10 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_DURATION_REPORT="$PWD/duration.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_duration -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_DATE_REPORT="$PWD/plain-date.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_date -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_DATETIME_REPORT="$PWD/plain-datetime.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_datetime -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_ZONED_DATETIME_REPORT="$PWD/zoned-datetime.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_zoned_datetime -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_TIME_REPORT="$PWD/plain-time.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_time -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_TIME_INTL_REPORT="$PWD/time-intl.tsv" \
@@ -1051,6 +1061,15 @@ Use `Temporal.Now.instant()` for the current instant. It uses the same milliseco
 The default time zone is UTC. Use `Temporal.Now.zonedDateTimeISO("Asia/Tokyo")` to select a different zone.
 A formatter uses its time zone for an instant. A plain date or time keeps its original fields.
 
+Use `Temporal.PlainDateTime` for a calendar date and a clock time without a time zone.
+Use `Temporal.ZonedDateTime` to include the zone rules in date arithmetic.
+For example, create a value with `let z = Temporal.ZonedDateTime.from("2024-03-10T00:00[America/New_York]")`.
+The value of `z.hoursInDay` is 23 because the clock moves forward one hour.
+The expression `z.add({days: 1})` gives midnight on March 11.
+The expression `z.add({hours: 24})` gives 01:00 on March 11.
+Use `z.getTimeZoneTransition("next")` to get the next change in the UTC offset.
+This method returns `null` if the zone has no further changes.
+
 The other Temporal types have partial support. The interpreter does not yet support all calendar operations.
 
 #### Iterator methods and patterns
@@ -1194,6 +1213,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
 | `Temporal.PlainTime`, `Temporal.Now` | `temporal_instants_and_calendar_fields`, `plain-time.tsv`, `now.tsv`, `time-intl.tsv`, `now-intl.tsv` | Clock precision, midnight, time zones and locale options |
+| `Temporal.PlainDateTime`, `Temporal.ZonedDateTime` | `temporal_instants_and_calendar_fields`, `plain-datetime.tsv`, `zoned-datetime.tsv` | Calendar fields, time intervals and offset transitions |
 | `Temporal.PlainDate` | `temporal_instants_and_calendar_fields`, `plain-date.tsv` | Date arithmetic, calendars, format and conversion to a zoned time |
 | `Temporal.Duration` | `temporal_instants_and_calendar_fields`, `duration.tsv` | Field changes, calendar units, time zones and rounding |
 | `Date`, `Temporal.Instant` | `temporal_instants_and_calendar_fields`, `date.tsv`, `instant.tsv` | Time limits, epoch conversion, rounding and time zones |

@@ -124,11 +124,20 @@ impl Runtime {
                 locale.push_str(&format!("-{key}-{value}"));
             }
         }
-        let zone = Zone::parse(
-            &self
-                .intl_option(opt, "timeZone", &[])?
-                .unwrap_or_else(|| "UTC".into()),
-        )?;
+        let zone = if mode == Mode::Zoned {
+            if let Some(k) = opt
+                && self.get(k, "timeZone")? != V::Undefined
+            {
+                return Err(incompatible_date());
+            }
+            Zone::parse("UTC")?
+        } else {
+            Zone::parse(
+                &self
+                    .intl_option(opt, "timeZone", &[])?
+                    .unwrap_or_else(|| "UTC".into()),
+            )?
+        };
         let mut fields = Fields::new();
         for (key, allowed) in COMPONENTS {
             if key == "fractionalSecondDigits" {
@@ -178,7 +187,12 @@ impl Runtime {
                         fields.insert(key, "numeric".into());
                     }
                 }
-                if matches!(mode, Mode::Time | Mode::Both) {
+                if mode == Mode::Zoned {
+                    fields
+                        .entry("timeZoneName")
+                        .or_insert_with(|| "short".into());
+                }
+                if matches!(mode, Mode::Time | Mode::Both | Mode::Zoned) {
                     for key in ["hour", "minute", "second"] {
                         fields.insert(key, "numeric".into());
                     }
