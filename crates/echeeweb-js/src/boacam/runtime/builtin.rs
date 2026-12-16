@@ -232,6 +232,21 @@ const METHODS: &[(&str, usize)] = &[
     ("Temporal.PlainYearMonth.prototype.daysInYear", 0),
     ("Temporal.PlainYearMonth.prototype.monthsInYear", 0),
     ("Temporal.PlainYearMonth.prototype.inLeapYear", 0),
+    ("Temporal.PlainYearMonth.compare", 2),
+    ("Temporal.PlainMonthDay.prototype.equals", 1),
+    ("Temporal.PlainMonthDay.prototype.with", 1),
+    ("Temporal.PlainMonthDay.prototype.toPlainDate", 1),
+    ("Temporal.PlainMonthDay.prototype.toLocaleString", 0),
+    ("Temporal.PlainMonthDay.prototype.valueOf", 0),
+    ("Temporal.PlainYearMonth.prototype.equals", 1),
+    ("Temporal.PlainYearMonth.prototype.with", 1),
+    ("Temporal.PlainYearMonth.prototype.toPlainDate", 1),
+    ("Temporal.PlainYearMonth.prototype.add", 1),
+    ("Temporal.PlainYearMonth.prototype.subtract", 1),
+    ("Temporal.PlainYearMonth.prototype.since", 1),
+    ("Temporal.PlainYearMonth.prototype.until", 1),
+    ("Temporal.PlainYearMonth.prototype.toLocaleString", 0),
+    ("Temporal.PlainYearMonth.prototype.valueOf", 0),
     ("Temporal.PlainYearMonth.from", 1),
     ("Temporal.PlainMonthDay.from", 1),
     ("Temporal.Now.instant", 0),
@@ -1389,6 +1404,8 @@ impl Runtime {
             id,
             "Temporal.Instant.prototype.toLocaleString"
                 | "Temporal.ZonedDateTime.prototype.toLocaleString"
+                | "Temporal.PlainMonthDay.prototype.toLocaleString"
+                | "Temporal.PlainYearMonth.prototype.toLocaleString"
                 | "Temporal.PlainTime.prototype.toLocaleString"
                 | "Temporal.PlainDate.prototype.toLocaleString"
                 | "Temporal.PlainDateTime.prototype.toLocaleString"

@@ -11,6 +11,7 @@ use temporal_rs::{
 mod conversions;
 mod datetime;
 mod fields;
+mod partial;
 mod plain;
 mod types;
 pub(super) mod zone;

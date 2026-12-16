@@ -248,6 +248,15 @@ jobs:
           test -s "$BOACAM_PLAIN_DATETIME_REPORT"
           test -s "$BOACAM_ZONED_DATETIME_REPORT"
 
+      - name: Check Temporal.PlainMonthDay and Temporal.PlainYearMonth
+        if: matrix.suite == 'temporal'
+        env:
+          BOACAM_PARTIAL_DATE_REPORT: ${{ runner.temp }}/boacam-reports/partial-date.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_partial_date -- --ignored --nocapture
+          test -s "$BOACAM_PARTIAL_DATE_REPORT"
+
       - name: Check Date, Temporal.Instant and Temporal.Duration
         if: matrix.suite == 'intrinsics'
         env:

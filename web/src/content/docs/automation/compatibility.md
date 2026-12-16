@@ -686,6 +686,9 @@ The two equal-epoch tests for `since` and `until` check 660 combinations each.
 Each test has a limit of four million instructions and 90 seconds.
 These reports cover the built-ins directory. The locale tests run separately.
 
+The `partial-date.tsv` report covers 199 `Temporal.PlainMonthDay` scripts and 511 `Temporal.PlainYearMonth` scripts in 2,840 checks.
+It tests reference fields, leap years and conversions to full dates.
+
 The `utility.tsv` report covers 917 of 957 scripts in 3,642 checks.
 It includes all 327 scripts for `Math` and all 153 for `Reflect`.
 It also covers 164 of 166 scripts for `JSON` and 273 of 311 for `Proxy`.
@@ -742,6 +745,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_DURATION_REPORT="$PWD/duration.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_duration -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_DATE_REPORT="$PWD/plain-date.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_date -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_PARTIAL_DATE_REPORT="$PWD/partial-date.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_partial_date -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_DATETIME_REPORT="$PWD/plain-datetime.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_datetime -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_ZONED_DATETIME_REPORT="$PWD/zoned-datetime.tsv" \
@@ -1070,7 +1075,11 @@ The expression `z.add({hours: 24})` gives 01:00 on March 11.
 Use `z.getTimeZoneTransition("next")` to get the next change in the UTC offset.
 This method returns `null` if the zone has no further changes.
 
-The other Temporal types have partial support. The interpreter does not yet support all calendar operations.
+Use `Temporal.PlainMonthDay` for a date that repeats each year.
+For example, `Temporal.PlainMonthDay.from("02-29").toPlainDate({year: 2023})` gives February 28, 2023.
+Use `Temporal.PlainYearMonth` when the day is unknown.
+For example, `Temporal.PlainYearMonth.from("2024-01").add({months: 2}).toString()` returns `2024-03`.
+Tests of calendar and locale support are still in progress.
 
 #### Iterator methods and patterns
 
@@ -1213,6 +1222,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
 | `Temporal.PlainTime`, `Temporal.Now` | `temporal_instants_and_calendar_fields`, `plain-time.tsv`, `now.tsv`, `time-intl.tsv`, `now-intl.tsv` | Clock precision, midnight, time zones and locale options |
+| `Temporal.PlainMonthDay`, `Temporal.PlainYearMonth` | `temporal_instants_and_calendar_fields`, `partial-date.tsv` | Reference dates, leap years and arithmetic |
 | `Temporal.PlainDateTime`, `Temporal.ZonedDateTime` | `temporal_instants_and_calendar_fields`, `plain-datetime.tsv`, `zoned-datetime.tsv` | Calendar fields, time intervals and offset transitions |
 | `Temporal.PlainDate` | `temporal_instants_and_calendar_fields`, `plain-date.tsv` | Date arithmetic, calendars, format and conversion to a zoned time |
 | `Temporal.Duration` | `temporal_instants_and_calendar_fields`, `duration.tsv` | Field changes, calendar units, time zones and rounding |

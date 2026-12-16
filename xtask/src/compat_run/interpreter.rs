@@ -2972,6 +2972,17 @@ fn boacam_plain_time() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_partial_date() -> Result<(), String> {
+    temporal_cases(
+        "built-ins",
+        &["PlainMonthDay", "PlainYearMonth"],
+        "BOACAM_PARTIAL_DATE_REPORT",
+        710,
+    )
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_zoned_datetime() -> Result<(), String> {
     temporal_suite("ZonedDateTime", "BOACAM_ZONED_DATETIME_REPORT", 906)
 }

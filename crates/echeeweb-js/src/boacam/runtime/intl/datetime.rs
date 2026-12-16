@@ -12,6 +12,8 @@ enum Mode {
     Time,
     Both,
     Zoned,
+    MonthDay,
+    YearMonth,
 }
 type Fields = std::collections::BTreeMap<&'static str, String>;
 
@@ -56,6 +58,16 @@ impl Runtime {
         if let V::Object(k) = value {
             let temporal = match &self.object(k)?.kind {
                 ObjectKind::Instant(t) => Some((t.epoch_milliseconds(), None, Mode::Both)),
+                ObjectKind::PlainMonthDay(d) => Some((
+                    d.epoch_ns_for_utc().as_i128().div_euclid(1_000_000) as i64,
+                    Some(d.calendar().identifier()),
+                    Mode::MonthDay,
+                )),
+                ObjectKind::PlainYearMonth(d) => Some((
+                    d.epoch_ns_for_utc().as_i128().div_euclid(1_000_000) as i64,
+                    Some(d.calendar().identifier()),
+                    Mode::YearMonth,
+                )),
                 ObjectKind::PlainDate(d) => Some((
                     (d.epoch_ns_for_utc().as_i128() / 1_000_000) as i64,
                     Some(d.calendar().identifier()),
@@ -76,7 +88,9 @@ impl Runtime {
             if let Some((ms, calendar, mode)) = temporal {
                 let mut local = (*state).clone();
                 if let Some(cal) = calendar {
-                    if cal != "iso8601" && cal != local.calendar {
+                    if (cal != "iso8601" || matches!(mode, Mode::MonthDay | Mode::YearMonth))
+                        && cal != local.calendar
+                    {
                         return Err(invalid());
                     }
                     local.zone = Zone::parse("UTC")?;
@@ -91,7 +105,41 @@ impl Runtime {
                     });
                     local.date_style = None;
                 }
-                if mode == Mode::Date {
+                if matches!(mode, Mode::MonthDay | Mode::YearMonth) {
+                    let year = mode == Mode::YearMonth;
+                    // A date style must not reveal the ISO reference year or
+                    // day used to represent a partial date.
+                    if let Some(style) = local.date_style.take() {
+                        let month = match style.as_str() {
+                            "long" | "full" => "long",
+                            "medium" => "short",
+                            _ => "numeric",
+                        };
+                        local.fields.insert("month", month.into());
+                        if year {
+                            local.fields.insert(
+                                "year",
+                                if style == "short" {
+                                    "2-digit"
+                                } else {
+                                    "numeric"
+                                }
+                                .into(),
+                            );
+                        } else {
+                            local.fields.insert("day", "numeric".into());
+                        }
+                    }
+                    local.fields.retain(|k, _| {
+                        *k == "month"
+                            || if year {
+                                matches!(*k, "year" | "era")
+                            } else {
+                                *k == "day"
+                            }
+                    });
+                    local.time_style = None;
+                } else if mode == Mode::Date {
                     local
                         .fields
                         .retain(|k, _| matches!(*k, "weekday" | "era" | "year" | "month" | "day"));
@@ -151,6 +199,14 @@ impl Runtime {
         }
         if id.starts_with("Temporal.") {
             let mode = match (id, &self.object(this.key()?)?.kind) {
+                (
+                    "Temporal.PlainMonthDay.prototype.toLocaleString",
+                    ObjectKind::PlainMonthDay(_),
+                )
+                | (
+                    "Temporal.PlainYearMonth.prototype.toLocaleString",
+                    ObjectKind::PlainYearMonth(_),
+                ) => Mode::Date,
                 ("Temporal.PlainTime.prototype.toLocaleString", ObjectKind::PlainTime(_)) => {
                     Mode::Time
                 }

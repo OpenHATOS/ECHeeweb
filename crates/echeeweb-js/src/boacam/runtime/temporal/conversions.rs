@@ -177,7 +177,12 @@ impl Runtime {
 }
 
 impl Runtime {
-    fn partial_date_argument(&mut self, input: V, options: V, month_day: bool) -> Js<ObjectKind> {
+    pub(super) fn partial_date_argument(
+        &mut self,
+        input: V,
+        options: V,
+        month_day: bool,
+    ) -> Js<ObjectKind> {
         use temporal_rs::{
             PlainMonthDay, PlainYearMonth,
             partial::{PartialDate, PartialYearMonth},

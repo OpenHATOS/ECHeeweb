@@ -3403,6 +3403,8 @@ fn temporal_instants_and_calendar_fields() {
             "let d=Temporal.PlainDate.from({year:2024,monthCode:'M03',day:10});let z=d.toZonedDateTime({timeZone:'America/New_York',plainTime:'02:30'});z.hour===3&&z.minute===30&&z.offset==='-04:00'",
             "let d=new Temporal.PlainDate(2024,2,29);d.with({year:2023}).equals('2023-02-28')&&d.toPlainMonthDay().day===29&&d.toPlainYearMonth().daysInMonth===29",
             "let d=new Temporal.PlainDate(2024,2,29);d.toLocaleString('en-US',{timeZone:'Pacific/Kiritimati'})==='2/29/2024'",
+            "let d=Temporal.PlainMonthDay.from({year:1000000000000004,month:2,day:29});d.day===29&&d.toPlainDate({year:2023}).day===28",
+            "let m=Temporal.PlainYearMonth.from('2024-01');let n=m.add({months:2});n.toString()==='2024-03'&&n.since(m).months===2&&m.toPlainDate({day:31}).day===31",
             "let d=Temporal.PlainDateTime.from('2024-02-29T23:45');d.add({minutes:15}).toString()==='2024-03-01T00:00:00'&&d.with({hour:2}).hour===2",
             "let d=new Temporal.PlainDate(1919,3,31);let timeZone='America/Toronto';let a=d.toZonedDateTime(timeZone);let b=d.toZonedDateTime({timeZone,plainTime:'00:00'});a.until(b).minutes===30&&a.minute===30",
             "let z=Temporal.ZonedDateTime.from('2024-03-10T00:00[America/New_York]');z.hoursInDay===23&&z.add({days:1}).since(z).hours===23&&z.getTimeZoneTransition('next').hour===3",

@@ -94,6 +94,11 @@ impl Runtime {
                 ObjectKind::ZonedDateTime(Rc::new(date)),
             );
         }
+        if id == "Temporal.PlainYearMonth.compare" {
+            let a = self.year_month_argument(arg(args, 0))?;
+            let b = self.year_month_argument(arg(args, 1))?;
+            return Ok(V::Number(a.compare_iso(&b) as i8 as f64));
+        }
         if id == "Temporal.PlainDateTime.compare" {
             let a = self.datetime_argument(arg(args, 0), V::Undefined)?;
             let b = self.datetime_argument(arg(args, 1), V::Undefined)?;
@@ -149,6 +154,11 @@ impl Runtime {
             );
         }
         if let Some((class, field)) = id.split_once(".prototype.") {
+            if matches!(class, "Temporal.PlainMonthDay" | "Temporal.PlainYearMonth")
+                && !matches!(field, "toString" | "toJSON")
+            {
+                return self.partial_date_method(class, field, this.key()?, args);
+            }
             if class != "Temporal.Duration"
                 && matches!(field, "toString" | "toJSON" | "equals" | "toZonedDateTime")
             {

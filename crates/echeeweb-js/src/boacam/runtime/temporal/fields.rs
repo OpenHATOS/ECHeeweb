@@ -51,6 +51,9 @@ impl Runtime {
     }
 
     pub(super) fn bag_number(&mut self, k: Key, name: &str) -> Js<Option<i32>> {
+        Ok(self.bag_integer(k, name)?.map(|n| n as i32))
+    }
+    fn bag_integer(&mut self, k: Key, name: &str) -> Js<Option<f64>> {
         let v = self.get(k, name)?;
         if v == V::Undefined {
             return Ok(None);
@@ -59,10 +62,10 @@ impl Runtime {
         if !n.is_finite() {
             return Err(range());
         }
-        Ok(Some(n as i32))
+        Ok(Some(n.trunc()))
     }
 
-    fn bag_positive(&mut self, k: Key, name: &str) -> Js<Option<u8>> {
+    pub(super) fn bag_positive(&mut self, k: Key, name: &str) -> Js<Option<u8>> {
         self.bag_number(k, name)?
             .map(|v| {
                 if v <= 0 {
@@ -87,6 +90,26 @@ impl Runtime {
             || self.get(k, "timeZone")? != V::Undefined
         {
             return Err(wrong_type());
+        }
+        Ok(())
+    }
+    pub(super) fn era_fields(
+        &mut self,
+        k: Key,
+        calendar: &Calendar,
+        fields: &mut temporal_rs::fields::CalendarFields,
+    ) -> Js<()> {
+        if !matches!(calendar.identifier(), "iso8601" | "chinese" | "dangi") {
+            let era = self.get(k, "era")?;
+            if era != V::Undefined {
+                fields.era = Some(
+                    self.text_value(era)?
+                        .display()
+                        .parse()
+                        .map_err(|_| range())?,
+                );
+            }
+            fields.era_year = self.bag_number(k, "eraYear")?;
         }
         Ok(())
     }
@@ -117,18 +140,7 @@ impl Runtime {
         if kind != DateFields::YearMonth {
             fields.day = self.bag_positive(k, "day")?;
         }
-        if !matches!(bag.calendar.identifier(), "iso8601" | "chinese" | "dangi") {
-            let era = self.get(k, "era")?;
-            if era != V::Undefined {
-                fields.era = Some(
-                    self.text_value(era)?
-                        .display()
-                        .parse()
-                        .map_err(|_| range())?,
-                );
-            }
-            fields.era_year = self.bag_number(k, "eraYear")?;
-        }
+        self.era_fields(k, &bag.calendar, fields)?;
         let time = &mut bag.fields.time;
         // Options are read after the fields. Remember negative components
         // for overflow rejection while storing constrained unsigned values.
@@ -175,7 +187,14 @@ impl Runtime {
                 }
             }
         }
-        fields.year = self.bag_number(k, "year")?;
+        // ISO month-day uses the year only to resolve February 29.
+        // Reduce before narrowing so large JS numbers retain their leap cycle.
+        fields.year = if kind == DateFields::MonthDay && bag.calendar.is_iso() {
+            self.bag_integer(k, "year")?
+                .map(|year| 2000 + year.rem_euclid(400.) as i32)
+        } else {
+            self.bag_number(k, "year")?
+        };
         if partial {
             if fields.is_empty() && time.is_empty() && bag.fields.offset.is_none() {
                 return Err(wrong_type());
