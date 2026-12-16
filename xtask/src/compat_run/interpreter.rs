@@ -3744,44 +3744,50 @@ fn boacam_async_language() -> Result<(), String> {
     let revision = baseline_revision()?;
     let names = git(
         &repo,
-        &[
-            "ls-tree",
-            "-rz",
-            "--name-only",
-            revision.as_str(),
-            "test/language/statements/async-function",
-            "test/language/statements/async-generator",
-            "test/language/statements/await-using",
-            "test/language/statements/for-await-of",
-            "test/language/expressions/async-function",
-            "test/language/expressions/async-generator",
-            "test/language/expressions/async-arrow-function",
-        ],
+        &["ls-tree", "-rz", "--name-only", &revision, "test/language"],
     )?;
-    let mut cases = Vec::new();
-    let mut modules = 0;
-    for path in names
+    let prefix = format!("{revision}:");
+    let flagged = |pattern: &str| -> Result<std::collections::HashSet<String>, String> {
+        let files = git(
+            &repo,
+            &[
+                "grep",
+                "-lzE",
+                pattern,
+                &revision,
+                "--",
+                "test/language/*.js",
+            ],
+        )?;
+        Ok(files
+            .split_terminator('\0')
+            .filter_map(|path| path.strip_prefix(&prefix))
+            .map(str::to_owned)
+            .collect())
+    };
+    let asynchronous = flagged("^flags:.*async")?;
+    let modules = flagged("^flags:.*module")?;
+    // Module evaluation, dynamic import and their fixtures require #91.
+    // Include syntax tests without an async flag as well as scripts that
+    // signal completion via $DONE but do not mention async in the path.
+    let cases: Vec<_> = names
         .split_terminator('\0')
-        .filter(|p| p.ends_with(".js") && !p.ends_with("_FIXTURE.js"))
-    {
-        let name = path
-            .strip_prefix("test/language/")
-            .ok_or("invalid language path")?;
-        // The module loader and top-level await belong to #91.
-        if name.starts_with("statements/await-using/")
-            && metadata(&pinned_input(&repo, &revision, path)?)?
-                .flags
-                .iter()
-                .any(|f| f == "module")
-        {
-            modules += 1;
-        } else {
-            cases.push(name);
-        }
-    }
-    assert_eq!(modules, 6);
-    assert_eq!(cases.len(), 2505);
-    run_suite("language", &cases, "BOACAM_ASYNC_LANGUAGE_REPORT", 9065)
+        .filter(|path| path.ends_with(".js") && !path.ends_with("_FIXTURE.js"))
+        .filter(|path| {
+            !modules.contains(*path)
+                && (path.contains("async")
+                    || path.contains("await")
+                    || asynchronous.contains(*path))
+        })
+        .filter_map(|path| path.strip_prefix("test/language/"))
+        .filter(|name| {
+            !name.starts_with("import/")
+                && !name.starts_with("module-code/")
+                && !name.starts_with("expressions/dynamic-import/")
+        })
+        .collect();
+    assert_eq!(cases.len(), 5988);
+    run_suite("language", &cases, "BOACAM_ASYNC_LANGUAGE_REPORT", 21416)
 }
 
 #[test]
@@ -4496,13 +4502,17 @@ fn run_suite(
         let mut parse_cases = 0;
         let source = read(&format!("test/{directory}/{path}"))?;
         let meta = metadata(&source)?;
-        let negative_runtime = report_var == "BOACAM_EVAL_REPORT"
-            && meta
-                .negative
-                .as_ref()
-                .is_some_and(|(stage, error)| stage == "runtime" && error == "SyntaxError");
+        let negative_runtime = meta.negative.as_ref().and_then(|(stage, error)| {
+            match (report_var, stage.as_str(), error.as_str()) {
+                ("BOACAM_EVAL_REPORT", "runtime", "SyntaxError")
+                | ("BOACAM_ASYNC_LANGUAGE_REPORT", "runtime", "ReferenceError") => {
+                    Some(error.as_str())
+                }
+                _ => None,
+            }
+        });
         assert!(
-            (negative_runtime
+            (negative_runtime.is_some()
                 || meta
                     .negative
                     .as_ref()
@@ -4583,7 +4593,7 @@ fn run_suite(
                 continue;
             }
             let input = test_source(&source, strict, false);
-            if meta.negative.is_some() && !negative_runtime {
+            if meta.negative.is_some() && negative_runtime.is_none() {
                 // Compile only. A harness or runtime exception cannot satisfy
                 // a negative test for a syntax error in the input itself.
                 let source =
@@ -4942,13 +4952,15 @@ fn run_suite(
                 for (phase, script) in scripts.iter().copied().chain([("runtime", input.as_str())])
                 {
                     let outcome = realm.evaluate_script(script);
-                    if phase == "runtime" && negative_runtime {
+                    if phase == "runtime"
+                        && let Some(expected_error) = negative_runtime
+                    {
                         if outcome.is_err()
-                            && monitor.stats().uncaught_native == Some("SyntaxError")
+                            && monitor.stats().uncaught_native == Some(expected_error)
                         {
                             continue;
                         }
-                        eprintln!("{path} expected runtime SyntaxError, got {outcome:?}");
+                        eprintln!("{path} expected runtime {expected_error}, got {outcome:?}");
                         failures += 1;
                         status = phase;
                         break;

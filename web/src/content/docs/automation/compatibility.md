@@ -781,9 +781,11 @@ The `iterators` CI task saves these reports for the pinned Test262 revision.
 | `async-iteration.tsv` | 100 | 400 | Async generators, synchronous iterator adapters and async iterator disposal |
 | `from-async.tsv` | 95 | 372 | `Array.fromAsync` with iterators, array-like objects and mapper functions |
 | `async-disposal.tsv` | 109 | 436 | All 104 `AsyncDisposableStack` scripts and five `DisposableStack` receiver checks |
-| `async-language.tsv` | 2,505 | 9,065 | Async functions, arrows, generators, `for await` and `await using` |
+| `async-language.tsv` | 5,988 | 21,416 | Async functions, arrows, methods, generators, `await`, `for await` and `await using` |
 
-The language report excludes six module scripts and their two fixture files.
+The language report selects scripts with the `async` flag or with `async` or `await` in the path.
+It excludes fixtures, scripts with the `module` flag, and the `import/`, `module-code/` and `expressions/dynamic-import/` directories.
+Of the 21,416 checks, 1,922 check for a syntax error without execution.
 The default interpreter excludes `Promise.allKeyed` and `Promise.allSettledKeyed`.
 The proposal tests use `Runtime::with_await_dictionary_proposal` to install these methods in each realm of the test agent.
 For a script with the `async` flag, the test requires one success signal from the Test262 `$DONE` function.
