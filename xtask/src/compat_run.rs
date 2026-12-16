@@ -153,6 +153,7 @@ fn now() -> Result<String, String> {
 }
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
     let out = Command::new("git")
+        .arg("--no-replace-objects")
         .arg("-C")
         .arg(dir)
         .args(args)
@@ -184,6 +185,7 @@ fn tracked_input(repo: &Path, relative: &Path) -> Result<Vec<u8>, String> {
             .replace('\\', "/")
     );
     let blob = Command::new("git")
+        .arg("--no-replace-objects")
         .arg("-C")
         .arg(repo)
         .args(["show", &spec])
@@ -240,13 +242,15 @@ fn metadata(source: &str) -> Result<Meta, String> {
     let mut key = "";
     let mut phase = None;
     let mut typ = None;
-    let indent = body
-        .lines()
+    // CR-only frontmatter occurs in source-preservation tests. Leave the
+    // script unchanged, including all original line endings.
+    let lines = || body.split(['\r', '\n']);
+    let indent = lines()
         .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
         .map(|l| l.len() - l.trim_start_matches(' ').len())
         .min()
         .unwrap_or(0);
-    for line in body.lines() {
+    for line in lines() {
         if line.trim().is_empty() || line.trim_start().starts_with('#') {
             continue;
         }
@@ -1468,6 +1472,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(m.flags, ["onlyStrict"]);
+        assert_eq!(
+            metadata("/*---\rincludes: [nativeFunctionMatcher.js]\r---*/")
+                .unwrap()
+                .includes,
+            ["nativeFunctionMatcher.js"]
+        );
         assert_eq!(m.negative.unwrap().0, "parse");
         assert!(metadata("/*---\nflags: [unknown]\n---*/").is_err());
     }
@@ -1691,6 +1701,23 @@ mod tests {
             );
         }
         let revision = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+        // Replacement refs in a local checkout must not affect pinned reads.
+        let sta = git(&repo, &["rev-parse", "HEAD:harness/sta.js"]).unwrap();
+        let replacement = git(&repo, &["rev-parse", "HEAD:harness/assert.js"]).unwrap();
+        git(&repo, &["replace", &sta, &replacement]).unwrap();
+        assert_eq!(
+            interpreter::pinned_input(&repo, &revision, "harness/sta.js").unwrap(),
+            "// sta fixture\n"
+        );
+        assert_eq!(
+            git(&repo, &["show", "HEAD:harness/sta.js"]).unwrap(),
+            "// sta fixture"
+        );
+        assert_eq!(
+            tracked_input(&repo, Path::new("harness/sta.js")).unwrap(),
+            b"// sta fixture\n"
+        );
+        git(&repo, &["replace", "-d", &sta]).unwrap();
         let shell = root.join("fake-shell");
         fs::write(&shell, r##"#!/bin/sh
 if [ "$1" = --version ]; then echo 'compat-boa-shell 0.1.0'; exit; fi

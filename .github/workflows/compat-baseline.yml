@@ -85,6 +85,38 @@ jobs:
             cargo test --locked -p xtask boacam_interpreter -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/interpreter.tsv"
 
+      - name: Check Boacam built-ins under normal and stress collection
+        run: |
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_BUILTINS_REPORT="$RUNNER_TEMP/results/builtins.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_builtins -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/builtins.tsv"
+
+      - name: Check keyed collections and synchronous generators
+        env:
+          ECHEEWEB_TEST262: ${{ runner.temp }}/test262
+          BOACAM_KEYED_REPORT: ${{ runner.temp }}/results/keyed.tsv
+          BOACAM_GENERATOR_REPORT: ${{ runner.temp }}/results/generator.tsv
+          BOACAM_GENFN_REPORT: ${{ runner.temp }}/results/genfn.tsv
+          BOACAM_YIELD_REPORT: ${{ runner.temp }}/results/yield.tsv
+        run: |
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_keyed boacam_generators boacam_genfn boacam_yield
+          test -s "$BOACAM_KEYED_REPORT"
+          test -s "$BOACAM_GENERATOR_REPORT"
+          test -s "$BOACAM_GENFN_REPORT"
+          test -s "$BOACAM_YIELD_REPORT"
+
+      - name: Check Boacam classes and destructuring
+        run: |
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_CLASS_REPORT="$RUNNER_TEMP/results/classes.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_classes -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/classes.tsv"
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_ELEMENT_REPORT="$RUNNER_TEMP/results/elements.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_elements -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/elements.tsv"
+          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_PATTERN_REPORT="$RUNNER_TEMP/results/patterns.tsv" \
+            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_patterns -- --ignored --nocapture
+          test -s "$RUNNER_TEMP/results/patterns.tsv"
+
       - name: Publish the comparison
         if: always()
         run: |
@@ -106,8 +138,302 @@ jobs:
             ${{ runner.temp }}/results/measure.json
             ${{ runner.temp }}/results/frontend.tsv
             ${{ runner.temp }}/results/interpreter.tsv
+            ${{ runner.temp }}/results/builtins.tsv
+            ${{ runner.temp }}/results/keyed.tsv
+            ${{ runner.temp }}/results/generator.tsv
+            ${{ runner.temp }}/results/genfn.tsv
+            ${{ runner.temp }}/results/yield.tsv
+            ${{ runner.temp }}/results/classes.tsv
+            ${{ runner.temp }}/results/elements.tsv
+            ${{ runner.temp }}/results/patterns.tsv
             ${{ runner.temp }}/results/*/input.json
             ${{ runner.temp }}/results/*/capabilities.json
             ${{ runner.temp }}/results/*/rep-*.jsonl
+          if-no-files-found: error
+          retention-days: 30
+
+  conformance:
+    name: Boacam ${{ matrix.suite }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: intrinsics
+            minutes: 120
+          - suite: arrays
+            minutes: 120
+          - suite: regexp
+            minutes: 180
+          - suite: temporal
+            minutes: 120
+          - suite: temporal-locales
+            minutes: 180
+          - suite: datetime-locales
+            test262: 61dc4de40b466df629a796773055b825e7a9e8fe
+            minutes: 180
+          - suite: buffers
+            minutes: 120
+          - suite: iterators
+            minutes: 120
+          - suite: uri
+            minutes: 300
+          - suite: locales
+            minutes: 120
+    timeout-minutes: ${{ matrix.minutes }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+      ECHEEWEB_TEST262: ${{ github.workspace }}/test262-checkout
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned Test262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tc39/test262
+          ref: ${{ matrix.test262 || '3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9' }}
+          path: test262-checkout
+          persist-credentials: false
+
+      - name: Check objects, prototype accessors and function source text
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_OBJECT_REPORT: ${{ runner.temp }}/boacam-reports/object.tsv
+          BOACAM_PROTOTYPE_REPORT: ${{ runner.temp }}/boacam-reports/prototypes.tsv
+          BOACAM_FUNCTION_REPORT: ${{ runner.temp }}/boacam-reports/functions.tsv
+          BOACAM_ASYNC_SHAPE_REPORT: ${{ runner.temp }}/boacam-reports/async-functions.tsv
+          BOACAM_SOURCE_TEXT_REPORT: ${{ runner.temp }}/boacam-reports/function-source.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_object boacam_prototypes boacam_function_source boacam_function_objects boacam_async_function_objects
+          test -s "$BOACAM_ASYNC_SHAPE_REPORT"
+          test -s "$BOACAM_FUNCTION_REPORT"
+          test -s "$BOACAM_OBJECT_REPORT"
+          test -s "$BOACAM_PROTOTYPE_REPORT"
+          test -s "$BOACAM_SOURCE_TEXT_REPORT"
+
+      - name: Check cross-realm built-ins and locale objects
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_SHADOW_REPORT: ${{ runner.temp }}/boacam-reports/shadow.tsv
+          BOACAM_REALM_REPORT: ${{ runner.temp }}/boacam-reports/realms.tsv
+          BOACAM_REALM_INTL_REPORT: ${{ runner.temp }}/boacam-reports/realms-intl.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_cross_realm -- --ignored --nocapture --test-threads=1
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_shadow_realm -- --ignored --nocapture
+          test -s "$BOACAM_SHADOW_REPORT"
+          test -s "$BOACAM_REALM_REPORT"
+          test -s "$BOACAM_REALM_INTL_REPORT"
+
+      - name: Check strings and tagged templates
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_STRING_REPORT: ${{ runner.temp }}/boacam-reports/string.tsv
+          BOACAM_TAG_REPORT: ${{ runner.temp }}/boacam-reports/tagged-template.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_string boacam_tagged_templates
+          test -s "$BOACAM_STRING_REPORT"
+          test -s "$BOACAM_TAG_REPORT"
+
+      - name: Check direct and indirect eval
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_EVAL_REPORT: ${{ runner.temp }}/boacam-reports/eval-code.tsv
+          BOACAM_EVAL_FN_REPORT: ${{ runner.temp }}/boacam-reports/eval.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_eval -- --ignored --nocapture
+          test -s "$BOACAM_EVAL_REPORT"
+          test -s "$BOACAM_EVAL_FN_REPORT"
+
+      - name: Check primitive values and errors
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_PRIMITIVE_REPORT: ${{ runner.temp }}/boacam-reports/primitive.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
+          test -s "$BOACAM_PRIMITIVE_REPORT"
+
+      - name: Check synchronous arrays and array iterators
+        if: matrix.suite == 'arrays'
+        env:
+          BOACAM_ARRAY_REPORT: ${{ runner.temp }}/boacam-reports/array.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_array_operations -- --ignored --nocapture
+          test -s "$BOACAM_ARRAY_REPORT"
+
+      - name: Check regular expressions and Unicode string sets
+        if: matrix.suite == 'regexp'
+        env:
+          BOACAM_REGEXP_REPORT: ${{ runner.temp }}/boacam-reports/regexp.tsv
+          BOACAM_REGEXP_SET_REPORT: ${{ runner.temp }}/boacam-reports/regexp-sets.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_regexp_operations boacam_regexp_sets
+          test -s "$BOACAM_REGEXP_REPORT"
+          test -s "$BOACAM_REGEXP_SET_REPORT"
+
+      - name: Compare matcher predicates with Unicode 18
+        if: matrix.suite == 'regexp'
+        env:
+          BOACAM_ESCAPE_TABLES: ${{ runner.temp }}/unicode-tables.tsv
+        run: |
+          for v in 17 18; do
+            curl -fsSL --retry 3 "https://www.unicode.org/Public/$v.0.0/ucd/UCD.zip" -o "$RUNNER_TEMP/ucd$v.zip"
+          done
+          python3 tools/unicode_escapes.py "$ECHEEWEB_TEST262" "$RUNNER_TEMP" > "$BOACAM_ESCAPE_TABLES"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p echeeweb-js --lib unicode_escape_tables -- --ignored --nocapture
+
+      - name: Check Temporal calendar arithmetic and locale output
+        if: matrix.suite == 'temporal-locales'
+        env:
+          BOACAM_TEMPORAL_INTL_REPORT: ${{ runner.temp }}/boacam-reports/temporal-intl.tsv
+          BOACAM_PARTIAL_INTL_REPORT: ${{ runner.temp }}/boacam-reports/partial-intl.tsv
+          BOACAM_DTF_TEMPORAL_REPORT: ${{ runner.temp }}/boacam-reports/dtf-temporal.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_temporal_intl boacam_partial_intl boacam_dtf_temporal
+          test -s "$BOACAM_TEMPORAL_INTL_REPORT"
+          test -s "$BOACAM_PARTIAL_INTL_REPORT"
+          test -s "$BOACAM_DTF_TEMPORAL_REPORT"
+
+      - name: Check plain and zoned date-time locale output
+        if: matrix.suite == 'datetime-locales'
+        env:
+          BOACAM_DATETIME_INTL_REPORT: ${{ runner.temp }}/boacam-reports/datetime-intl.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_datetime_intl
+          test -s "$BOACAM_DATETIME_INTL_REPORT"
+
+      - name: Check Temporal.PlainDate, Temporal.PlainTime and Temporal.Now
+        if: matrix.suite == 'temporal'
+        env:
+          BOACAM_PLAIN_TIME_REPORT: ${{ runner.temp }}/boacam-reports/plain-time.tsv
+          BOACAM_TIME_INTL_REPORT: ${{ runner.temp }}/boacam-reports/time-intl.tsv
+          BOACAM_NOW_REPORT: ${{ runner.temp }}/boacam-reports/now.tsv
+          BOACAM_NOW_INTL_REPORT: ${{ runner.temp }}/boacam-reports/now-intl.tsv
+          BOACAM_PLAIN_DATE_REPORT: ${{ runner.temp }}/boacam-reports/plain-date.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_plain_date_operations boacam_plain_time boacam_time_intl boacam_now
+          test -s "$BOACAM_PLAIN_TIME_REPORT"
+          test -s "$BOACAM_TIME_INTL_REPORT"
+          test -s "$BOACAM_NOW_REPORT"
+          test -s "$BOACAM_NOW_INTL_REPORT"
+          test -s "$BOACAM_PLAIN_DATE_REPORT"
+
+      - name: Check plain and zoned date-time operations
+        if: matrix.suite == 'temporal'
+        env:
+          BOACAM_PLAIN_DATETIME_REPORT: ${{ runner.temp }}/boacam-reports/plain-datetime.tsv
+          BOACAM_ZONED_DATETIME_REPORT: ${{ runner.temp }}/boacam-reports/zoned-datetime.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_plain_datetime boacam_zoned_datetime
+          test -s "$BOACAM_PLAIN_DATETIME_REPORT"
+          test -s "$BOACAM_ZONED_DATETIME_REPORT"
+
+      - name: Check Temporal.PlainMonthDay and Temporal.PlainYearMonth
+        if: matrix.suite == 'temporal'
+        env:
+          BOACAM_PARTIAL_DATE_REPORT: ${{ runner.temp }}/boacam-reports/partial-date.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_partial_date -- --ignored --nocapture
+          test -s "$BOACAM_PARTIAL_DATE_REPORT"
+
+      - name: Check Date, Temporal.Instant and Temporal.Duration
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_DURATION_REPORT: ${{ runner.temp }}/boacam-reports/duration.tsv
+          BOACAM_INSTANT_REPORT: ${{ runner.temp }}/boacam-reports/instant.tsv
+          BOACAM_DATE_REPORT: ${{ runner.temp }}/boacam-reports/date.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_date_operations boacam_instant boacam_duration
+          test -s "$BOACAM_DURATION_REPORT"
+          test -s "$BOACAM_INSTANT_REPORT"
+          test -s "$BOACAM_DATE_REPORT"
+
+      - name: Check Math, JSON, Proxy and Reflect
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_UTILITY_REPORT: ${{ runner.temp }}/boacam-reports/utility.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_utility -- --ignored --nocapture
+          test -s "$BOACAM_UTILITY_REPORT"
+
+      - name: Check global and Number parsing functions
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_NUMERIC_REPORT: ${{ runner.temp }}/boacam-reports/numeric.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_numeric_parsers -- --ignored --nocapture
+          test -s "$BOACAM_NUMERIC_REPORT"
+
+      - name: Check DataView, typed arrays, immutable buffers and Uint8Array codecs
+        if: matrix.suite == 'buffers'
+        env:
+          BOACAM_BUFFER_REPORT: ${{ runner.temp }}/boacam-reports/buffer.tsv
+          BOACAM_DATAVIEW_REPORT: ${{ runner.temp }}/boacam-reports/dataview.tsv
+          BOACAM_TYPED_REPORT: ${{ runner.temp }}/boacam-reports/typed.tsv
+          BOACAM_IMMUTABLE_REPORT: ${{ runner.temp }}/boacam-reports/immutable.tsv
+          BOACAM_CODEC_REPORT: ${{ runner.temp }}/boacam-reports/codec.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_buffer_constructors boacam_dataview boacam_typed boacam_immutable boacam_codec
+          test -s "$BOACAM_BUFFER_REPORT"
+          test -s "$BOACAM_DATAVIEW_REPORT"
+          test -s "$BOACAM_TYPED_REPORT"
+          test -s "$BOACAM_IMMUTABLE_REPORT"
+          test -s "$BOACAM_CODEC_REPORT"
+
+      - name: Check iterator methods and joint iteration
+        if: matrix.suite == 'iterators'
+        env:
+          BOACAM_ITERATOR_REPORT: ${{ runner.temp }}/boacam-reports/iterator.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_iterator
+          test -s "$BOACAM_ITERATOR_REPORT"
+
+      - name: Check URI and component encoding and decoding
+        if: matrix.suite == 'uri'
+        env:
+          BOACAM_URI_REPORT: ${{ runner.temp }}/boacam-reports/uri.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_uri
+          test -s "$BOACAM_URI_REPORT"
+
+      - name: Check locale operations, number formats and locale methods
+        if: matrix.suite == 'locales'
+        env:
+          BOACAM_INTL_REPORT: ${{ runner.temp }}/boacam-reports/intl.tsv
+          BOACAM_NUMBER_REPORT: ${{ runner.temp }}/boacam-reports/number.tsv
+          BOACAM_LOCALE_METHOD_REPORT: ${{ runner.temp }}/boacam-reports/locale-method.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_intl boacam_number_format boacam_locale_methods
+          test -s "$BOACAM_INTL_REPORT"
+          test -s "$BOACAM_NUMBER_REPORT"
+          test -s "$BOACAM_LOCALE_METHOD_REPORT"
+
+      - name: Keep the Test262 reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boacam-${{ matrix.suite }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/boacam-reports/*.tsv
           if-no-files-found: error
           retention-days: 30

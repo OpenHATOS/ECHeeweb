@@ -94,7 +94,10 @@ pub(super) fn emit(
             K::StringLiteral(_) => put(pools.constant(Constant::String(raw()))),
             K::BigIntLiteral(_) => put(pools.constant(Constant::BigInt(raw()))),
             K::RegExpLiteral(_) => put(pools.constant(Constant::RegExp(raw()))),
-            K::TemplateElement(_) => put(pools.constant(Constant::Template(raw()))),
+            K::TemplateElement(x) => put(pools.constant(Constant::Template {
+                raw: raw(),
+                valid: x.value.cooked.is_some(),
+            })),
             K::IdentifierName(x) => put(pools.constant(Constant::Property(x.name.to_string()))),
             K::LabelIdentifier(x) => put(pools.constant(Constant::Label(x.name.to_string()))),
             K::PrivateIdentifier(x) => put(pools.constant(Constant::Private(x.name.to_string()))),
@@ -267,7 +270,7 @@ pub(super) fn emit(
         pools.constants,
         pools.names,
         blocks,
-        source.units().len() as u32,
+        source.units().into(),
     )
     .map_err(Error::Verification)
 }

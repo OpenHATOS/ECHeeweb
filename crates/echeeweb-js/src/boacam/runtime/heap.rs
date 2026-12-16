@@ -30,42 +30,107 @@ pub(super) struct Key {
     generation: u64,
 }
 
+impl Key {
+    // String keys escape a zero code unit as two zeroes, so this prefix
+    // cannot collide with a user string. Never expose it as a property name.
+    pub(super) fn symbol_name(self) -> String {
+        format!("\0S{}:{}:{}", self.arena, self.index, self.generation)
+    }
+}
+
 /// A value that holds keys to other objects of the same arena.
 pub(super) trait Trace {
     /// Call `visit` once for each key that this value holds.
     fn trace(&self, visit: &mut dyn FnMut(Key));
+
+    /// Weak maps retain their values only when the key is independently live.
+    fn ephemerons(&self, _visit: &mut dyn FnMut(Key, Key)) {}
+    fn has_weak_edges(&self) -> bool {
+        false
+    }
+    fn clear_dead(&mut self, _live: &dyn Fn(Key) -> bool) {}
 }
 
 struct Slot<T> {
+    realm: usize,
     /// The number of times this slot has been freed. A key matches the
     /// slot only when its generation equals this value.
     generation: u64,
     /// `None` when the slot is vacant.
     value: Option<T>,
-    /// Set during marking, and cleared by the sweep.
+    /// Static roots stay marked. Sweep clears marks on other survivors.
     marked: bool,
+    // All intrinsics remain roots until realm teardown. At installation
+    // we verify which of them only reference other permanent roots.
+    permanent: bool,
+    static_edges: bool,
 }
 
 /// A bounded arena of `T` objects. The bound counts live objects, not slots.
 pub(super) struct Arena<T: Trace> {
+    pub(super) realm: usize,
+    // Conditional edges. Reaching a child realm's first object keeps its
+    // environment and intrinsic table alive, even after global mutations.
+    realm_roots: Vec<Vec<Key>>,
     id: u64,
     limit: usize,
     live: usize,
     slots: Vec<Slot<T>>,
+    // Each live slot appears once, except permanent roots whose edges
+    // only reach permanent roots. A mutable borrow ends this exemption.
+    tracked: Vec<usize>,
     /// Vacant slots that can be reused. A slot whose generation is exhausted
     /// is not in this list, so it is never reused.
     free: Vec<usize>,
 }
 
 impl<T: Trace> Arena<T> {
+    pub(super) fn capacity(&self) -> usize {
+        self.limit
+    }
+
+    // The fixed realm intrinsics are permanent roots. Reserve their exact
+    // cost separately from the script's allocation budget.
+    pub(super) fn intrinsic(&mut self, value: T) -> Option<Key> {
+        // Only the initial realm has a fixed installation allowance.
+        // Script-created realms consume the same budget as other objects.
+        if self.realm == 0 {
+            self.limit = self.limit.saturating_add(1);
+        }
+        let key = self.alloc(value)?;
+        self.slots[key.index].permanent = self.realm == 0;
+        Some(key)
+    }
+
+    pub(super) fn finish_install(&mut self) {
+        for i in 0..self.slots.len() {
+            let slot = &self.slots[i];
+            if !slot.permanent {
+                continue;
+            }
+            if let Some(value) = slot.value.as_ref() {
+                let mut fixed = !value.has_weak_edges();
+                value.trace(&mut |key| {
+                    fixed &= self.index_of(key).is_some_and(|j| self.slots[j].permanent);
+                });
+                self.slots[i].static_edges = fixed;
+                self.slots[i].marked = fixed;
+            }
+        }
+        self.tracked.retain(|&i| !self.slots[i].static_edges);
+    }
+
     /// Create an empty arena that holds at most `limit` live objects.
     pub(super) fn new(limit: usize) -> Self {
         let id = NEXT_ARENA.fetch_add(1, Ordering::Relaxed);
         Self {
+            realm: 0,
+            realm_roots: Vec::new(),
             id,
             limit,
             live: 0,
             slots: Vec::new(),
+            tracked: Vec::new(),
             free: Vec::new(),
         }
     }
@@ -80,15 +145,20 @@ impl<T: Trace> Arena<T> {
             Some(index) => index,
             None => {
                 self.slots.push(Slot {
+                    realm: self.realm,
                     generation: 0,
                     value: None,
                     marked: false,
+                    permanent: false,
+                    static_edges: false,
                 });
                 self.slots.len() - 1
             }
         };
+        self.tracked.push(index);
         let slot = &mut self.slots[index];
         debug_assert!(slot.value.is_none(), "free list named a live slot");
+        slot.realm = self.realm;
         slot.value = Some(value);
         self.live += 1;
         Some(Key {
@@ -96,6 +166,22 @@ impl<T: Trace> Arena<T> {
             index,
             generation: slot.generation,
         })
+    }
+
+    pub(super) fn set_realm(&mut self, key: Key, id: usize) {
+        debug_assert!(self.index_of(key).is_some());
+        self.slots[key.index].realm = id;
+    }
+
+    pub(super) fn install_realm(&mut self, id: usize, roots: Vec<Key>) {
+        if self.realm_roots.len() <= id {
+            self.realm_roots.resize_with(id + 1, Vec::new);
+        }
+        self.realm_roots[id] = roots;
+    }
+
+    pub(super) fn realm_of(&self, key: Key) -> Option<usize> {
+        self.index_of(key).map(|i| self.slots[i].realm)
     }
 
     /// Return the object for `key`, or `None` if the key is stale or from
@@ -109,6 +195,12 @@ impl<T: Trace> Arena<T> {
     /// stale or from another arena.
     pub(super) fn get_mut(&mut self, key: Key) -> Option<&mut T> {
         let index = self.index_of(key)?;
+        // A script can add any edge through a mutable reference. Always
+        // trace that object in full from this point on.
+        if self.slots[index].static_edges {
+            self.tracked.push(index);
+            self.slots[index].static_edges = false;
+        }
         self.slots[index].value.as_mut()
     }
 
@@ -140,25 +232,75 @@ impl<T: Trace> Arena<T> {
     fn mark(&mut self, roots: impl IntoIterator<Item = Key>) {
         // A trace that unwound during an earlier collection may have left
         // marks set. Clear them before this collection starts.
-        for slot in &mut self.slots {
-            slot.marked = false;
+        let mut worklist = Vec::new();
+        for &i in &self.tracked {
+            let slot = &mut self.slots[i];
+            slot.marked = slot.permanent;
+            if slot.permanent {
+                worklist.push(i)
+            }
         }
 
-        let mut worklist = Vec::new();
         let mut children: Vec<Key> = Vec::new();
+        // Index conditional edges by key. A key can become reachable
+        // through another map, so a single pass over the maps is insufficient.
+        let mut pending = std::collections::HashMap::<usize, Vec<Key>>::new();
+        let mut weak = Vec::new();
         for key in roots {
             if let Some(index) = self.index_of(key) {
                 self.mark_slot(index, &mut worklist);
             }
         }
+        let mut reached = vec![false; self.realm_roots.len()];
         while let Some(index) = worklist.pop() {
             children.clear();
+            let realm = self.slots[index].realm;
+            if realm != 0 && !reached[realm] {
+                reached[realm] = true;
+                children.extend_from_slice(&self.realm_roots[realm]);
+            }
             if let Some(value) = &self.slots[index].value {
                 value.trace(&mut |key: Key| children.push(key));
+                if value.has_weak_edges() {
+                    weak.push(index);
+                    value.ephemerons(&mut |key, child| {
+                        if let Some(slot) = self.index_of(key) {
+                            if self.slots[slot].marked {
+                                children.push(child)
+                            } else {
+                                pending.entry(slot).or_default().push(child)
+                            }
+                        }
+                    });
+                }
+                if let Some(waiting) = pending.remove(&index) {
+                    children.extend(waiting)
+                }
             }
             for key in children.drain(..) {
                 if let Some(child) = self.index_of(key) {
                     self.mark_slot(child, &mut worklist);
+                }
+            }
+        }
+        for (roots, live) in self.realm_roots.iter_mut().zip(reached) {
+            if !live {
+                *roots = Vec::new();
+            }
+        }
+        if !weak.is_empty() {
+            // Clear weak edges before a dead generation can be reused.
+            let live: Vec<_> = self
+                .slots
+                .iter()
+                .map(|slot| slot.marked.then_some(slot.generation))
+                .collect();
+            let arena = self.id;
+            for index in weak {
+                if let Some(value) = self.slots[index].value.as_mut() {
+                    value.clear_dead(&|k| {
+                        k.arena == arena && live.get(k.index) == Some(&Some(k.generation))
+                    });
                 }
             }
         }
@@ -180,13 +322,12 @@ impl<T: Trace> Arena<T> {
         let mut reclaimed = 0;
         let slots = &mut self.slots;
         let free = &mut self.free;
-        for (index, slot) in slots.iter_mut().enumerate() {
-            if slot.value.is_none() {
-                continue;
-            }
+        self.tracked.retain(|&index| {
+            let slot = &mut slots[index];
+            debug_assert!(slot.value.is_some() && !slot.static_edges);
             if slot.marked {
                 slot.marked = false;
-                continue;
+                return true;
             }
             slot.value = None;
             reclaimed += 1;
@@ -196,7 +337,8 @@ impl<T: Trace> Arena<T> {
                 slot.generation = next;
                 free.push(index);
             }
-        }
+            false
+        });
         self.live -= reclaimed;
         reclaimed
     }
@@ -228,6 +370,46 @@ mod tests {
                 visit(key);
             }
         }
+    }
+
+    #[test]
+    fn permanent_roots_trace_script_edges_after_mutation() {
+        let mut arena = Arena::new(3);
+        let leaf = arena.alloc(node(vec![])).unwrap();
+        let a = arena.intrinsic(node(vec![leaf])).unwrap();
+        let b = arena.intrinsic(node(vec![a])).unwrap();
+        arena.finish_install();
+        assert_eq!(arena.collect([]), 0);
+        let v = arena.alloc(node(vec![])).unwrap();
+        arena.get_mut(b).unwrap().edges.push(v);
+        assert_eq!(arena.collect([]), 0);
+        assert!(arena.get(v).is_some());
+        arena.get_mut(b).unwrap().edges.clear();
+        assert_eq!(arena.collect([]), 1);
+        assert!(arena.get(leaf).is_some());
+    }
+
+    #[test]
+    fn static_roots_rejoin_tracking_once_and_vacant_slots_leave_it() {
+        let mut arena = Arena::new(1);
+        let a = arena.intrinsic(node(vec![])).unwrap();
+        let b = arena.intrinsic(node(vec![a])).unwrap();
+        arena.finish_install();
+        assert!(arena.tracked.is_empty());
+        assert_eq!(arena.collect([b]), 0);
+        let old = arena.alloc(node(vec![a])).unwrap();
+        assert_eq!(arena.collect([]), 1);
+        assert!(arena.tracked.is_empty());
+        let live = arena.alloc(node(vec![])).unwrap();
+        assert_eq!(old.index, live.index);
+        arena.get_mut(a).unwrap().edges.push(live);
+        arena.get_mut(a).unwrap().edges.push(old);
+        assert_eq!(arena.tracked.len(), 2);
+        assert_eq!(arena.collect([]), 0);
+        arena.get_mut(a).unwrap().edges.clear();
+        assert_eq!(arena.collect([]), 1);
+        assert_eq!(arena.tracked, [a.index]);
+        assert!(arena.get(b).is_some());
     }
 
     fn node(edges: Vec<Key>) -> Node {

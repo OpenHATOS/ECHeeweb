@@ -55,7 +55,10 @@ pub enum Constant {
     String(Vec<u16>),
     BigInt(Vec<u16>),
     RegExp(Vec<u16>),
-    Template(Vec<u16>),
+    Template {
+        raw: Vec<u16>,
+        valid: bool,
+    },
     Property(String),
     Private(String),
     Label(String),
@@ -306,15 +309,17 @@ pub struct Block {
 }
 
 /// Construction is private. No mutable access to code or its pools escapes
-/// verification. No pointer refers to the parser arena, source or a JS heap.
+/// verification. The unit owns the original UTF-16 text for Function.prototype.toString.
+/// No pointer refers to the parser arena or a JS heap.
 #[derive(Debug)]
 pub struct Bytecode {
     goal: Goal,
+    pub(super) arguments_used: Vec<bool>,
     metadata: Program,
     constants: Vec<Constant>,
     names: Vec<Name>,
     blocks: Vec<Block>,
-    source_len: u32,
+    source: Box<[u16]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -340,7 +345,11 @@ impl Bytecode {
         &self.blocks
     }
     pub fn source_len(&self) -> u32 {
-        self.source_len
+        self.source.len() as u32
+    }
+    pub(super) fn source_text(&self, id: u32) -> Option<&[u16]> {
+        let span = &self.blocks.get(id as usize)?.code.first()?.span;
+        self.source.get(span.start as usize..span.end as usize)
     }
     pub(super) fn checked(
         goal: Goal,
@@ -348,9 +357,10 @@ impl Bytecode {
         constants: Vec<Constant>,
         names: Vec<Name>,
         mut blocks: Vec<Block>,
-        source_len: u32,
+        source: Box<[u16]>,
     ) -> Result<Self, VerificationError> {
         use VerificationError::*;
+        let source_len = u32::try_from(source.len()).map_err(|_| InvalidMetadata)?;
         let bad_span = |s: &Span| s.start > s.end || s.end > source_len;
         let bad_binding = |name: &str, slot: Option<usize>| {
             slot.is_some_and(|i| metadata.bindings.get(i).is_none_or(|b| b.name != name))
@@ -453,13 +463,29 @@ impl Bytecode {
         if references.next().is_some() || declarations.next().is_some() {
             return Err(InvalidMetadata);
         }
+        // Direct eval and arrows can read the enclosing arguments. Propagate
+        // that possibility once so calls need no scan of the source.
+        let mut arguments_used = vec![false; metadata.scopes.len()];
+        for reference in &metadata.references {
+            if matches!(reference.name.as_str(), "arguments" | "eval") {
+                arguments_used[reference.scope] = true
+            }
+        }
+        for (i, scope) in metadata.scopes.iter().enumerate().rev() {
+            if arguments_used[i]
+                && let Some(parent) = scope.parent
+            {
+                arguments_used[parent] = true
+            }
+        }
         Ok(Self {
+            arguments_used,
             goal,
             metadata,
             constants,
             names,
             blocks,
-            source_len,
+            source,
         })
     }
 }
@@ -482,7 +508,7 @@ fn valid_children(
         let role = if matches!(action, Action::Template) {
             let literal = matches!(blocks[child as usize].code.as_slice(),
                 [Instruction{op:Op::Constant(k),..},Instruction{op:Op::Return,..}]
-                    if matches!(constants.get(*k as usize),Some(Constant::Template(_))));
+                    if matches!(constants.get(*k as usize),Some(Constant::Template { .. })));
             if literal != (slot % 2 == 0) {
                 return false;
             }
@@ -515,7 +541,7 @@ mod tests {
             unit.constants,
             unit.names,
             unit.blocks,
-            unit.source_len,
+            unit.source,
         )
     }
 
