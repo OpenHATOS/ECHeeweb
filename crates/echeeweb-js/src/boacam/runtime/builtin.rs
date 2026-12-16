@@ -1287,6 +1287,7 @@ impl Runtime {
 
         let species = self.symbols.well_known("species")?;
         for (class, id) in [
+            ("Array", "Array.species"),
             ("Map", "Map.species"),
             ("Set", "Set.species"),
             ("RegExp", "RegExp.species"),
@@ -1631,7 +1632,8 @@ impl Runtime {
                 }
                 Ok(V::Object(k))
             }
-            "Array.of" => self.array_of(args.iter().cloned()),
+            "Array.species" => Ok(this),
+            "Array.of" => self.array_of_receiver(this, args),
             "Array.isArray" => Ok(V::Bool(self.is_array(&first)?)),
             "Function.legacyCaller" => self.legacy_caller(this),
             "Function.hasInstance" => self.ordinary_has_instance(&this, &arg(args, 0)),

@@ -54,7 +54,7 @@ impl Runtime {
             ObjectKind::Boxed(v),
         )))
     }
-    fn integer(&mut self, v: V) -> Js<f64> {
+    pub(super) fn integer(&mut self, v: V) -> Js<f64> {
         let n = self.primitive(v, "number")?.number()?;
         Ok(if n.is_nan() { 0. } else { n.trunc() })
     }

@@ -161,6 +161,8 @@ jobs:
         include:
           - suite: intrinsics
             minutes: 120
+          - suite: arrays
+            minutes: 120
           - suite: regexp
             minutes: 180
           - suite: temporal
@@ -241,6 +243,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/boacam-reports"
           cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
           test -s "$BOACAM_PRIMITIVE_REPORT"
+
+      - name: Check synchronous arrays and array iterators
+        if: matrix.suite == 'arrays'
+        env:
+          BOACAM_ARRAY_REPORT: ${{ runner.temp }}/boacam-reports/array.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_array_operations -- --ignored --nocapture
+          test -s "$BOACAM_ARRAY_REPORT"
 
       - name: Check regular expressions and Unicode string sets
         if: matrix.suite == 'regexp'

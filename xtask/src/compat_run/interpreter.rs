@@ -3439,6 +3439,32 @@ fn boacam_regexp_operations() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_array_operations() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Array",
+            "test/built-ins/ArrayIteratorPrototype",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| {
+            p.ends_with(".js") && !p.contains("-realm") && !p.starts_with("Array/fromAsync/")
+        })
+        .collect();
+    assert_eq!(cases.len(), 3006);
+    run_suite("built-ins", &cases, "BOACAM_ARRAY_REPORT", 11918)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_string() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3877,6 +3903,7 @@ fn run_suite(
         "BOACAM_IMMUTABLE_REPORT"
             | "BOACAM_REGEXP_REPORT"
             | "BOACAM_REGEXP_SET_REPORT"
+            | "BOACAM_ARRAY_REPORT"
             | "BOACAM_STRING_REPORT"
             | "BOACAM_OBJECT_REPORT"
             | "BOACAM_DATETIME_INTL_REPORT"
@@ -4014,6 +4041,21 @@ fn run_suite(
                     stress_gc,
                     ..Limits::default()
                 };
+                if matches!(
+                    *path,
+                    "Array/prototype/concat/Array.prototype.concat_large-typed-array.js"
+                        | "Array/prototype/concat/Array.prototype.concat_small-typed-array.js"
+                ) {
+                    // Compare spread and unspread results across up to six
+                    // typed constructors with 4,000 entries per result.
+                    limits.instructions = 16_000_000;
+                    limits.entries = 1_000_000;
+                    limits.timeout = std::time::Duration::from_secs(300);
+                }
+                if stress_gc && *path == "Array/prototype/sort/stability-2048-elements.js" {
+                    // Keep the 2,048 records live through every comparison.
+                    limits.timeout = std::time::Duration::from_secs(240);
+                }
                 if *path == "RegExp/character-class-escape-non-whitespace.js" {
                     // The script runs one replacement for every UTF-16 unit.
                     limits.instructions = 64_000_000;

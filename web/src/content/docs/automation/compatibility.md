@@ -852,6 +852,24 @@ A generator can suspend in a default expression, a computed key or an assignment
 The interpreter runs 1,427 scripts in 5,512 checks. The compiler checks 179 invalid scripts in 316 parse checks.
 The report contains 5,828 checks in total.
 
+### Check Boacam arrays with Test262
+
+Use the pinned Test262 checkout and a new report file.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_ARRAY_REPORT="$PWD/array.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_array_operations -- --ignored --nocapture
+```
+
+The `arrays` job checks 3,006 scripts under `Array` and `ArrayIteratorPrototype`.
+It runs 11,918 checks with normal and stress collection. The report excludes 16 scripts that need another realm and 95 scripts for `Array.fromAsync`.
+Two typed array concatenation scripts have a larger instruction budget. The stress tests allow extra time for the stable sort of 2,048 records.
+
+`Array.from` and `Array.of` use the constructor you supply.
+Methods such as `map` and `slice` use `Symbol.species` to select the result constructor.
+For sparse arrays, Boacam can skip absent indices on ordinary prototype chains.
+It checks for changes after callbacks and preserves individual property checks on proxies.
+
 ### Check Boacam regular expressions with Test262
 
 Use the pinned Test262 checkout and two new report files.
@@ -1341,7 +1359,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | Global object | `global_property_descriptors` | Property attributes, accessors, declarations and lexical scope |
 | `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |
 | `Array` | `descriptors_prototypes_and_reflection` | Length changes, holes and index order |
-| `Array` | `array_operations` | Sparse arrays, callbacks, iterators, cyclic joins and element order |
+| `Array` | `array_operations`, `array_species_and_sparse_observation_order`, `array.tsv` | Sparse arrays, callbacks, iterators, cyclic joins and element order |
 | `Array` | `array_copy_sort_and_splice` | Overlap, stable order, holes, iterator access and changes to array length |
 | Synchronous generators | `generator_resume_and_delegation` | Suspension, `yield*`, reentry, `throw`, `return` and cleanup |
 | Keyed collections | `grouping_insertion_and_set_like_operands` | Callback order, duplicate keys, changes to the receiver and iterator close |

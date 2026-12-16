@@ -3592,3 +3592,38 @@ fn regexp_anchored_repeat_and_outer_group_captures() {
         );
     }
 }
+
+#[test]
+fn array_species_and_sparse_observation_order() {
+    for stress in [false, true] {
+        for (source, expected) in [
+            (
+                "let log=[];class A extends Array {static get [Symbol.species]() {return class {constructor(n){log.push(n)} set 0(v){throw 1}}}} let r=new A(3,4).map(x=>{log.push(x);return x+1});[...log,r[0],r[1]].join()",
+                "2,3,4,4,5",
+            ),
+            (
+                "let a=[1];a.length=1000000;let p=Object.create(Array.prototype);Object.setPrototypeOf(a,p);let r=a.map((x,i)=>{if(!i)p[999999]=42;return x});[r.length,r[999999]].join()",
+                "1000000,42",
+            ),
+            (
+                "let a=new Proxy(Array(2),{deleteProperty(){throw 1}});a.reverse();String(a.length)",
+                "2",
+            ),
+            (
+                "let log=[];let a={get [Symbol.iterator](){log.push('get');return function(){log.push('call');return [1].values()}}};Array.from.call(function(){log.push('new')},a);log.join()",
+                "get,new,call",
+            ),
+            (
+                "let a=[[1],2];Object.defineProperty(a[0],0,{get(){a[1]=3;return 1}});a.flat().join()",
+                "1,3",
+            ),
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm.evaluate_script(source).unwrap(),
+                ScriptValue::String(expected.into()),
+                "{source}"
+            );
+        }
+    }
+}

@@ -9,25 +9,28 @@ fn error() -> Fault {
 fn index(n: usize) -> V {
     V::Number(n as f64)
 }
-fn relative(v: &V, len: usize) -> Js<usize> {
-    let n = v.number()?.trunc();
-    Ok(if n < 0. {
-        len.saturating_sub((-n) as usize)
-    } else {
-        (n as usize).min(len)
-    })
-}
-fn end(v: &V, len: usize) -> Js<usize> {
-    if v == &V::Undefined {
-        Ok(len)
-    } else {
-        relative(v, len)
-    }
-}
-
 impl Runtime {
+    fn relative_index(&mut self, v: &V, len: usize) -> Js<usize> {
+        let n = self.integer(v.clone())?;
+        Ok(if n < 0. {
+            len.saturating_sub((-n) as usize)
+        } else {
+            (n as usize).min(len)
+        })
+    }
+    fn array_end(&mut self, v: &V, len: usize) -> Js<usize> {
+        if v == &V::Undefined {
+            Ok(len)
+        } else {
+            self.relative_index(v, len)
+        }
+    }
+    fn array_like_length(&mut self, k: Key) -> Js<usize> {
+        let value = self.get(k, "length")?;
+        Ok(self.integer(value)?.min(9_007_199_254_740_991.) as usize)
+    }
     pub(super) fn length(&mut self, k: Key) -> Js<usize> {
-        let len = self.get(k, "length")?.number()? as usize;
+        let len = self.array_like_length(k)?;
         if len > self.limits.operands {
             return Err(Fault::Limit("array work"));
         }
@@ -75,56 +78,111 @@ impl Runtime {
         self.write_field(out, "length".into(), index(len))?;
         Ok(V::Object(out))
     }
-    fn array_from_items(&mut self, args: &[V]) -> Js<V> {
+    fn array_species(&mut self, source: Key, len: usize) -> Js<Key> {
+        if self.is_array(&V::Object(source))? {
+            let mut ctor = self.get(source, "constructor")?;
+            if let V::Object(k) = ctor {
+                ctor = self.get(k, &self.symbols.well_known("species")?.symbol_name())?;
+                if ctor == V::Null {
+                    ctor = V::Undefined;
+                }
+            }
+            if ctor != V::Undefined {
+                if !self.constructor(ctor.key()?) {
+                    return Err(error());
+                }
+                return self.invoke(ctor, V::Undefined, &[index(len)], true)?.key();
+            }
+        }
+        if len > u32::MAX as usize {
+            return Err(Fault::Native(NativeError::Range, "Invalid array length"));
+        }
+        let out = self.array()?;
+        self.write_field(out, "length".into(), index(len))?;
+        Ok(out)
+    }
+
+    fn array_target(&mut self, receiver: V, length: Option<usize>) -> Js<Key> {
+        if matches!(&receiver,V::Object(k) if self.constructor(*k)) {
+            let args = length.map(index);
+            return self
+                .invoke(receiver, V::Undefined, args.as_slice(), true)?
+                .key();
+        }
+        if length.is_some_and(|n| n > u32::MAX as usize) {
+            return Err(Fault::Native(NativeError::Range, "Invalid array length"));
+        }
+        self.array()
+    }
+    pub(super) fn array_of_receiver(&mut self, receiver: V, args: &[V]) -> Js<V> {
+        let out = self.array_target(receiver, Some(args.len()))?;
+        for (i, item) in args.iter().enumerate() {
+            self.property(out, i.to_string().into(), item.clone())?;
+        }
+        self.write_field(out, "length".into(), index(args.len()))?;
+        Ok(V::Object(out))
+    }
+    fn array_from_items(&mut self, this: V, args: &[V]) -> Js<V> {
         let input = arg(args, 0);
         let callback = arg(args, 1);
         let receiver = arg(args, 2);
         if callback != V::Undefined && !self.callable(&callback) {
             return Err(error());
         }
-        let mut values = Vec::new();
-        let iter = self.optional_iterator(input.clone())?;
-        let array_like = if iter.is_none() {
-            Some(self.box_value(input)?)
+        // GetMethod precedes construction, but the iterator call follows it.
+        let key = self.box_value(input.clone())?;
+        let method = self.get_with_receiver(
+            key,
+            &self.symbols.well_known("iterator")?.symbol_name(),
+            input.clone(),
+        )?;
+        if !method.nullish() && !self.callable(&method) {
+            return Err(error());
+        }
+        let len = if method.nullish() {
+            Some(self.array_like_length(key)?)
         } else {
             None
         };
-        let len = if let Some(k) = array_like {
-            self.length(k)?
+        let out = self.array_target(this, len)?;
+        let iter = if len.is_none() {
+            let it = self.invoke(method, input, &[], false)?;
+            let next = self.get(it.key()?, "next")?;
+            Some((it, next))
         } else {
-            0
+            None
         };
+        let mut i = 0;
         loop {
-            let i = values.len();
             let item = if let Some(it) = &iter {
                 let Some(v) = self.advance(it)? else { break };
                 v
-            } else if i < len {
-                self.get(array_like.ok_or(Fault::Internal)?, &i.to_string())?
-            } else {
+            } else if Some(i) == len {
                 break;
-            };
-            if i >= self.limits.operands {
-                return Err(Fault::Limit("array work"));
-            }
-            item.trace(&mut |key| self.temporary.push(key));
-            if callback == V::Undefined {
-                values.push(item)
             } else {
-                match self.invoke(callback.clone(), receiver.clone(), &[item, index(i)], false) {
-                    Ok(v) => values.push(v),
-                    Err(e) => {
-                        if !e.fatal()
-                            && let Some(it) = &iter
-                        {
-                            let _ = self.close_iterator(it);
-                        }
-                        return Err(e);
-                    }
+                self.get(key, &i.to_string())?
+            };
+            self.tick()?;
+            let result = (|| {
+                let value = if callback == V::Undefined {
+                    item
+                } else {
+                    self.invoke(callback.clone(), receiver.clone(), &[item, index(i)], false)?
+                };
+                self.property(out, i.to_string().into(), value)
+            })();
+            if let Err(e) = result {
+                if !e.fatal()
+                    && let Some(it) = &iter
+                {
+                    let _ = self.close_iterator(it);
                 }
+                return Err(e);
             }
+            i += 1;
         }
-        self.array_of(values)
+        self.write_field(out, "length".into(), index(i))?;
+        Ok(V::Object(out))
     }
     fn join(&mut self, k: Key, len: usize, separator: &V, locale: Option<&[V]>) -> Js<V> {
         if self.joining.contains(&k) {
@@ -167,6 +225,39 @@ impl Runtime {
         self.joining.pop();
         result
     }
+    // After a hole, skip absent indices only on small ordinary property
+    // tables. A proxy can observe every HasProperty. Recompute after each
+    // callback so added or removed properties on any prototype are visible.
+    fn next_sparse(&mut self, k: Key, pos: usize, len: usize, reverse: bool) -> Js<usize> {
+        if len - pos < 4096 {
+            return Ok(pos);
+        }
+        let mut next = len;
+        let mut cursor = Some(k);
+        while let Some(owner) = cursor {
+            self.tick()?;
+            let o = self.object(owner)?;
+            if !matches!(o.kind, ObjectKind::Array | ObjectKind::Ordinary) || o.fields().len() > 256
+            {
+                return Ok(pos);
+            }
+            for name in o.fields().keys() {
+                if name.starts_with('+') || (name.len() > 1 && name.starts_with('0')) {
+                    continue;
+                }
+                if let Ok(i) = name.parse::<usize>()
+                    && i < len
+                {
+                    let n = if reverse { len - 1 - i } else { i };
+                    if n >= pos {
+                        next = next.min(n);
+                    }
+                }
+            }
+            cursor = o.proto;
+        }
+        Ok(next)
+    }
     fn array_callback(
         &mut self,
         method: &str,
@@ -183,13 +274,18 @@ impl Runtime {
         let reverse = matches!(method, "findLast" | "findLastIndex" | "reduceRight");
         let reducing = matches!(method, "reduce" | "reduceRight");
         let mut acc = args.get(1).cloned();
-        let mut result = Vec::new();
-        for pos in 0..len {
+        let result = match method {
+            "map" => Some(self.array_species(k, len)?),
+            "filter" | "flatMap" => Some(self.array_species(k, 0)?),
+            _ => None,
+        };
+        let mut next = 0;
+        let mut pos = 0;
+        while pos < len {
             let i = if reverse { len - 1 - pos } else { pos };
+            pos += 1;
             let Some(v) = self.slot(k, i, dense || method.starts_with("find"))? else {
-                if method == "map" {
-                    result.push(None)
-                }
+                pos = self.next_sparse(k, pos, len, reverse)?;
                 continue;
             };
             if reducing {
@@ -216,9 +312,14 @@ impl Runtime {
                 "findIndex" | "findLastIndex" if value.truth() => return Ok(index(i)),
                 "some" if value.truth() => return Ok(V::Bool(true)),
                 "every" if !value.truth() => return Ok(V::Bool(false)),
-                "filter" if value.truth() => result.push(Some(v)),
-                "map" => result.push(Some(value)),
-                "flatMap" => self.flatten(&mut result, value, 1)?,
+                "filter" if value.truth() => {
+                    self.property(result.ok_or(Fault::Internal)?, next.to_string().into(), v)?;
+                    next += 1;
+                }
+                "map" => {
+                    self.property(result.ok_or(Fault::Internal)?, i.to_string().into(), value)?
+                }
+                "flatMap" => self.flatten(result.ok_or(Fault::Internal)?, &mut next, value, 1)?,
                 _ => {}
             }
         }
@@ -226,50 +327,69 @@ impl Runtime {
             "some" => Ok(V::Bool(false)),
             "every" => Ok(V::Bool(true)),
             "findIndex" | "findLastIndex" => Ok(V::Number(-1.)),
-            "map" | "filter" | "flatMap" => self.result_array(result),
+            "map" | "filter" | "flatMap" => Ok(V::Object(result.ok_or(Fault::Internal)?)),
             "reduce" | "reduceRight" => acc.ok_or_else(error),
             _ => Ok(V::Undefined),
         }
     }
-    fn flatten(&mut self, out: &mut Vec<Option<V>>, value: V, depth: usize) -> Js<()> {
-        let mut work = vec![(value, depth)];
-        while let Some((v, left)) = work.pop() {
+    // Resume the parent only after the nested array is exhausted. Accessors
+    // and proxy traps can change the next item during a nested read or write.
+    fn flatten(&mut self, out: Key, next: &mut usize, value: V, depth: usize) -> Js<()> {
+        let mut stack = Vec::new();
+        let mut current = Some((value, depth));
+        loop {
             self.tick()?;
-            if left > 0
-                && let V::Object(k) = v
-                && self.is_array(&v)?
-            {
-                let n = self.length(k)?;
-                if work.len() + n > self.limits.operands {
-                    return Err(Fault::Limit("array work"));
-                }
-                let start = work.len();
-                for i in 0..n {
-                    if let Some(item) = self.slot(k, i, false)? {
-                        work.push((item, left - 1))
+            if let Some((v, left)) = current.take() {
+                if left > 0
+                    && let V::Object(k) = v
+                    && self.is_array(&v)?
+                {
+                    if stack.len() >= self.limits.operands {
+                        return Err(Fault::Limit("array work"));
                     }
+                    stack.push((k, 0, self.array_like_length(k)?, left - 1));
+                } else {
+                    if *next >= 9_007_199_254_740_991 {
+                        return Err(error());
+                    }
+                    self.property(out, next.to_string().into(), v)?;
+                    *next += 1;
                 }
-                work[start..].reverse();
-            } else {
-                if out.len() >= self.limits.operands {
-                    return Err(Fault::Limit("array work"));
-                }
-                out.push(Some(v))
             }
+            let Some((k, i, len, left)) = stack.last_mut() else {
+                return Ok(());
+            };
+            if *i == *len {
+                stack.pop();
+            } else {
+                current = self.slot(*k, *i, false)?.map(|v| (v, *left));
+                *i += 1;
+            }
+        }
+    }
+    fn check_copy_length(&self, len: usize) -> Js<()> {
+        if len > u32::MAX as usize {
+            return Err(Fault::Native(NativeError::Range, "Invalid array length"));
+        }
+        if len > self.limits.operands {
+            return Err(Fault::Limit("array work"));
         }
         Ok(())
     }
     fn splice(&mut self, k: Key, len: usize, args: &[V], copy: bool) -> Js<V> {
-        let start = relative(&arg(args, 0), len)?;
+        let start = self.relative_index(&arg(args, 0), len)?;
         let removed = match args.len() {
             0 => 0,
             1 => len - start,
-            _ => (args[1].number()? as usize).min(len - start),
+            _ => (self.integer(args[1].clone())? as usize).min(len - start),
         };
         let items = args.get(2..).unwrap_or_default();
         let size = len - removed + items.len();
-        if size > self.limits.operands {
-            return Err(Fault::Limit("array work"));
+        if size > 9_007_199_254_740_991 {
+            return Err(error());
+        }
+        if copy {
+            self.check_copy_length(size)?;
         }
         let tail = start + removed;
         let mut values = Vec::new();
@@ -285,16 +405,14 @@ impl Runtime {
             }
             return self.result_array(values);
         }
-        for i in start..tail {
-            values.push(self.slot(k, i, false)?)
-        }
-        let deleted = self.result_array(values)?;
+        let deleted = self.species_range(k, start, tail)?;
         // Copy in the direction that keeps unread source indices intact.
         if size < len {
             for i in tail..len {
                 self.copy_index(k, i, i - removed + items.len())?
             }
             for i in (size..len).rev() {
+                self.tick()?;
                 self.write_index(k, i, None)?
             }
         } else if size > len {
@@ -308,8 +426,20 @@ impl Runtime {
         self.write_field(k, "length".into(), index(size))?;
         Ok(deleted)
     }
+    fn species_range(&mut self, k: Key, start: usize, end: usize) -> Js<V> {
+        let len = end.saturating_sub(start);
+        let out = self.array_species(k, len)?;
+        for i in start..end {
+            if let Some(v) = self.slot(k, i, false)? {
+                self.property(out, (i - start).to_string().into(), v)?;
+            }
+        }
+        self.write_field(out, "length".into(), index(len))?;
+        Ok(V::Object(out))
+    }
     fn array_concat(&mut self, this: V, args: &[V]) -> Js<V> {
-        let mut out = Vec::new();
+        let out = self.array_species(this.key()?, 0)?;
+        let mut next: usize = 0;
         let spread = self.symbols.well_known("isConcatSpreadable")?.symbol_name();
         for v in std::iter::once(&this).chain(args) {
             if let V::Object(k) = v {
@@ -320,22 +450,27 @@ impl Runtime {
                     flag.truth()
                 };
                 if expand {
-                    let len = self.length(*k)?;
-                    if len > self.limits.operands.saturating_sub(out.len()) {
-                        return Err(Fault::Limit("array work"));
+                    let len = self.array_like_length(*k)?;
+                    if len > 9_007_199_254_740_991 - next {
+                        return Err(error());
                     }
                     for i in 0..len {
-                        out.push(self.slot(*k, i, false)?)
+                        if let Some(item) = self.slot(*k, i, false)? {
+                            self.property(out, next.to_string().into(), item)?;
+                        }
+                        next += 1;
                     }
                     continue;
                 }
             }
-            if out.len() >= self.limits.operands {
-                return Err(Fault::Limit("array work"));
+            if next == 9_007_199_254_740_991 {
+                return Err(error());
             }
-            out.push(Some(v.clone()))
+            self.property(out, next.to_string().into(), v.clone())?;
+            next += 1;
         }
-        self.result_array(out)
+        self.write_field(out, "length".into(), index(next))?;
+        Ok(V::Object(out))
     }
 
     fn sorts_after(&mut self, x: &V, y: &V, callback: &V, typed: bool) -> Js<bool> {
@@ -430,9 +565,10 @@ impl Runtime {
 
     pub(super) fn array_builtin(&mut self, id: &str, this: V, args: &[V]) -> Js<V> {
         if id == "Array.from" {
-            return self.array_from_items(args);
+            return self.array_from_items(this, args);
         }
-        let k = this.key()?;
+        let k = self.box_value(this)?;
+        let this = V::Object(k);
         let method = id.rsplit('.').next().ok_or(Fault::Internal)?;
         if method == "toString" {
             let f = self.get(k, "join")?;
@@ -450,7 +586,15 @@ impl Runtime {
         if matches!(method, "sort" | "toSorted") && a != V::Undefined && !self.callable(&a) {
             return Err(error());
         }
-        let len = self.length(k)?;
+        // In-place operations can visit a small window of a large object.
+        // Bound temporary vectors separately from the declared length.
+        let len = self.array_like_length(k)?;
+        if matches!(method, "toReversed" | "toSorted") {
+            self.check_copy_length(len)?;
+        }
+        if matches!(method, "join" | "toLocaleString" | "sort") && len > self.limits.operands {
+            return Err(Fault::Limit("array work"));
+        }
         let b = arg(args, 1);
         match method {
             "map" | "filter" | "forEach" | "every" | "some" | "find" | "findLast" | "findIndex"
@@ -460,9 +604,10 @@ impl Runtime {
             "splice" | "toSpliced" => self.splice(k, len, args, method == "toSpliced"),
             "sort" | "toSorted" => self.sort_array(k, len, &a, method == "toSorted"),
             "copyWithin" => {
-                let dest = relative(&a, len)?;
-                let from = relative(&b, len)?;
-                let n = end(&arg(args, 2), len)?
+                let dest = self.relative_index(&a, len)?;
+                let from = self.relative_index(&b, len)?;
+                let n = self
+                    .array_end(&arg(args, 2), len)?
                     .saturating_sub(from)
                     .min(len - dest);
                 for offset in 0..n {
@@ -476,11 +621,12 @@ impl Runtime {
                 Ok(this)
             }
             "with" => {
-                let n = a.number()?.trunc();
+                let n = self.integer(a)?;
                 let pos = if n < 0. { len as f64 + n } else { n };
                 if pos < 0. || pos >= len as f64 {
                     return Err(Fault::Native(NativeError::Range, "Invalid array index"));
                 }
+                self.check_copy_length(len)?;
                 let mut out = Vec::new();
                 for i in 0..len {
                     out.push(if i == pos as usize {
@@ -497,18 +643,19 @@ impl Runtime {
                 let depth = if a == V::Undefined {
                     1
                 } else {
-                    a.number()? as usize
+                    self.integer(a)? as usize
                 };
-                let mut out = Vec::new();
+                let out = self.array_species(k, 0)?;
+                let mut next = 0;
                 for i in 0..len {
                     if let Some(v) = self.slot(k, i, false)? {
-                        self.flatten(&mut out, v, depth)?
+                        self.flatten(out, &mut next, v, depth)?
                     }
                 }
-                self.result_array(out)
+                Ok(V::Object(out))
             }
             "at" => {
-                let n = a.number()?.trunc();
+                let n = self.integer(a)?;
                 let pos = if n < 0. { len as f64 + n } else { n };
                 if pos < 0. || pos >= len as f64 {
                     return Ok(V::Undefined);
@@ -517,8 +664,8 @@ impl Runtime {
             }
             "push" | "unshift" => {
                 let size = len + args.len();
-                if size > self.limits.operands {
-                    return Err(Fault::Limit("array work"));
+                if size > 9_007_199_254_740_991 {
+                    return Err(error());
                 }
                 let start = if method == "unshift" {
                     if !args.is_empty() {
@@ -554,9 +701,9 @@ impl Runtime {
             "slice" | "toReversed" => {
                 let mut out = Vec::new();
                 if method == "slice" {
-                    for i in relative(&a, len)?..end(&b, len)? {
-                        out.push(self.slot(k, i, false)?)
-                    }
+                    let start = self.relative_index(&a, len)?;
+                    let end = self.array_end(&b, len)?;
+                    return self.species_range(k, start, end);
                 } else {
                     for i in (0..len).rev() {
                         out.push(self.slot(k, i, true)?)
@@ -569,6 +716,9 @@ impl Runtime {
                     let j = len - i - 1;
                     let left = self.slot(k, i, false)?;
                     let right = self.slot(k, j, false)?;
+                    if left.is_none() && right.is_none() {
+                        continue;
+                    }
                     if left.is_none() {
                         self.write_index(k, i, right)?;
                         self.write_index(k, j, None)?;
@@ -583,7 +733,7 @@ impl Runtime {
                 Ok(this)
             }
             "fill" => {
-                for i in relative(&b, len)?..end(&arg(args, 2), len)? {
+                for i in self.relative_index(&b, len)?..self.array_end(&arg(args, 2), len)? {
                     self.tick()?;
                     self.write_index(k, i, Some(a.clone()))?
                 }
@@ -617,16 +767,20 @@ impl Runtime {
                     if n < -(len as f64) {
                         len
                     } else {
-                        len.saturating_sub(relative(&V::Number(n), len)? + 1)
+                        len.saturating_sub(self.relative_index(&V::Number(n), len)? + 1)
                     }
                 } else {
-                    relative(&b, len)?
+                    self.relative_index(&b, len)?
                 };
-                for pos in start..len {
+                let mut pos = start;
+                while pos < len {
                     let i = if back { len - 1 - pos } else { pos };
-                    if let Some(v) = self.slot(k, i, dense)?
-                        && (v == a || dense && object::same(&v, &a))
-                    {
+                    pos += 1;
+                    let Some(v) = self.slot(k, i, dense)? else {
+                        pos = self.next_sparse(k, pos, len, back)?;
+                        continue;
+                    };
+                    if v == a || dense && object::same(&v, &a) {
                         return Ok(if dense { V::Bool(true) } else { index(i) });
                     }
                 }
