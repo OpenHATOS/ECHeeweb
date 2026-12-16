@@ -198,6 +198,7 @@ impl Runtime {
             let template = self.box_value(arg(args, 0))?;
             let raw = self.get(template, "raw")?;
             let raw = self.box_value(raw)?;
+            self.temporary.push(raw);
             for i in 0..self.length(raw)? {
                 self.tick()?;
                 if i > 0

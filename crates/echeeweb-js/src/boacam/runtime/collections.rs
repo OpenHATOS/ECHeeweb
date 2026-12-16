@@ -294,12 +294,17 @@ impl Runtime {
                     if !self.callable(&adder) {
                         return Err(invalid());
                     }
+                    adder.trace(&mut |key| self.temporary.push(key));
                     let iterator = self.iterator(first)?;
+                    let mark = self.temporary.len();
                     while let Some(item) = self.advance(&iterator)? {
                         let result = (|| {
                             if map {
                                 let entry = item.key()?;
-                                let pair = [self.get(entry, "0")?, self.get(entry, "1")?];
+                                self.temporary.push(entry);
+                                let key = self.get(entry, "0")?;
+                                key.trace(&mut |key| self.temporary.push(key));
+                                let pair = [key, self.get(entry, "1")?];
                                 self.invoke(adder.clone(), V::Object(k), &pair, false)
                             } else {
                                 self.invoke(adder.clone(), V::Object(k), &[item], false)
@@ -308,6 +313,7 @@ impl Runtime {
                         if let Err(e) = result {
                             return Err(self.close_throw(&iterator, e));
                         }
+                        self.finish_iteration(mark);
                     }
                 }
                 Ok(V::Object(k))
@@ -610,8 +616,14 @@ impl Runtime {
             return Ok(None);
         }
         let iter = self.invoke(method, input, &[], false)?;
-        let next = self.get(iter.key()?, "next")?;
-        Ok(Some((iter, next)))
+        self.iterator_record(iter).map(Some)
+    }
+    pub(super) fn iterator_record(&mut self, iter: V) -> Js<(V, V)> {
+        let key = iter.key()?;
+        self.temporary.push(key);
+        let next = self.get(key, "next")?;
+        next.trace(&mut |k| self.temporary.push(k));
+        Ok((iter, next))
     }
     pub(super) fn advance(&mut self, iter: &(V, V)) -> Js<Option<V>> {
         let result = self

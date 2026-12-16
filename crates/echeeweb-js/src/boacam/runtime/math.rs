@@ -160,8 +160,7 @@ impl Runtime {
     fn sum_precise(&mut self, input: V) -> Js<V> {
         use ibig::IBig;
         let iter = self.iterator(input)?;
-        iter.0.trace(&mut |k| self.temporary.push(k));
-        iter.1.trace(&mut |k| self.temporary.push(k));
+        let mark = self.temporary.len();
         let mut total = IBig::from(0);
         let mut special = 0.0f64;
         let mut negative_zero = true;
@@ -184,6 +183,7 @@ impl Runtime {
                 }
                 return Err(error);
             }
+            self.finish_iteration(mark);
             let V::Number(n) = value else {
                 return Err(Fault::Internal);
             };

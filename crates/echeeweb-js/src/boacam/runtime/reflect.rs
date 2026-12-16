@@ -555,14 +555,16 @@ impl Runtime {
                     {
                         continue;
                     }
-                    values.push(match method {
+                    let selected = match method {
                         "entries" => {
                             let value = self.get(k, &name)?;
                             self.array_of([self.key_value(&name)?, value])?
                         }
                         "values" => self.get(k, &name)?,
                         _ => self.key_value(&name)?,
-                    });
+                    };
+                    selected.trace(&mut |k| self.temporary.push(k));
+                    values.push(selected);
                 }
                 self.array_of(values)
             }

@@ -204,6 +204,7 @@ impl Runtime {
         if !self.constructor(target) {
             return Err(incompatible());
         }
+        self.temporary.push(target);
         Ok(target)
     }
 

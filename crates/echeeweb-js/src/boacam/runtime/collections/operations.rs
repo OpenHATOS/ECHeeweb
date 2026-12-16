@@ -164,8 +164,7 @@ impl Runtime {
             }
         } else {
             let iterator = self.invoke(keys, other, &[], false)?;
-            let next = self.get(iterator.key()?, "next")?;
-            let iter = (iterator, next);
+            let iter = self.iterator_record(iterator)?;
             if matches!(method, "union" | "symmetricDifference") {
                 self.copy_set(k, result.key()?)?;
             }

@@ -416,6 +416,15 @@ impl Runtime {
         }
         keys
     }
+    // Native loops can run for many steps without returning to dispatch.
+    // Drop each iteration's scratch roots after its result has a durable owner.
+    fn finish_iteration(&mut self, mark: usize) {
+        self.temporary.truncate(mark);
+        if self.heap.len() >= self.next_collection || self.heap.len() == self.heap.capacity() {
+            self.collect(&[]);
+        }
+    }
+
     fn collect(&mut self, frames: &[Frame]) {
         self.templates
             .retain(|_, (unit, _)| unit.strong_count() != 0);

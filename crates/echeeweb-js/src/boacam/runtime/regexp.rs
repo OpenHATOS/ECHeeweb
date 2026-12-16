@@ -237,7 +237,9 @@ impl Runtime {
                 }
             }
         }
+        flags.trace(&mut |key| self.temporary.push(key));
         let proto = self.creation_prototype(new, "RegExp")?;
+        self.temporary.push(proto);
         let raw = if source == V::Undefined {
             Rc::from([])
         } else {

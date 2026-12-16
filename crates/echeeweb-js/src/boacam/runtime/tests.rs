@@ -3867,3 +3867,54 @@ fn nondecimal_fractional_numbers() {
         );
     }
 }
+
+#[test]
+fn native_iteration_releases_transient_results() {
+    for source in [
+        "Array.from(new Uint8Array(17000)).length === 17000",
+        "Math.sumPrecise(new Uint8Array(17000)) === 0",
+        "new Set(new Uint8Array(17000)).size === 1",
+    ] {
+        assert_eq!(
+            runtime(false).into_realm().evaluate_script(source).unwrap(),
+            Boolean(true),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn callback_values_survive_collection_after_deletion() {
+    let cases = [
+        "class S extends Set {add(x){return super.add(x)}} let input={*[Symbol.iterator](){delete S.prototype.add; yield 7}}; new S(input).has(7)",
+        "let entry={0:{x:42},get 1(){delete this[0];return 3}};new Map([entry]).keys().next().value.x===42",
+        "let it={i:0,[Symbol.iterator](){return this},next(){delete this.next;let n=this.i++;return {get done(){return n>0},value:1}}}; new Set(it).has(1)",
+        "let it={i:0,[Symbol.iterator](){return this},next(){delete this.next;let n=this.i++;return {get done(){return n>0},value:2}}}; Array.from(it)[0]===2",
+        "let o={a:{x:3},get b(){delete this.a;return 2}};Object.values(o)[0].x===3",
+        "let o={a:{x:3},get b(){delete this.a;return 2}};Object.entries(o)[0][1].x===3",
+        "let t={raw:['a','b','c']};String.raw(t,{toString(){delete t.raw;return 'x'}},'y')==='axbyc'",
+        "let p={[Symbol.match]:true,source:{toString(){delete p.flags;return 'a'}},flags:{toString(){return 'i'}}};new RegExp(p).test('A')",
+        "let r=/x/g;r.constructor={[Symbol.species]:class extends RegExp{}};Object.defineProperty(r,'flags',{get(){delete r.constructor;return 'g'}});r[Symbol.matchAll]('x').next().value[0]==='x'",
+        "let it={i:0,[Symbol.iterator](){return this},next(){delete this.next;let n=this.i++;return {get done(){return n>0},value:3}}}; Iterator.concat(it).next().value===3",
+        "let it={i:0,next(){delete this.next;let n=this.i++;return {get done(){return n>0},value:4}}}; new Set().union({size:1,keys:()=>it,has:()=>false}).has(4)",
+        "let proto={x:8};function C(){} C.prototype=proto;proto=null;Reflect.construct(RegExp,[{toString(){C.prototype=null;return 'a'}}],C).x===8",
+        "class C {static {Object.preventExtensions(this)} static #x=1;static read(){return this.#x}} C.read()===1",
+    ];
+    let mut failures = Vec::new();
+    for stress in [false, true] {
+        for (i, src) in cases.iter().enumerate() {
+            let result = runtime(stress).into_realm().evaluate_script(src);
+            if !matches!(result, Ok(Boolean(true))) {
+                failures.push((i, stress, result));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:?}");
+}
+
+#[test]
+fn array_from_close_propagates_limits() {
+    let mut r = runtime(false).into_realm();
+    let e=r.evaluate_script("let it={[Symbol.iterator](){return this}, next(){return {value:1}},return(){while(true){}}}; try {Array.from(it,()=>{throw 1})} catch(e){42}").unwrap_err();
+    assert_eq!(e.kind(), ExceptionKind::Limit);
+}

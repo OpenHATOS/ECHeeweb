@@ -153,15 +153,16 @@ impl Runtime {
         } else {
             None
         };
+        method.trace(&mut |k| self.temporary.push(k));
         let out = self.array_target(this, len)?;
         let iter = if len.is_none() {
             let it = self.invoke(method, input, &[], false)?;
-            let next = self.get(it.key()?, "next")?;
-            Some((it, next))
+            Some(self.iterator_record(it)?)
         } else {
             None
         };
         let mut i = 0;
+        let mark = self.temporary.len();
         loop {
             let item = if let Some(it) = &iter {
                 let Some(v) = self.advance(it)? else { break };
@@ -181,13 +182,12 @@ impl Runtime {
                 self.property(out, i.to_string().into(), value)
             })();
             if let Err(e) = result {
-                if !e.fatal()
-                    && let Some(it) = &iter
-                {
-                    let _ = self.close_iterator(it);
-                }
-                return Err(e);
+                return Err(match &iter {
+                    Some(it) => self.close_throw(it, e),
+                    None => e,
+                });
             }
+            self.finish_iteration(mark);
             i += 1;
         }
         self.write_field(out, "length".into(), index(i))?;

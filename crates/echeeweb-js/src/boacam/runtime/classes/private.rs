@@ -61,7 +61,8 @@ impl PrivateMethods {
 impl Runtime {
     pub(super) fn add_private(&mut self, target: Key, token: Key, p: Property) -> Js<()> {
         let obj = self.object(target)?;
-        if !obj.extensible || obj.private.contains_key(&token) {
+        // Private elements do not use the ordinary property table.
+        if obj.private.contains_key(&token) {
             return Err(invalid());
         }
         self.charge_slot("")?;

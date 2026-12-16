@@ -221,8 +221,7 @@ impl Runtime {
                         return Ok(None);
                     };
                     let iter = self.invoke(method, input, &[], false)?;
-                    let next = self.get(iter.key()?, "next")?;
-                    h.source = Some((iter, next));
+                    h.source = Some(self.iterator_record(iter)?);
                 }
                 if let Some(value) = self.advance(h.source.as_ref().ok_or(Fault::Internal)?)? {
                     return Ok(Some(value));
