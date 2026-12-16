@@ -565,14 +565,16 @@ impl Engine for Runtime {
         // The host can pause at CheckpointStart. Charge only execution
         // time here, without resetting instruction or allocation budgets.
         self.started = Instant::now();
+        let mut first_error = None;
         let result = self
-            .drain_jobs()
+            .drain_jobs(&mut first_error)
             .and_then(|()| self.cleanup_registries())
-            .and_then(|()| self.drain_jobs());
+            .and_then(|()| self.drain_jobs(&mut first_error));
         #[cfg(any(test, feature = "test262-agents"))]
-        let result = result.and_then(|()| self.run_agent_tasks());
+        let result = result.and_then(|()| self.run_agent_tasks(&mut first_error));
         self.publish();
-        result.map_err(Fault::exception)
+        result.map_err(Fault::exception)?;
+        first_error.map_or(Ok(()), Err)
     }
     fn budget_remaining(&self) -> usize {
         self.limits.instructions.saturating_sub(self.stats.steps)

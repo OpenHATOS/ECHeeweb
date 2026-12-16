@@ -290,7 +290,7 @@ impl Runtime {
         Ok(V::Undefined)
     }
 
-    pub(super) fn run_agent_tasks(&mut self) -> Js<()> {
+    pub(super) fn run_agent_tasks(&mut self, first_error: &mut Option<Exception>) -> Js<()> {
         while let Some(host) = self.agents.as_deref() {
             if matches!(host.role, Role::Worker { leaving: true, .. }) {
                 break;
@@ -313,7 +313,7 @@ impl Runtime {
             } else {
                 thread::sleep(QUANTUM);
             }
-            self.drain_jobs()?;
+            self.drain_jobs(first_error)?;
         }
         Ok(())
     }

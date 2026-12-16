@@ -758,6 +758,10 @@ At the checkpoint after a script, Boacam runs the jobs in sequence. This include
 A `WeakRef` keeps its target alive from creation or a successful `deref()` through the last promise reaction in that checkpoint.
 The monitor counts jobs and rejections without a handler at the checkpoint.
 It also counts these rejections when a script adds the first handler after the checkpoint.
+If a promise handler throws, the derived promise normally rejects.
+A custom `Symbol.species` constructor can supply a resolve or reject function that throws.
+In that case, Boacam runs the remaining jobs and reports the first such exception at the checkpoint.
+A fatal error, such as a resource limit, stops the queue immediately.
 Use `cargo test --locked -p echeeweb-js --lib async_tests` to check the sequence and the release of references.
 
 Compare the same job sequence with the pinned d8 and SpiderMonkey shells.
@@ -1713,6 +1717,8 @@ The `Atomics.waitAsync` method returns an immediate result for a value mismatch 
 Otherwise, the result contains a promise.
 The interpreter checks for notifications and timeouts at job checkpoints.
 The `Atomics.notify` method selects waiters by byte offset and returns the number of notifications.
+For a wait in the same agent, Boacam queues the reaction during `notify`.
+The [reference shells differ on this order](https://github.com/OpenHATOS/ECHeeweb/issues/96#issuecomment-7787771914).
 When the test host stops, it cancels the workers and waits for each thread to stop.
 A worker error or panic fails the test even if the script did not read the error report.
 

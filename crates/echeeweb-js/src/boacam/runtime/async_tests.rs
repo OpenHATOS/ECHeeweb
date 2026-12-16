@@ -717,3 +717,34 @@ fn weak_targets_survive_all_reactions_in_the_current_turn() {
         );
     }
 }
+
+#[test]
+fn throwing_species_capabilities_report_a_job_error_after_later_jobs_run() {
+    each_mode(|realm| {
+        let err = realm
+            .evaluate_script(
+                r#"
+            const log = [];
+            const p = Promise.resolve(1);
+            p.constructor = { [Symbol.species]: function (executor) {
+                executor(() => { throw 'resolve failed' }, () => { throw 'reject failed' });
+            }};
+            p.then(() => log.push('first'));
+            p.then(() => { throw 'handler failed' });
+            Promise.resolve().then(() => log.push('last'));
+        "#,
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), ExceptionKind::Thrown);
+        assert_eq!(err.message(), "resolve failed");
+        assert_eq!(text(realm, "log.join()"), "first,last");
+        let err = realm
+            .evaluate_script("p.then(() => { throw 0 })")
+            .unwrap_err();
+        assert_eq!(err.message(), "reject failed");
+        run(
+            realm,
+            "Promise.resolve().then(() => { throw 'ordinary rejection' })",
+        );
+    });
+}

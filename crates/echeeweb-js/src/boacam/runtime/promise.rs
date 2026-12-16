@@ -656,11 +656,11 @@ impl Runtime {
         Ok(())
     }
 
-    pub(super) fn drain_jobs(&mut self) -> Js<()> {
+    pub(super) fn drain_jobs(&mut self, first_error: &mut Option<Exception>) -> Js<()> {
         // Keep WeakRef targets across the script and every reaction it
         // enqueues. Releasing them between jobs makes a collection visible
         // to a later reaction in the same microtask checkpoint.
-        let outcome = self.run_queued_jobs();
+        let outcome = self.run_queued_jobs(first_error);
         if !self.kept.is_empty() {
             self.kept.clear();
             self.collect(&[]);
@@ -668,7 +668,7 @@ impl Runtime {
         outcome
     }
 
-    fn run_queued_jobs(&mut self) -> Js<()> {
+    fn run_queued_jobs(&mut self, first_error: &mut Option<Exception>) -> Js<()> {
         loop {
             self.poll_waiters()?;
             if self.jobs.ready.is_empty() {
@@ -683,10 +683,14 @@ impl Runtime {
             self.stats.jobs_run += 1;
             let outcome = self.run_job(job);
             self.temporary.clear();
-            if let Err(error) = outcome
-                && error.fatal()
-            {
-                return Err(error);
+            if let Err(error) = outcome {
+                if error.fatal() {
+                    return Err(error);
+                }
+                // Handler throws normally reject the derived promise. A
+                // custom capability can itself throw while resolving or
+                // rejecting it. Report that error after the queue drains.
+                first_error.get_or_insert_with(|| error.exception());
             }
         }
         for key in std::mem::take(&mut self.jobs.rejected) {
