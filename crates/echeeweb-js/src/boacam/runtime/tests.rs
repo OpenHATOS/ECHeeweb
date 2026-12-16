@@ -4140,3 +4140,19 @@ fn live_function_keeps_weakly_observed_template_identity() {
         Boolean(true)
     );
 }
+
+#[test]
+fn regexp_dynamic_lone_surrogates_keep_backslash_parity() {
+    for src in [
+        r"new RegExp('\\'+'\uD800').test('\uD800')",
+        r"try{new RegExp('\\'+'\uD800','u');false}catch(e){e instanceof SyntaxError}",
+        r"new RegExp('\\\\uD800','u').test('\\uD800')",
+        r"new RegExp('\\\\'+'\uD800','u').test('\\'+'\uD800')",
+    ] {
+        assert_eq!(
+            runtime(true).into_realm().evaluate_script(src).unwrap(),
+            Boolean(true),
+            "{src}"
+        );
+    }
+}

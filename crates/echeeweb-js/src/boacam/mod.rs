@@ -229,16 +229,9 @@ fn frontend<T: Send>(
     })
 }
 
-// Oxc accepts UTF-8 only. Re-parse the literal with isolated surrogates
-// represented by JS escapes. Never substitute a real U+FFFD or change the
-// offsets of subsequent tokens. The caller retains the original token span.
-fn check_pattern(units: &[u16]) -> Result<(), String> {
+// Preserve backslash parity for literal and dynamically constructed patterns.
+fn pattern_text(units: &[u16], unicode: bool) -> Result<String, String> {
     use std::fmt::Write;
-    let unicode = units
-        .iter()
-        .rev()
-        .take_while(|&&c| c != u16::from(b'/'))
-        .any(|&c| c == u16::from(b'u') || c == u16::from(b'v'));
     let mut pattern = String::new();
     let mut escaped = false;
     for ch in char::decode_utf16(units.iter().copied()) {
@@ -267,6 +260,19 @@ fn check_pattern(units: &[u16]) -> Result<(), String> {
             }
         }
     }
+    Ok(pattern)
+}
+
+// Oxc accepts UTF-8 only. Re-parse the literal with isolated surrogates
+// represented by JS escapes. Never substitute a real U+FFFD or change the
+// offsets of subsequent tokens. The caller retains the original token span.
+fn check_pattern(units: &[u16]) -> Result<(), String> {
+    let unicode = units
+        .iter()
+        .rev()
+        .take_while(|&&c| c != u16::from(b'/'))
+        .any(|&c| c == u16::from(b'u') || c == u16::from(b'v'));
+    let pattern = pattern_text(units, unicode)?;
     let arena = Allocator::default();
     let parsed = Parser::new(&arena, &pattern, SourceType::script())
         .with_options(ParseOptions {
@@ -379,10 +385,22 @@ fn analyze<T>(
                     .iter()
                     .any(|&p| (p..p + WIDTH).contains(&token.span().start))
             {
-                if projected && token.kind() == oxc_parser::Kind::RegExp {
+                if token.kind() == oxc_parser::Kind::RegExp {
                     let range = span(token.span())?;
-                    check_pattern(&source.units()[range.start as usize..range.end as usize])
-                        .map_err(|message| diagnostic(message, Some(token.span().start)))?;
+                    let raw = &source.units()[range.start as usize..range.end as usize];
+                    if let Some(end) = raw.iter().rposition(|&c| c == 47)
+                        && raw[end + 1..].iter().any(|c| matches!(c, 117 | 118))
+                        && buffer_boundary_escape(&raw[..end])
+                    {
+                        return Err(Error::Syntax {
+                            at: source.unit_location(range.start),
+                            message: "Invalid Unicode regular expression escape".into(),
+                        });
+                    }
+                    if projected {
+                        check_pattern(raw)
+                            .map_err(|message| diagnostic(message, Some(token.span().start)))?;
+                    }
                 }
                 tokens.push(Token {
                     span: span(token.span())?,
@@ -668,6 +686,23 @@ mod tests {
                     units
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn unicode_boundary_escapes_agree_in_parse_and_compile() {
+    for flag in ["u", "v"] {
+        for escape in ["A", "z", "Z"] {
+            let bad = format!(r"0; /\{escape}/{flag}");
+            let src = Source::from_utf8(bad.as_bytes()).unwrap();
+            let err = parse(&src, Goal::Script).err().unwrap();
+            assert!(matches!(&err,Error::Syntax{at,..} if *at==src.unit_location(3)));
+            assert_eq!(Some(err), compile(&src, Goal::Script).err());
+            let good = format!(r"0; /\\{escape}/{flag}");
+            let src = Source::from_utf8(good.as_bytes()).unwrap();
+            parse(&src, Goal::Script).unwrap();
+            compile(&src, Goal::Script).unwrap();
         }
     }
 }

@@ -93,19 +93,7 @@ pub(super) fn emit(
             K::NullLiteral(_) => put(pools.constant(Constant::Null)),
             K::StringLiteral(_) => put(pools.constant(Constant::String(raw()))),
             K::BigIntLiteral(_) => put(pools.constant(Constant::BigInt(raw()))),
-            K::RegExpLiteral(_) => {
-                let literal = raw();
-                if let Some(end) = literal.iter().rposition(|&c| c == 47)
-                    && literal[end + 1..].iter().any(|c| matches!(c, 117 | 118))
-                    && super::buffer_boundary_escape(&literal[..end])
-                {
-                    return Err(Error::Syntax {
-                        at: source.unit_location(range.start),
-                        message: "Invalid Unicode regular expression escape".into(),
-                    });
-                }
-                put(pools.constant(Constant::RegExp(literal)));
-            }
+            K::RegExpLiteral(_) => put(pools.constant(Constant::RegExp(raw()))),
             K::TemplateElement(x) => put(pools.constant(Constant::Template {
                 raw: raw(),
                 valid: x.value.cooked.is_some(),

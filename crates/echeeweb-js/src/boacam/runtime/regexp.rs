@@ -186,12 +186,8 @@ impl Runtime {
             return Err(syntax());
         }
         let arena = Allocator::default();
-        let text = V::String(if body.len() == raw.len() {
-            raw.clone()
-        } else {
-            body.into()
-        })
-        .display();
+        let text =
+            super::super::pattern_text(body, flags.contains(['u', 'v'])).map_err(|_| syntax())?;
         LiteralParser::new(&arena, &text, Some(&flags), Default::default())
             .parse()
             .map_err(|_| syntax())?;

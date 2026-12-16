@@ -437,12 +437,8 @@ pub(super) fn find(
     rt.charge_pattern(re.raw.len())?;
     let arena = Allocator::default();
     let (body, captures) = outer_groups(&re.raw);
-    let text = V::String(if body.len() == re.raw.len() {
-        re.raw.clone()
-    } else {
-        body.into()
-    })
-    .display();
+    let text = super::super::super::pattern_text(body, re.flags.contains(['u', 'v']))
+        .map_err(|_| syntax())?;
     let parsed = LiteralParser::new(&arena, &text, Some(&re.flags), Default::default())
         .parse()
         .map_err(|_| syntax())?;
