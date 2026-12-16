@@ -3459,3 +3459,28 @@ fn function_instance_hooks_and_caller_boundaries() {
         }
     }
 }
+
+#[test]
+fn tagged_template_sites_survive_collection_and_preserve_raw_strings() {
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        let setup = r#"
+            let saved;
+            let tag = { call(parts, item) {
+                if (!saved) saved = parts;
+                return this === tag && saved === parts && Object.isFrozen(parts)
+                    && Object.isFrozen(parts.raw) && parts[0] === "\n"
+                    && parts.raw[0] === "\\n" && parts[1] === undefined
+                    && parts.raw[1] === "\\x" && item === tag;
+            }};
+            function run() { return tag.call`\n${tag}\x`; }
+            run()
+        "#;
+        assert_eq!(realm.evaluate_script(setup).unwrap(), Boolean(true));
+        assert_eq!(realm.evaluate_script("run()").unwrap(), Boolean(true));
+        assert_eq!(
+            realm.evaluate_script(r#"tag.call`\n${tag}\x`"#).unwrap(),
+            Boolean(false)
+        );
+    }
+}

@@ -55,7 +55,10 @@ pub enum Constant {
     String(Vec<u16>),
     BigInt(Vec<u16>),
     RegExp(Vec<u16>),
-    Template(Vec<u16>),
+    Template {
+        raw: Vec<u16>,
+        valid: bool,
+    },
     Property(String),
     Private(String),
     Label(String),
@@ -505,7 +508,7 @@ fn valid_children(
         let role = if matches!(action, Action::Template) {
             let literal = matches!(blocks[child as usize].code.as_slice(),
                 [Instruction{op:Op::Constant(k),..},Instruction{op:Op::Return,..}]
-                    if matches!(constants.get(*k as usize),Some(Constant::Template(_))));
+                    if matches!(constants.get(*k as usize),Some(Constant::Template { .. })));
             if literal != (slot % 2 == 0) {
                 return false;
             }

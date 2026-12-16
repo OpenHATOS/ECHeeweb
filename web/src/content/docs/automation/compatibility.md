@@ -730,6 +730,14 @@ The `codec.tsv` report covers 280 checks for all 70 built-in scripts with the fe
 Both suites include the two scripts for decoder writes to immutable storage.
 The path in each row identifies the Test262 case under `test/built-ins`.
 The report includes the text budget and the cumulative use of UTF-16 units.
+
+The `intrinsics` job saves two reports for strings and tagged templates.
+The `string.tsv` report covers 1,220 of 1,223 `String` scripts in 4,874 checks. Three scripts need another realm.
+The `tagged-template.tsv` report covers 24 of 27 language scripts in 88 checks.
+One needs another realm. Two need tail call optimization.
+A tag receives the same frozen array each time the interpreter reaches the same template in a compiled script.
+Its `raw` array preserves escape sequences. An invalid escape gives `undefined` for the corresponding element of the first array.
+
 The `String/prototype/repeat/repeat-string-n-times.js` script constructs its expected result with 10,000 concatenations.
 This loop alone allocates 50,005,000 units. The runner gives this case a budget of 67,108,864 units.
 The default budget remains 4,194,304 units.
@@ -739,6 +747,10 @@ The default budget remains 4,194,304 units.
 Use a new file for each report.
 
 ```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_STRING_REPORT="$PWD/string.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_string -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_TAG_REPORT="$PWD/tagged-template.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_tagged_templates -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_OBJECT_REPORT="$PWD/object.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_object -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PROTOTYPE_REPORT="$PWD/prototypes.tsv" \

@@ -465,7 +465,8 @@ impl Runtime {
                 self.charge_text(s.len())?;
                 V::text(s)
             }
-            Constant::String(units) | Constant::Template(units) => {
+            Constant::Template { valid: false, .. } => V::Undefined,
+            Constant::String(units) | Constant::Template { raw: units, .. } => {
                 self.charge_text(units.len())?;
                 let raw = if matches!(c, Constant::String(_)) {
                     &units[1..units.len() - 1]

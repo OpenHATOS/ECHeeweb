@@ -242,6 +242,7 @@ pub struct Runtime {
     next_collection: usize,
     calls: usize,
     intrinsics: HashMap<&'static str, Key>,
+    templates: functions::TemplateSites,
     frames: Vec<Frame>,
     temporary: Vec<Key>,
     nested: usize,
@@ -286,6 +287,7 @@ impl Runtime {
             next_collection: 64,
             calls: 0,
             intrinsics: HashMap::new(),
+            templates: HashMap::new(),
             frames: Vec::new(),
             temporary: Vec::new(),
             nested: 0,
@@ -408,6 +410,7 @@ impl Runtime {
         let mut keys = vec![self.lexical];
         keys.extend(self.temporary.iter().copied());
         keys.extend(self.kept.iter().copied());
+        keys.extend(self.templates.values().map(|(_, key)| *key));
         self.symbols.roots(&mut keys);
         for frame in &self.frames {
             frame.trace(&mut |key| keys.push(key))
@@ -421,6 +424,8 @@ impl Runtime {
         keys
     }
     fn collect(&mut self, frames: &[Frame]) {
+        self.templates
+            .retain(|_, (unit, _)| unit.strong_count() != 0);
         let roots = self.root_set(frames);
         self.stats.reclaimed += self.heap.collect(roots);
         self.stats.collections += 1;

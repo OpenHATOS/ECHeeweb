@@ -1,6 +1,10 @@
 use super::*;
 use vm::{action, child};
 
+// Weak ownership keeps the allocation identity unique without retaining
+// source text once the last function and frame for this unit disappear.
+pub(super) type TemplateSites = HashMap<(usize, u32), (std::rc::Weak<Bytecode>, Key)>;
+
 pub(super) fn binding(unit: &Bytecode, id: u32) -> Js<Rc<str>> {
     let Some((Action::Bind(slot), _)) = action(unit, id) else {
         return Err(Fault::Unsupported("binding pattern"));
@@ -507,6 +511,63 @@ impl Runtime {
         Ok(value)
     }
 
+    fn template_site(&mut self, unit: &Rc<Bytecode>, id: u32, count: usize) -> Js<Key> {
+        let site = (Rc::as_ptr(unit) as usize, id);
+        if let Some((_, key)) = self.templates.get(&site) {
+            return Ok(*key);
+        }
+        let cooked = self.array()?;
+        let raw = self.array()?;
+        for index in (0..count).step_by(2) {
+            self.tick()?;
+            let block = child(unit, id, index)?;
+            let Op::Constant(slot) = unit.blocks()[block as usize].code[0].op else {
+                return Err(Fault::Internal);
+            };
+            let constant = &unit.constants()[slot as usize];
+            let Constant::Template { raw: source, .. } = constant else {
+                return Err(Fault::Internal);
+            };
+            let value = self.literal(constant)?;
+            self.charge_text(source.len())?;
+            // Raw parts preserve escapes but normalize CR and CRLF to LF.
+            let mut text = Vec::with_capacity(source.len());
+            let mut units = source.iter().copied().peekable();
+            while let Some(c) = units.next() {
+                if c == 13 {
+                    units.next_if_eq(&10);
+                    text.push(10);
+                } else {
+                    text.push(c);
+                }
+            }
+            for (array, item) in [(raw, V::String(text.into())), (cooked, value)] {
+                self.define_own(
+                    array,
+                    (index / 2).to_string().into(),
+                    Property {
+                        enumerable: true,
+                        ..Property::fixed(item)
+                    },
+                )?;
+            }
+        }
+        self.define_own(cooked, "raw".into(), Property::fixed(V::Object(raw)))?;
+        for array in [raw, cooked] {
+            self.define_descriptor(
+                array,
+                "length".into(),
+                reflect::Descriptor {
+                    writable: Some(false),
+                    ..Default::default()
+                },
+            )?;
+            self.prevent_extensions(array)?;
+        }
+        self.templates.insert(site, (Rc::downgrade(unit), cooked));
+        Ok(cooked)
+    }
+
     pub(super) fn call(
         &mut self,
         f: &mut Frame,
@@ -514,6 +575,15 @@ impl Runtime {
         n: usize,
         optional: bool,
     ) -> Js<Move> {
+        let template = if matches!(action(&f.unit, f.id), Some((Action::Tag, _))) {
+            let id = f.arg(1)?;
+            let Some((Action::Template, count)) = action(&f.unit, id) else {
+                return Err(Fault::Internal);
+            };
+            Some((id, count))
+        } else {
+            None
+        };
         match f.phase {
             0 if classes::is_super(f)? => {
                 let class = self.class_slot(f.env, classes::CONSTRUCTOR)?.key()?;
@@ -531,6 +601,10 @@ impl Runtime {
                 }
                 f.stack.push(r);
                 f.stack.push(callee);
+                if let Some((id, count)) = template {
+                    f.stack
+                        .push(V::Object(self.template_site(&f.unit, id, count)?));
+                }
                 f.index = 1;
             }
             2 => {
@@ -558,7 +632,12 @@ impl Runtime {
             }
             _ => return Err(Fault::Internal),
         }
-        if f.index < n {
+        if let Some((id, count)) = template {
+            let index = 2 * f.index - 1;
+            if index < count {
+                return f.enter(child(&f.unit, id, index)?, 2);
+            }
+        } else if f.index < n {
             let item = f.arg(f.index)?;
             if matches!(action(&f.unit, item), Some((Action::Spread, 1))) {
                 return f.enter(child(&f.unit, item, 0)?, 4);
@@ -586,6 +665,7 @@ impl Runtime {
         let callee = f.stack[1].clone();
         let args = &f.stack[2..];
         if !construct
+            && template.is_none()
             && !optional
             && callee == V::Object(self.intrinsic("eval")?)
             && f.eval_identifier()?

@@ -57,6 +57,7 @@ impl Runtime {
             }
             Call { optional } => self.call(f, false, n, *optional),
             Construct => self.call(f, true, n, false),
+            Tag => self.call(f, false, n, false),
             Assign(op) => {
                 self.assignment(f, op.as_str(), op.to_binary_operator().map(|x| x.as_str()))
             }

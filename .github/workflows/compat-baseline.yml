@@ -204,6 +204,17 @@ jobs:
           test -s "$BOACAM_PROTOTYPE_REPORT"
           test -s "$BOACAM_SOURCE_TEXT_REPORT"
 
+      - name: Check strings and tagged templates
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_STRING_REPORT: ${{ runner.temp }}/boacam-reports/string.tsv
+          BOACAM_TAG_REPORT: ${{ runner.temp }}/boacam-reports/tagged-template.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_string boacam_tagged_templates
+          test -s "$BOACAM_STRING_REPORT"
+          test -s "$BOACAM_TAG_REPORT"
+
       - name: Check direct and indirect eval
         if: matrix.suite == 'intrinsics'
         env:

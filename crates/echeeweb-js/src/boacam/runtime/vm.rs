@@ -146,7 +146,7 @@ impl Frame {
             | Array
             | Block
             | FunctionBody => self.phase == 0,
-            Call { .. } | Construct => self.phase == 1 || self.phase == 2,
+            Call { .. } | Construct | Tag => self.phase == 1 || self.phase == 2,
             Try { catch: true, .. } => self.phase == 1,
             ForOf { .. } | ForIn | Switch => true,
             For { init: true, .. } => matches!(self.phase, 0 | 1 | 3),

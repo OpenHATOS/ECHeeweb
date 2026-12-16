@@ -3305,6 +3305,52 @@ fn boacam_locale_methods() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_tagged_templates() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/language/expressions/tagged-template",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/language/"))
+        .filter(|p| p.ends_with(".js") && !p.ends_with("/cache-realm.js") && !p.contains("/tco-"))
+        .collect();
+    assert_eq!(cases.len(), 24);
+    run_suite("language", &cases, "BOACAM_TAG_REPORT", 88)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_string() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/String",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js") && !p.ends_with("-realm.js"))
+        .collect();
+    assert_eq!(cases.len(), 1220);
+    run_suite("built-ins", &cases, "BOACAM_STRING_REPORT", 4874)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_function_objects() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3711,6 +3757,7 @@ fn run_suite(
     let parallel = matches!(
         report_var,
         "BOACAM_IMMUTABLE_REPORT"
+            | "BOACAM_STRING_REPORT"
             | "BOACAM_OBJECT_REPORT"
             | "BOACAM_TYPED_REPORT"
             | "BOACAM_ITERATOR_REPORT"
