@@ -31,14 +31,39 @@ enum Element {
 impl Trace for Class {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
         self.methods.trace(visit);
-        for field in &self.fields {
-            if let Element::Field { symbol, token, .. } = field {
-                if let Some(k) = symbol {
-                    visit(*k)
-                }
-                if let Some(k) = token {
-                    visit(*k)
-                }
+        trace_elements(&self.fields, visit);
+    }
+}
+
+// A computed key can suspend after some methods have already been installed.
+pub(super) struct State {
+    instance: Frame,
+    statics: Frame,
+    class: Key,
+    proto: Key,
+    definition: Class,
+    static_methods: PrivateMethods,
+    initializers: Vec<Element>,
+}
+impl Trace for State {
+    fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        self.instance.trace(visit);
+        self.statics.trace(visit);
+        visit(self.class);
+        visit(self.proto);
+        self.definition.trace(visit);
+        self.static_methods.trace(visit);
+        trace_elements(&self.initializers, visit);
+    }
+}
+fn trace_elements(elements: &[Element], visit: &mut dyn FnMut(Key)) {
+    for field in elements {
+        if let Element::Field { symbol, token, .. } = field {
+            if let Some(k) = symbol {
+                visit(*k)
+            }
+            if let Some(k) = token {
+                visit(*k)
             }
         }
     }
@@ -76,12 +101,13 @@ impl Runtime {
         self.define(scope, HOME.into(), V::Object(home), false, false)?;
         Ok(scope)
     }
-    fn inheritance(&mut self, f: &Frame, extends: bool, named: bool) -> Js<(Key, Option<Key>)> {
+    fn inheritance(&mut self, f: &mut Frame, extends: bool) -> Js<(Key, Option<Key>)> {
         let function = self.intrinsic("Function.prototype")?;
         if !extends {
             return Ok((function, Some(self.intrinsic("Object.prototype")?)));
         }
-        let parent = self.pattern_expression(f.frame(f.arg(usize::from(named))?), true)?;
+        let parent = self.read(f.take()?)?;
+        parent.trace(&mut |k| self.temporary.push(k));
         if parent == V::Null {
             return Ok((function, None));
         }
@@ -102,25 +128,164 @@ impl Runtime {
         named: bool,
         extends: bool,
     ) -> Js<Move> {
-        let outer = f.env;
         let name = if named {
             functions::binding(&f.unit, f.arg(0)?)?
         } else {
             f.inferred_name.clone().unwrap_or_else(|| Rc::from(""))
         };
-        let scope = self.extend(outer)?;
-        self.temporary.push(scope);
-        f.env = scope;
-        if named {
-            self.define(scope, name.clone(), V::Uninitialized, false, true)?
+        if f.phase == 0 {
+            f.env = self.extend(f.env)?;
+            self.temporary.push(f.env);
+            if named {
+                self.define(f.env, name.clone(), V::Uninitialized, false, true)?
+            }
+            if extends {
+                return f.eval(usize::from(named), 1);
+            }
         }
-        let (parent, base) = self.inheritance(f, extends, named)?;
-        let proto = self.ordinary(base)?;
-        self.temporary.push(proto);
+        let scope = f.env;
         let body = f.arg(usize::from(named) + usize::from(extends))?;
         let Some((Action::ClassBody, count)) = action(&f.unit, body) else {
             return Err(Fault::Internal);
         };
+        let mut state = match f.class.take() {
+            Some(state) => state,
+            None => self.start_class(f, extends, &name, body, count)?,
+        };
+        let State {
+            instance,
+            statics,
+            class,
+            proto,
+            definition,
+            static_methods,
+            initializers,
+        } = &mut *state;
+        let (class, proto) = (*class, *proto);
+        let Class {
+            methods, fields, ..
+        } = definition;
+        // Compute keys and install all methods before static initializers.
+        for i in f.index..count {
+            self.tick()?;
+            let node = child(&f.unit, body, i)?;
+            let (op, arity) = action(&instance.unit, node).ok_or(Fault::Internal)?;
+            let static_member = match op {
+                Action::StaticBlock => {
+                    initializers.push(Element::Block(node));
+                    continue;
+                }
+                Action::Method {
+                    kind: Method::Constructor,
+                    ..
+                } => continue,
+                Action::Method { is_static, .. }
+                | Action::Field { is_static, .. }
+                | Action::Accessor { is_static, .. } => *is_static,
+                _ => return Err(Fault::Unsupported("class element")),
+            };
+            let key_expr = child(&f.unit, node, 0)?;
+            let (key, token): (Rc<str>, _) = if let Some(name) = private_name(&f.unit, key_expr) {
+                let token = self.class_slot(scope, &name)?.key()?;
+                (name.into(), Some(token))
+            } else {
+                if f.phase != 2 {
+                    f.class = Some(state);
+                    f.index = i;
+                    return f.enter(key_expr, 2);
+                }
+                f.phase = 1;
+                let value = self.read(f.take()?)?;
+                value.trace(&mut |k| self.temporary.push(k));
+                (
+                    self.primitive(value, "string")?.property_key()?.into(),
+                    None,
+                )
+            };
+            let symbol = self.symbols.resolve(&key);
+            self.temporary.extend(symbol);
+            let (frame, home, list, private) = if static_member {
+                (&*statics, class, &mut *initializers, &mut *static_methods)
+            } else {
+                (&*instance, proto, &mut *fields, &mut *methods)
+            };
+            if let Action::Method { kind, .. } = op {
+                let method = self
+                    .make_closure(frame, child(&f.unit, node, 1)?, false, Some(node))?
+                    .key()?;
+                self.temporary.push(method);
+                if let Some(token) = token {
+                    self.set_method_name(&key, *kind, method)?;
+                    private.add(token, *kind, method);
+                } else {
+                    self.install_method(home, key, *kind, method, false)?;
+                }
+            } else {
+                let token = if matches!(op, Action::Accessor { .. }) {
+                    // An auto-accessor's backing slot has its own identity,
+                    // separate from the visible getter and setter.
+                    let storage = self.ordinary(None)?;
+                    self.temporary.push(storage);
+                    for kind in [Method::Get, Method::Set] {
+                        let method = self.auto_accessor(storage, kind == Method::Set)?;
+                        if let Some(token) = token {
+                            self.set_method_name(&key, kind, method)?;
+                            private.add(token, kind, method);
+                        } else {
+                            self.install_method(home, key.clone(), kind, method, false)?;
+                        }
+                    }
+                    Some(storage)
+                } else {
+                    token
+                };
+                self.charge_slot(&key)?;
+                list.push(Element::Field {
+                    key,
+                    symbol,
+                    token,
+                    init: if arity == 2 {
+                        Some(child(&f.unit, node, 1)?)
+                    } else {
+                        None
+                    },
+                });
+            }
+        }
+        let State {
+            definition,
+            statics,
+            static_methods,
+            initializers,
+            ..
+        } = *state;
+        self.object_mut(class)?.kind = ObjectKind::Class(Rc::new(definition));
+        if named {
+            self.define(scope, name.clone(), V::Object(class), false, true)?
+        }
+        static_methods.install(self, class)?;
+        self.run_elements(&statics, class, &initializers)?;
+        if declaration {
+            let outer = self.environment(scope)?.outer.ok_or(Fault::Internal)?;
+            self.define(outer, name, V::Object(class), true, true)?;
+            f.result(V::Empty)
+        } else {
+            f.result(V::Object(class))
+        }
+    }
+
+    fn start_class(
+        &mut self,
+        f: &mut Frame,
+        extends: bool,
+        name: &str,
+        body: u32,
+        count: usize,
+    ) -> Js<Box<State>> {
+        let scope = f.env;
+        let (parent, base) = self.inheritance(f, extends)?;
+        let proto = self.ordinary(base)?;
+        self.temporary.push(proto);
         let mut ctor = None;
         for i in 0..count {
             self.tick()?;
@@ -169,14 +334,14 @@ impl Runtime {
         self.temporary.push(class);
         self.object_mut(class)?.proto = Some(parent);
         if ctor.is_none() {
-            self.function_metadata(class, 0., V::text(&name))?
+            self.function_metadata(class, 0., V::text(name))?
         } else {
             self.define_own(
                 class,
                 "name".into(),
                 Property {
                     configurable: true,
-                    ..Property::fixed(V::text(&name))
+                    ..Property::fixed(V::text(name))
                 },
             )?;
         }
@@ -191,107 +356,20 @@ impl Runtime {
         self.env_mut(statics.env)?.eval_context = Some(eval::Context::Field);
         statics.receiver = V::Object(class);
         statics.new_target = V::Undefined;
-        let mut methods = PrivateMethods::default();
-        let mut static_methods = PrivateMethods::default();
-        let mut fields = Vec::new();
-        let mut initializers = Vec::new();
-        // Compute keys and install all methods before static initializers.
-        for i in 0..count {
-            self.tick()?;
-            let node = child(&f.unit, body, i)?;
-            let (op, arity) = action(&f.unit, node).ok_or(Fault::Internal)?;
-            let static_member = match op {
-                Action::StaticBlock => {
-                    initializers.push(Element::Block(node));
-                    continue;
-                }
-                Action::Method {
-                    kind: Method::Constructor,
-                    ..
-                } => continue,
-                Action::Method { is_static, .. }
-                | Action::Field { is_static, .. }
-                | Action::Accessor { is_static, .. } => *is_static,
-                _ => return Err(Fault::Unsupported("class element")),
-            };
-            let key_expr = child(&f.unit, node, 0)?;
-            let (key, token): (Rc<str>, _) = if let Some(name) = private_name(&f.unit, key_expr) {
-                let token = self.class_slot(scope, &name)?.key()?;
-                (name.into(), Some(token))
-            } else {
-                let value = self.pattern_expression(f.frame(key_expr), true)?;
-                (
-                    self.primitive(value, "string")?.property_key()?.into(),
-                    None,
-                )
-            };
-            let symbol = self.symbols.resolve(&key);
-            self.temporary.extend(symbol);
-            let (frame, home, list, private) = if static_member {
-                (&statics, class, &mut initializers, &mut static_methods)
-            } else {
-                (&instance, proto, &mut fields, &mut methods)
-            };
-            if let Action::Method { kind, .. } = op {
-                let method = self
-                    .make_closure(frame, child(&f.unit, node, 1)?, false, Some(node))?
-                    .key()?;
-                self.temporary.push(method);
-                if let Some(token) = token {
-                    self.set_method_name(&key, *kind, method)?;
-                    private.add(token, *kind, method);
-                } else {
-                    self.install_method(home, key, *kind, method, false)?;
-                }
-            } else {
-                let token = if matches!(op, Action::Accessor { .. }) {
-                    // An auto-accessor's backing slot has its own identity,
-                    // separate from the visible getter and setter.
-                    let storage = self.ordinary(None)?;
-                    self.temporary.push(storage);
-                    for kind in [Method::Get, Method::Set] {
-                        let method = self.auto_accessor(storage, kind == Method::Set)?;
-                        if let Some(token) = token {
-                            self.set_method_name(&key, kind, method)?;
-                            private.add(token, kind, method);
-                        } else {
-                            self.install_method(home, key.clone(), kind, method, false)?;
-                        }
-                    }
-                    Some(storage)
-                } else {
-                    token
-                };
-                self.charge_slot(&key)?;
-                list.push(Element::Field {
-                    key,
-                    symbol,
-                    token,
-                    init: if arity == 2 {
-                        Some(child(&f.unit, node, 1)?)
-                    } else {
-                        None
-                    },
-                });
-            }
-        }
-        self.object_mut(class)?.kind = ObjectKind::Class(Rc::new(Class {
-            default: ctor.is_none(),
-            derived: extends,
-            methods,
-            fields,
-        }));
-        if named {
-            self.define(scope, name.clone(), V::Object(class), false, true)?
-        }
-        static_methods.install(self, class)?;
-        self.run_elements(&statics, class, &initializers)?;
-        if declaration {
-            self.define(outer, name, V::Object(class), true, true)?;
-            f.result(V::Empty)
-        } else {
-            f.result(V::Object(class))
-        }
+        Ok(Box::new(State {
+            instance,
+            statics,
+            class,
+            proto,
+            definition: Class {
+                default: ctor.is_none(),
+                derived: extends,
+                methods: PrivateMethods::default(),
+                fields: Vec::new(),
+            },
+            static_methods: PrivateMethods::default(),
+            initializers: Vec::new(),
+        }))
     }
 
     fn auto_accessor(&mut self, token: Key, set: bool) -> Js<Key> {

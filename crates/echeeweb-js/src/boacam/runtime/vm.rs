@@ -59,6 +59,7 @@ pub(super) struct Frame {
     pub last: V,
     pub labels: Vec<Rc<str>>,
     pub resources: Option<disposable::Resources>,
+    pub class: Option<Box<classes::State>>,
     pub pattern: Option<Box<patterns::State>>,
     pub enumeration: Option<Box<control::Enumeration>>,
 }
@@ -66,6 +67,9 @@ impl Trace for Frame {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
         if let Some(resources) = &self.resources {
             resources.trace(visit);
+        }
+        if let Some(class) = &self.class {
+            class.trace(visit);
         }
         if let Some(pattern) = &self.pattern {
             pattern.trace(visit);
@@ -118,6 +122,7 @@ impl Frame {
             last: V::Empty,
             labels: Vec::new(),
             resources: None,
+            class: None,
             pattern: None,
             enumeration: None,
         }
@@ -140,7 +145,6 @@ impl Frame {
             Function {
                 declaration: false, ..
             }
-            | Class { .. }
             | Arrow { .. }
             | Object
             | Array
@@ -148,7 +152,7 @@ impl Frame {
             | FunctionBody => self.phase == 0,
             Call { .. } | Construct | Tag => self.phase == 1 || self.phase == 2,
             Try { catch: true, .. } => self.phase == 1,
-            ForOf { .. } | ForIn | Switch => true,
+            Class { .. } | ForOf { .. } | ForIn | Switch => true,
             For { init: true, .. } => matches!(self.phase, 0 | 1 | 3),
             _ => false,
         }

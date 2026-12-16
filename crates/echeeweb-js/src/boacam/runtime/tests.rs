@@ -4074,3 +4074,20 @@ fn failed_realm_setup_releases_unpublished_intrinsics() {
         assert_eq!(rt.heap.len(), before);
     }
 }
+
+#[test]
+fn class_evaluation_resumes_at_heritage_and_each_key() {
+    for stress in [false, true] {
+        for src in [
+            "function* g(){class C extends (yield 1){ [yield 2](){return 3} } return C} let i=g();class B{} i.next().value===1 && i.next(B).value===2 && new (i.next('m').value)().m()===3",
+            "let n=0;function* g(){return class { #x=4; #f(){return this.#x} [++n](){return this.#f()} static [yield 1]=++n; [yield 2]=++n }} let i=g();i.next();i.next('s');let before=n,C=i.next('f').value,c=new C();before===1&&C.s===2&&c.f===3&&c[1]()===4",
+            "let n=0;function* g(){try{class C{[yield 1](){} static x=++n}}finally{n+=2}} let i=g();i.next();i.return(9).value===9&&n===2",
+        ] {
+            assert_eq!(
+                runtime(stress).into_realm().evaluate_script(src).unwrap(),
+                Boolean(true),
+                "{src}"
+            );
+        }
+    }
+}
