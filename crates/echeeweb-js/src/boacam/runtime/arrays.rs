@@ -25,7 +25,7 @@ impl Runtime {
             self.relative_index(v, len)
         }
     }
-    fn array_like_length(&mut self, k: Key) -> Js<usize> {
+    pub(super) fn array_like_length(&mut self, k: Key) -> Js<usize> {
         let value = self.get(k, "length")?;
         Ok(self.integer(value)?.min(9_007_199_254_740_991.) as usize)
     }

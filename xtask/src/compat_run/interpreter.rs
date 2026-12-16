@@ -530,6 +530,7 @@ fn boacam_builtins() -> Result<(), String> {
         "Atomics/notify/bigint/non-shared-bufferdata-index-evaluation-throws.js",
         "Atomics/notify/bigint/non-shared-bufferdata-non-shared-int-views-throws.js",
         "Atomics/notify/bigint/non-shared-bufferdata-returns-0.js",
+        "Atomics/notify/bigint/null-bufferdata-throws.js",
         "Atomics/notify/count-boundary-cases.js",
         "Atomics/notify/count-from-nans.js",
         "Atomics/notify/count-symbol-throws.js",
@@ -548,7 +549,9 @@ fn boacam_builtins() -> Result<(), String> {
         "Atomics/notify/not-a-constructor.js",
         "Atomics/notify/not-a-typedarray-throws.js",
         "Atomics/notify/not-an-object-throws.js",
+        "Atomics/notify/null-bufferdata-throws.js",
         "Atomics/notify/out-of-range-index-throws.js",
+        "Atomics/notify/retrieve-length-before-index-coercion-non-shared-detached.js",
         "Atomics/notify/retrieve-length-before-index-coercion-non-shared-resize-to-zero.js",
         "Atomics/notify/retrieve-length-before-index-coercion-non-shared.js",
         "Atomics/notify/retrieve-length-before-index-coercion.js",
@@ -614,6 +617,7 @@ fn boacam_builtins() -> Result<(), String> {
         "Atomics/wait/bigint/negative-index-throws.js",
         "Atomics/wait/bigint/non-bigint64-typedarray-throws.js",
         "Atomics/wait/bigint/non-shared-bufferdata-throws.js",
+        "Atomics/wait/bigint/null-bufferdata-throws.js",
         "Atomics/wait/bigint/out-of-range-index-throws.js",
         "Atomics/wait/cannot-suspend-throws.js",
         "Atomics/wait/descriptor.js",
@@ -624,6 +628,7 @@ fn boacam_builtins() -> Result<(), String> {
         "Atomics/wait/non-shared-bufferdata-throws.js",
         "Atomics/wait/not-a-typedarray-throws.js",
         "Atomics/wait/not-an-object-throws.js",
+        "Atomics/wait/null-bufferdata-throws.js",
         "Atomics/wait/out-of-range-index-throws.js",
         "Atomics/wait/poisoned-object-for-timeout-throws.js",
         "Atomics/wait/retrieve-length-before-index-coercion.js",
@@ -640,6 +645,7 @@ fn boacam_builtins() -> Result<(), String> {
         "Atomics/waitAsync/bigint/non-shared-bufferdata-throws.js",
         "Atomics/waitAsync/bigint/not-a-typedarray-throws.js",
         "Atomics/waitAsync/bigint/not-an-object-throws.js",
+        "Atomics/waitAsync/bigint/null-bufferdata-throws.js",
         "Atomics/waitAsync/bigint/null-for-timeout.js",
         "Atomics/waitAsync/bigint/out-of-range-index-throws.js",
         "Atomics/waitAsync/bigint/poisoned-object-for-timeout-throws.js",
@@ -655,6 +661,7 @@ fn boacam_builtins() -> Result<(), String> {
         "Atomics/waitAsync/non-shared-bufferdata-throws.js",
         "Atomics/waitAsync/not-a-typedarray-throws.js",
         "Atomics/waitAsync/not-an-object-throws.js",
+        "Atomics/waitAsync/null-bufferdata-throws.js",
         "Atomics/waitAsync/null-for-timeout.js",
         "Atomics/waitAsync/out-of-range-index-throws.js",
         "Atomics/waitAsync/poisoned-object-for-timeout-throws.js",
@@ -1591,7 +1598,7 @@ fn boacam_builtins() -> Result<(), String> {
         "WeakMap/prototype/get/returns-value-with-symbol-key.js",
         "WeakMap/prototype/set/throw-if-key-cannot-be-held-weakly.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 5372)
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 5400)
 }
 
 #[test]
@@ -3498,6 +3505,7 @@ fn boacam_string() -> Result<(), String> {
             "--name-only",
             "HEAD",
             "test/built-ins/String",
+            "test/built-ins/StringIteratorPrototype",
         ],
     )?;
     let cases: Vec<_> = names
@@ -3505,8 +3513,8 @@ fn boacam_string() -> Result<(), String> {
         .filter_map(|p| p.strip_prefix("test/built-ins/"))
         .filter(|p| p.ends_with(".js") && !p.ends_with("-realm.js"))
         .collect();
-    assert_eq!(cases.len(), 1220);
-    run_suite("built-ins", &cases, "BOACAM_STRING_REPORT", 4874)
+    assert_eq!(cases.len(), 1227);
+    run_suite("built-ins", &cases, "BOACAM_STRING_REPORT", 4902)
 }
 
 #[test]
@@ -3681,6 +3689,53 @@ fn boacam_keyed() -> Result<(), String> {
         .collect();
     assert_eq!(selected.len(), 919);
     run_suite("built-ins", &selected, "BOACAM_KEYED_REPORT", 3664)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_buffer_constructors() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/TypedArray",
+            "test/built-ins/TypedArrayConstructors",
+            "test/built-ins/ArrayBuffer",
+            "test/built-ins/SharedArrayBuffer",
+        ],
+    )?;
+    // The immutable buffer and typed array prototype suites run separately.
+    let immutable = git(
+        &repo,
+        &[
+            "grep",
+            "-lzF",
+            "immutable-arraybuffer",
+            "HEAD",
+            "--",
+            "test/built-ins/*.js",
+        ],
+    )?;
+    let covered: std::collections::HashSet<_> = immutable
+        .split_terminator('\0')
+        .filter_map(|path| path.strip_prefix("HEAD:"))
+        .collect();
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter(|path| {
+            path.ends_with(".js")
+                && !path.contains("-realm")
+                && !path.starts_with("test/built-ins/TypedArray/prototype/")
+                && !covered.contains(path)
+        })
+        .map(|path| path.strip_prefix("test/built-ins/").unwrap())
+        .collect();
+    assert_eq!(cases.len(), 1048);
+    run_suite("built-ins", &cases, "BOACAM_BUFFER_REPORT", 4132)
 }
 
 #[test]
@@ -3931,6 +3986,7 @@ fn run_suite(
             | "BOACAM_OBJECT_REPORT"
             | "BOACAM_DATETIME_INTL_REPORT"
             | "BOACAM_DATAVIEW_REPORT"
+            | "BOACAM_BUFFER_REPORT"
             | "BOACAM_TYPED_REPORT"
             | "BOACAM_ITERATOR_REPORT"
             | "BOACAM_NUMERIC_REPORT"
@@ -4236,7 +4292,7 @@ fn run_suite(
                     // Each script forces more than half a million collections.
                     limits.timeout = std::time::Duration::from_secs(90);
                 }
-                if report_var == "BOACAM_TYPED_REPORT" {
+                if matches!(report_var, "BOACAM_TYPED_REPORT" | "BOACAM_BUFFER_REPORT") {
                     // Test262 repeats cases across element types and buffer modes.
                     limits.instructions = 16_000_000;
                     limits.entries = 2_000_000;

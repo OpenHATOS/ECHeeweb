@@ -604,14 +604,14 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-The report contains 5,372 checks. The interpreter runs 1,342 scripts with normal and stress collection.
+The report contains 5,400 checks. The interpreter runs 1,349 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts, eight iterator scripts and nine function scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
 The runner accepts `wellKnownIntrinsicObjects.js`, `compareArray.js`, `compareIterator.js`, `deepEqual.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
 The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
-The 5,330 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+The 5,358 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
 All ten scripts for `Math.sumPrecise` run. Boacam adds the finite terms as exact multiples of the smallest positive double. It rounds the sum once.
 The runner checks 19 of the 20 scripts for `RegExp.escape`. One script needs a second realm.
@@ -629,9 +629,9 @@ The suite includes 87 of 93 `DisposableStack` scripts and all six `Iterator.prot
 Five stack scripts require `AsyncDisposableStack` and one needs a second realm.
 The Rust tests check invalid receivers, error identity and nested errors directly.
 
-The suite includes 242 of the 389 pinned Atomics scripts.
+The suite includes 249 of the 389 pinned Atomics scripts.
 The immutable buffer suite includes nine more Atomics scripts.
-Other scripts need extra agents, asynchronous jobs, waits that block the agent or a host function to detach a buffer.
+The other 131 scripts need extra agents, asynchronous jobs or waits that block the agent.
 Some scripts use `assert.throws` to check the constructor of the exception.
 
 The `object.tsv` report covers 3,408 of 3,411 `Object` scripts and 17 of 18 `AsyncFunction` scripts in 13,660 checks.
@@ -714,9 +714,13 @@ It checks all 173 scripts for `encodeURI`, `decodeURI`, `encodeURIComponent` and
 It runs 692 checks. Two scripts test each of the 1,048,576 supplementary Unicode code points.
 The test runner gives these two scripts a larger time and instruction budget.
 
-The buffer job saves four reports in a separate artifact for 30 days.
+The buffer job saves five reports in a separate artifact for 30 days.
 Each suite runs scripts with normal and stress collection.
 The runner uses up to six threads. Each script variant has its own realm.
+The `buffer.tsv` report covers 1,048 scripts in 4,132 checks.
+It includes 191 `ArrayBuffer` scripts, 103 `SharedArrayBuffer` scripts, 712 `TypedArrayConstructors` scripts and 42 `TypedArray` scripts outside the prototype directory.
+The immutable suite checks 37 more scripts in these groups. Another 26 scripts need a second realm.
+
 The `dataview.tsv` report covers 558 of 560 `DataView` scripts in 2,232 checks. Two scripts need a second realm.
 For a detached or out-of-bounds view, `byteLength` and `byteOffset` return zero.
 Reads and writes on that view throw a `TypeError`.
@@ -737,7 +741,7 @@ The path in each row identifies the Test262 case under `test/built-ins`.
 The report includes the text budget and the cumulative use of UTF-16 units.
 
 The `intrinsics` job saves two reports for strings and tagged templates.
-The `string.tsv` report covers 1,220 of 1,223 `String` scripts in 4,874 checks. Three scripts need another realm.
+The `string.tsv` report covers 1,220 of 1,223 `String` scripts and all seven `StringIteratorPrototype` scripts in 4,902 checks. Three scripts need another realm.
 The `tagged-template.tsv` report covers 24 of 27 language scripts in 88 checks.
 One needs another realm. Two need tail call optimization.
 A tag receives the same frozen array each time the interpreter reaches the same template in a compiled script.
@@ -794,6 +798,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_uri -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMERIC_REPORT="$PWD/numeric.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_numeric_parsers -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUFFER_REPORT="$PWD/buffer.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_buffer_constructors -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_DATAVIEW_REPORT="$PWD/dataview.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_dataview -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_TYPED_REPORT="$PWD/typed.tsv" \
@@ -1373,7 +1379,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Symbol`, `Map`, `Set` | `keyed_collections_and_iteration`, `live_set_cursor_survives_clear` | Symbol keys, equality and changes during iteration |
 | `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry` | `weak_keys_and_finalizers_across_jobs` | Key lifetime, cycles, callback timing and cancellation |
 | `BigInt` | `bigint_semantics` | Arithmetic, conversions, signed and unsigned truncation, errors |
-| `ArrayBuffer`, `DataView`, typed arrays | `typed_arrays_and_data_views`, `data_view_metadata_tracks_bounds`, `dataview.tsv` | Byte order, alignment, shared storage, copies, overlap and bounds |
+| `ArrayBuffer`, `DataView`, typed arrays | `typed_arrays_and_data_views`, `data_view_metadata_tracks_bounds`, `buffer_constructor_order_and_allocation_bounds`, `dataview.tsv`, `buffer.tsv` | Byte order, alignment, shared storage, copies, overlap and bounds |
 | `Atomics` | `atomic_operations_revalidate_after_callbacks_and_wrap_at_element_width` | Changes to buffers during conversion, integer overflow, offsets, nested updates and immediate wait results |
 | Typed array constructors and `fill` | `typed_array_sources_and_object_bindings` | Custom iterators, input types, buffer size changes, object patterns and numeric conversion |
 | Typed array indices | `typed_index_descriptors` | Property flags, key order, invalid indices, inherited writes and changes to buffer size |
@@ -1527,6 +1533,10 @@ curl -fSL https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz -o "$arch
 python3 tools/locale_tables.py "$archive_dir"
 git diff --exit-code -- crates/echeeweb-js/src/boacam/runtime/intl/data.rs
 ```
+
+Boacam rejects a buffer length or maximum of 2⁴⁷ bytes or more with a `RangeError`.
+This implementation limit applies to each buffer. The host also limits the total number of bytes that the interpreter can allocate.
+A typed array constructor converts each array-like element before it reads the next element.
 
 Boacam supports `Atomics` operations on integer typed arrays in one interpreter agent.
 These operations exclude `Uint8ClampedArray`. The interpreter checks the buffer again after argument conversion before it reads or writes an element.

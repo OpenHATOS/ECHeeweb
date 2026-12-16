@@ -3651,3 +3651,23 @@ fn data_view_metadata_tracks_bounds() {
         );
     }
 }
+
+#[test]
+fn buffer_constructor_order_and_allocation_bounds() {
+    for stress in [false, true] {
+        for source in [
+            "for (const C of [ArrayBuffer,SharedArrayBuffer]) {let nt=new Proxy(function(){},{get(){throw 1}});let e;try{Reflect.construct(C,[2,{maxByteLength:1}],nt)}catch(x){e=x}if(!(e instanceof RangeError))throw 2} true",
+            "for (const C of [ArrayBuffer,SharedArrayBuffer]) {let e;try{new C(0,{maxByteLength:2**47})}catch(x){e=x}if(!(e instanceof RangeError))throw 1} true",
+            "let b=new ArrayBuffer(1,{maxByteLength:2});b.transfer();let called=false;try {b.resize({valueOf(){called=true;return 1}})}catch(e){called&&e instanceof TypeError}",
+            "let src={length:{valueOf(){return 2}},0:{valueOf(){src[1]=7;return 1}},1:0};new Uint8Array(src).join()==='1,7'",
+            "let e;try{new Float64Array({length:2**53,get 0(){throw 1}})}catch(x){e=x}e instanceof RangeError",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm.evaluate_script(source).unwrap(),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

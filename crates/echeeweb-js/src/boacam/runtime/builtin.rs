@@ -1131,6 +1131,8 @@ impl Runtime {
             "Temporal.ZonedDateTime.prototype",
             "Temporal.Instant.prototype",
             "DisposableStack.prototype",
+            "ArrayBuffer.prototype",
+            "SharedArrayBuffer.prototype",
             "DataView.prototype",
             "Reflect",
             "Map.prototype",

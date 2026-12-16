@@ -157,7 +157,10 @@ impl Runtime {
         Ok(())
     }
     fn allocate_buffer(&mut self, len: usize, maximum: Option<usize>, shared: bool) -> Js<Key> {
-        if maximum.is_some_and(|max| max < len) {
+        // A contiguous buffer must fit inside the lower 47-bit user
+        // address range of baseline x86-64. This per-object RangeError
+        // is independent of the host's cumulative allocation limit.
+        if maximum.is_some_and(|max| max < len) || maximum.unwrap_or(len) as u64 >= 1u64 << 47 {
             return Err(range());
         }
         self.reserve_bytes(len)?;
@@ -419,7 +422,20 @@ impl Runtime {
                 }
                 Some(items)
             } else {
-                Some(self.list(key)?)
+                // Array-like input allocates before the first indexed Get.
+                // Convert each item before reading the next observable property.
+                let n = self.array_like_length(key)?;
+                let bytes = n.checked_mul(e.width()).ok_or_else(range)?;
+                let buffer = self.allocate_buffer(bytes, None, false)?;
+                let dest = self.attach(id, buffer, 0, Some(n))?;
+                self.object_mut(dest)?.proto = proto;
+                let view = self.view(dest)?;
+                for i in 0..n {
+                    self.tick()?;
+                    let item = self.get(key, &i.to_string())?;
+                    self.view_write(view, i, &item)?;
+                }
+                return Ok(V::Object(dest));
             }
         } else {
             None
@@ -524,6 +540,9 @@ impl Runtime {
                 } else {
                     None
                 };
+                if maximum.is_some_and(|max| max < initial) {
+                    return Err(range());
+                }
                 let proto = self.constructor_prototype(new, id)?;
                 let k = self.allocate_buffer(initial, maximum, id == "SharedArrayBuffer")?;
                 self.object_mut(k)?.proto = Some(proto);
@@ -601,7 +620,7 @@ impl Runtime {
         }
         let store = self.storage(key)?;
         if store.shared != (class == "SharedArrayBuffer")
-            || (store.detached && !method.starts_with("transfer"))
+            || (store.detached && method != "resize" && !method.starts_with("transfer"))
         {
             return Err(incompatible());
         }
