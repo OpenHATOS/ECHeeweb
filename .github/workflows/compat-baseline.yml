@@ -161,6 +161,8 @@ jobs:
         include:
           - suite: intrinsics
             minutes: 120
+          - suite: regexp
+            minutes: 180
           - suite: temporal
             minutes: 120
           - suite: temporal-locales
@@ -239,6 +241,28 @@ jobs:
           mkdir -p "$RUNNER_TEMP/boacam-reports"
           cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
           test -s "$BOACAM_PRIMITIVE_REPORT"
+
+      - name: Check regular expressions and Unicode string sets
+        if: matrix.suite == 'regexp'
+        env:
+          BOACAM_REGEXP_REPORT: ${{ runner.temp }}/boacam-reports/regexp.tsv
+          BOACAM_REGEXP_SET_REPORT: ${{ runner.temp }}/boacam-reports/regexp-sets.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_regexp_operations boacam_regexp_sets
+          test -s "$BOACAM_REGEXP_REPORT"
+          test -s "$BOACAM_REGEXP_SET_REPORT"
+
+      - name: Compare matcher predicates with Unicode 18
+        if: matrix.suite == 'regexp'
+        env:
+          BOACAM_ESCAPE_TABLES: ${{ runner.temp }}/unicode-tables.tsv
+        run: |
+          for v in 17 18; do
+            curl -fsSL --retry 3 "https://www.unicode.org/Public/$v.0.0/ucd/UCD.zip" -o "$RUNNER_TEMP/ucd$v.zip"
+          done
+          python3 tools/unicode_escapes.py "$ECHEEWEB_TEST262" "$RUNNER_TEMP" > "$BOACAM_ESCAPE_TABLES"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p echeeweb-js --lib unicode_escape_tables -- --ignored --nocapture
 
       - name: Check Temporal calendar arithmetic and locale output
         if: matrix.suite == 'temporal-locales'

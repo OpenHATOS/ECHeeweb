@@ -852,6 +852,43 @@ A generator can suspend in a default expression, a computed key or an assignment
 The interpreter runs 1,427 scripts in 5,512 checks. The compiler checks 179 invalid scripts in 316 parse checks.
 The report contains 5,828 checks in total.
 
+### Check Boacam regular expressions with Test262
+
+Use the pinned Test262 checkout and two new report files.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_REGEXP_REPORT="$PWD/regexp.tsv" \
+  BOACAM_REGEXP_SET_REPORT="$PWD/regexp-sets.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- \
+  --ignored --nocapture --test-threads=1 boacam_regexp_operations boacam_regexp_sets
+```
+
+The `regexp` job saves two reports. They cover 1,431 of 1,896 scripts in `RegExp` and `RegExpStringIteratorPrototype`.
+
+| Report | Scripts | Checks | Parse checks within the total |
+| --- | ---: | ---: | ---: |
+| `regexp.tsv` | 1,289 | 4,810 | 342 |
+| `regexp-sets.tsv` | 142 | 526 | 42 |
+
+The second report covers generated Unicode sets and properties of strings.
+These reports exclude 441 generated code point property scripts and 12 character class escape scripts.
+Another 12 scripts need a second realm.
+
+The same job checks the matcher predicates for 3,527 patterns from the 453 range scripts.
+This separate test does not execute the JavaScript harness.
+The generator checks the SHA-256 digest of each [Unicode Character Database](https://www.unicode.org/ucd/) archive ([Unicode License v3](https://www.unicode.org/license.txt)).
+It compares the 441 property fixtures with Unicode 17 before it generates the expected sets for Unicode 18.
+The two versions differ in 90 of these sets. The 12 character class fixtures use the original Test262 ranges.
+
+```sh
+for v in 17 18; do
+  curl -fsSL --retry 3 "https://www.unicode.org/Public/$v.0.0/ucd/UCD.zip" -o "ucd$v.zip"
+done
+python3 tools/unicode_escapes.py /path/to/test262 . > unicode-tables.tsv
+BOACAM_ESCAPE_TABLES="$PWD/unicode-tables.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p echeeweb-js --lib unicode_escape_tables -- --ignored --nocapture
+```
+
 ### Check Boacam locale operations with Test262
 
 Use the pinned Test262 checkout and a new file for the report.
@@ -1037,7 +1074,10 @@ Array patterns support names, skipped elements and a final rest name.
 Declarations and synchronous `for…of` loops can use nested array and object patterns.
 An element or property can specify a default expression.
 Boacam can construct regular expressions and read their source and flags.
-The parser limits group and character class nesting to 32 levels.
+Boacam removes simple outer groups before the recursive parse. It restores each capture when a match succeeds.
+This step applies only to plain capture groups and `(?:…)` groups around the entire pattern.
+The inner pattern must have no groups, character classes or escapes.
+The recursive parser limits group and character class nesting to 32 levels.
 With the `v` flag, the parser counts all opening parentheses and brackets toward this limit, including escaped characters.
 Use `exec`, `test`, `match`, `matchAll`, `search`, `replace`, `replaceAll` and `split` with supported patterns.
 Replacement templates can refer to numbered and named captures.

@@ -23,6 +23,18 @@ pub enum Goal {
     Module,
 }
 
+// Oxc recognizes the proposed buffer-boundary assertions. ES2026 still
+// rejects \A, \Z and \z in Unicode mode. Skip escaped backslashes.
+fn buffer_boundary_escape(raw: &[u16]) -> bool {
+    let mut units = raw.iter().copied();
+    while let Some(c) = units.next() {
+        if c == 92 && matches!(units.next(), Some(65 | 90 | 122)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// A half-open range of UTF-16 code units in the original input.
 pub type Span = Range<u32>;
 

@@ -8,6 +8,30 @@ use builtin::arg;
 use oxc_allocator::Allocator;
 use oxc_regular_expression::LiteralParser;
 
+// Plain groups around the entire pattern capture the same interval as
+// the full match. Remove them iteratively before entering the recursive
+// parser. Leave escapes (including backreferences), assertions, modifiers,
+// nested subexpressions and character classes to the normal parser.
+fn outer_groups(raw: &[u16]) -> (&[u16], usize) {
+    let mut body = raw;
+    let mut captures = 0;
+    while let [40, inner @ .., 41] = body {
+        match inner {
+            [63, 58, rest @ ..] => body = rest,
+            [63, ..] => return (raw, 0),
+            _ => {
+                captures += 1;
+                body = inner;
+            }
+        }
+    }
+    if body.len() != raw.len() && !body.iter().any(|c| matches!(*c, 40 | 41 | 91 | 92)) {
+        (body, captures)
+    } else {
+        (raw, 0)
+    }
+}
+
 // Bound parser recursion independently of the number of sibling groups.
 // In v mode, sets can nest and contain string alternatives. Retain the
 // conservative bound for that grammar.
@@ -151,8 +175,10 @@ impl Runtime {
     fn new_regexp(&mut self, raw: Rc<[u16]>, flags: String, proto: Key) -> Js<V> {
         self.charge_pattern(raw.len())?;
         self.charge_text(raw.len() + flags.len())?;
-        check_nesting(&raw, flags.contains('v'))?;
+        let (body, _) = outer_groups(&raw);
+        check_nesting(body, flags.contains('v'))?;
         if flags.len() > 8
+            || (flags.contains(['u', 'v']) && super::super::buffer_boundary_escape(&raw))
             || flags
                 .chars()
                 .any(|flag| !FLAGS.iter().any(|(_, f)| *f == flag))
@@ -160,7 +186,12 @@ impl Runtime {
             return Err(syntax());
         }
         let arena = Allocator::default();
-        let text = V::String(raw.clone()).display();
+        let text = V::String(if body.len() == raw.len() {
+            raw.clone()
+        } else {
+            body.into()
+        })
+        .display();
         LiteralParser::new(&arena, &text, Some(&flags), Default::default())
             .parse()
             .map_err(|_| syntax())?;

@@ -3384,6 +3384,61 @@ fn boacam_tagged_templates() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_regexp_sets() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/RegExp/unicodeSets/generated",
+            "test/built-ins/RegExp/property-escapes/generated/strings",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .collect();
+    assert_eq!(cases.len(), 142);
+    run_suite("built-ins", &cases, "BOACAM_REGEXP_SET_REPORT", 526)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_regexp_operations() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/RegExp",
+            "test/built-ins/RegExpStringIteratorPrototype",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        // The generated property and character-class tables need a
+        // separate budget for exhaustive Unicode ranges.
+        .filter(|p| {
+            p.ends_with(".js")
+                && !p.ends_with("-realm.js")
+                && !p.contains("/generated/")
+                && !p.contains("/CharacterClassEscapes/")
+        })
+        .collect();
+    assert_eq!(cases.len(), 1289);
+    run_suite("built-ins", &cases, "BOACAM_REGEXP_REPORT", 4810)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_string() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3820,6 +3875,8 @@ fn run_suite(
     let parallel = matches!(
         report_var,
         "BOACAM_IMMUTABLE_REPORT"
+            | "BOACAM_REGEXP_REPORT"
+            | "BOACAM_REGEXP_SET_REPORT"
             | "BOACAM_STRING_REPORT"
             | "BOACAM_OBJECT_REPORT"
             | "BOACAM_DATETIME_INTL_REPORT"
@@ -3957,6 +4014,19 @@ fn run_suite(
                     stress_gc,
                     ..Limits::default()
                 };
+                if *path == "RegExp/character-class-escape-non-whitespace.js" {
+                    // The script runs one replacement for every UTF-16 unit.
+                    limits.instructions = 64_000_000;
+                    limits.entries = 4_000_000;
+                    limits.text_units = 64 * 1024 * 1024;
+                    limits.loop_iterations = 1_000_000;
+                    limits.timeout = std::time::Duration::from_secs(1200);
+                }
+                if *path == "RegExp/S15.10.2_A1_T1.js" {
+                    // Match the XML sample against every component pattern.
+                    limits.instructions = 64_000_000;
+                    limits.timeout = std::time::Duration::from_secs(120);
+                }
                 // The reference loop appends one unit 10,000 times. It
                 // allocates 50,005,000 units before calling repeat.
                 if *path == "String/prototype/repeat/repeat-string-n-times.js" {

@@ -2415,7 +2415,7 @@ fn locale_lists_and_options() {
 #[test]
 fn regexp_nesting_limit() {
     for source in [
-        "new RegExp('('.repeat(33)+')'.repeat(33))",
+        "new RegExp('(a'.repeat(33)+')'.repeat(33))",
         "new RegExp('('.repeat(32)+'[)]'+')'.repeat(32))",
         r"new RegExp('('.repeat(33)+'\\)'.repeat(33)+')'.repeat(33))",
         "new RegExp('['.repeat(33)+']'.repeat(33),'v')",
@@ -3545,6 +3545,50 @@ fn tagged_template_sites_survive_collection_and_preserve_raw_strings() {
         assert_eq!(
             realm.evaluate_script(r#"tag.call`\n${tag}\x`"#).unwrap(),
             Boolean(false)
+        );
+    }
+}
+
+#[test]
+fn unicode_regexp_letter_escapes() {
+    for source in [r"/\A/u", r"/\Z/v", r"/\z/u"] {
+        assert!(matches!(
+            compile(&Source::from_utf8(source.as_bytes()).unwrap(), Goal::Script),
+            Err(Error::Syntax { .. })
+        ));
+    }
+    let mut realm = runtime(false).into_realm();
+    let script = r#"
+        let atoms="", classes="";
+        for (let c of "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz") {
+            try { new RegExp("\\"+c, "u"); atoms+=c } catch(e) { if (!(e instanceof SyntaxError)) throw e }
+            try { new RegExp("[\\"+c+"]", "u"); classes+=c } catch(e) { if (!(e instanceof SyntaxError)) throw e }
+        }
+        atoms+"|"+classes
+    "#;
+    assert_eq!(
+        realm.evaluate_script(script).unwrap(),
+        ScriptValue::String("BDSWbdfnrstvw|DSWbdfnrstvw".into())
+    );
+}
+
+#[test]
+fn regexp_anchored_repeat_and_outer_group_captures() {
+    for text in [
+        r"/^\p{ASCII}+$/u.test('x'.repeat(70000))",
+        r"/^a+?$/m.exec('aaa\naa')[0]==='aaa'",
+        r"/^(?:a|ab)+?$/.test('aba')",
+        r"let r=new RegExp('('.repeat(200)+'a|b'+')'.repeat(200),'d'); let a=r.exec('cb'); a.length===201 && a[200]==='b' && a.indices[200].join()==='1,2'",
+        r"new RegExp('(?:'.repeat(200)+'a'+')'.repeat(200)).exec('a').length===1",
+        r"/\\A/u.test('\\A') && /\A/.test('A')",
+    ] {
+        let mut realm = runtime(false).into_realm();
+        assert_eq!(
+            realm
+                .evaluate_script(text)
+                .unwrap_or_else(|e| panic!("{text}: {e:?}")),
+            Boolean(true),
+            "{text}"
         );
     }
 }

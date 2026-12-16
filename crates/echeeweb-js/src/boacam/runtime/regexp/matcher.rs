@@ -2,6 +2,8 @@
 //! continuations so repetition never grows the Rust call stack.
 use super::*;
 mod sets;
+#[cfg(test)]
+mod tables;
 use oxc_regular_expression::ast::*;
 
 type Capture = Option<(usize, usize)>;
@@ -376,7 +378,18 @@ impl<'a> Machine<'a> {
                 Task::Progress(from) => state.pos != from,
                 Task::Repeat(q, count) => {
                     if q.max != Some(count) {
-                        if count >= q.min {
+                        // A non-multiline end assertion cannot succeed
+                        // before the end of the input. Do not retain a
+                        // backtracking state for each character of a long
+                        // anchored match. The repeated atom can still save
+                        // its own alternatives.
+                        let before_end = !state.reverse
+                            && !state.mode.multi
+                            && state.pos < self.input.len()
+                            && matches!(state.tasks.last(),
+                                Some(Task::Sequence([Term::BoundaryAssertion(b), ..]))
+                                if b.kind == BoundaryAssertionKind::End);
+                        if count >= q.min && !before_end {
                             fallback = Some(state.clone());
                         }
                         for (i, (start, _)) in self.groups.iter().enumerate() {
@@ -423,7 +436,13 @@ pub(super) fn find(
     }
     rt.charge_pattern(re.raw.len())?;
     let arena = Allocator::default();
-    let text = V::String(re.raw.clone()).display();
+    let (body, captures) = outer_groups(&re.raw);
+    let text = V::String(if body.len() == re.raw.len() {
+        re.raw.clone()
+    } else {
+        body.into()
+    })
+    .display();
     let parsed = LiteralParser::new(&arena, &text, Some(&re.flags), Default::default())
         .parse()
         .map_err(|_| syntax())?;
@@ -444,7 +463,11 @@ pub(super) fn find(
         start -= 1
     }
     loop {
-        if let Some(hit) = machine.attempt(rt, &parsed.body, start)? {
+        if let Some(mut hit) = machine.attempt(rt, &parsed.body, start)? {
+            if captures != 0 {
+                hit.ranges.resize(captures + 1, hit.ranges[0]);
+                hit.names.resize(captures, None);
+            }
             return Ok(Some(hit));
         }
         if re.flags.contains('y') || start == input.len() {
