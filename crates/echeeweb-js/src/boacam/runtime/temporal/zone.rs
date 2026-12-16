@@ -4,18 +4,39 @@ use jiff::{
     tz::{AmbiguousOffset, Offset, TimeZone},
 };
 use timezone_provider::{
-    TimeZoneProviderError as Error,
+    CompiledNormalizer, TimeZoneProviderError as Error,
     epoch_nanoseconds::EpochNanoseconds,
     provider::{
         CandidateEpochNanoseconds as Candidates, EpochNanosecondsAndOffset, GapEntryOffsets,
-        IsoDateTime, NormalizerAndResolver, ResolvedId, TimeZoneResolver, TransitionDirection,
-        UtcOffsetSeconds,
+        IsoDateTime, NormalizedId, NormalizerAndResolver, ResolvedId, TimeZoneNormalizer,
+        TimeZoneResolver, TransitionDirection, UtcOffsetSeconds,
     },
 };
 type Result<T> = std::result::Result<T, Error>;
 pub(in super::super) fn provider() -> impl timezone_provider::provider::TimeZoneProvider {
-    NormalizerAndResolver::new(Resolver)
+    NormalizerAndResolver::<Normalizer, Resolver>::default()
 }
+
+#[derive(Default)]
+struct Normalizer;
+impl TimeZoneNormalizer for Normalizer {
+    fn normalized(&self, name: &[u8]) -> Result<NormalizedId> {
+        CompiledNormalizer.normalized(name)
+    }
+    fn identifier(&self, id: NormalizedId) -> Result<&str> {
+        CompiledNormalizer.identifier(id)
+    }
+    fn canonicalized(&self, id: NormalizedId) -> Result<NormalizedId> {
+        // IANA 2026d restored these four standalone zones. The compiled
+        // link table predates the change and maps them to US cities.
+        match self.identifier(id)? {
+            "EST5EDT" | "CST6CDT" | "MST7MDT" | "PST8PDT" => Ok(id),
+            _ => CompiledNormalizer.canonicalized(id),
+        }
+    }
+}
+
+#[derive(Default)]
 struct Resolver;
 fn zone(id: ResolvedId) -> Result<TimeZone> {
     let (name, data) = jiff_tzdb::available()
@@ -99,9 +120,15 @@ impl TimeZoneResolver for Resolver {
     ) -> Result<Option<EpochNanoseconds>> {
         let tz = zone(id)?;
         let (ts, shift) = bounded(ns);
+        // TZif also records changes to the abbreviation or DST flag
+        // which leave the clock unchanged. Temporal skips those entries.
+        let changes_offset = |t: &jiff::tz::TimeZoneTransition<'_>| {
+            Timestamp::from_nanosecond(t.timestamp().as_nanosecond() - 1)
+                .is_ok_and(|before| tz.to_offset(before) != t.offset())
+        };
         let transition = match direction {
-            TransitionDirection::Next => tz.following(ts).next(),
-            TransitionDirection::Previous => tz.preceding(ts).next(),
+            TransitionDirection::Next => tz.following(ts).find(changes_offset),
+            TransitionDirection::Previous => tz.preceding(ts).find(changes_offset),
         };
         let delta = if ns < 0 { 0 } else { shift };
         Ok(transition.map(|t| (t.timestamp().as_nanosecond() + delta).into()))

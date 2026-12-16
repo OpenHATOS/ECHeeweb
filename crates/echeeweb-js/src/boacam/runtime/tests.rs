@@ -3438,6 +3438,36 @@ fn temporal_instants_and_calendar_fields() {
 }
 
 #[test]
+fn temporal_range_shares_the_local_date() {
+    let mut realm = runtime(false).into_realm();
+    let script = r#"
+        let format = new Intl.DateTimeFormat("en-US", {timeZone: "Pacific/Apia"});
+        let a = new Temporal.PlainDateTime(2021, 8, 4, 0, 30, 45);
+        let b = a.with({hour:23});
+        let parts = format.formatRangeToParts(a,b);
+        parts.filter(p => p.type === "day").length === 1 &&
+        parts.find(p => p.type === "day").source === "shared" &&
+        parts.map(p => p.value).join("") === format.formatRange(a,b) &&
+        format.formatRange(a,b).startsWith("8/4/2021, 12:30:45")
+    "#;
+    assert_eq!(realm.evaluate_script(script).unwrap(), Boolean(true));
+}
+
+#[test]
+fn plain_datetime_keeps_the_wall_clock_in_a_distant_zone() {
+    let mut realm = runtime(false).into_realm();
+    let script = r#"
+        let options = {timeZone:"Pacific/Apia", hourCycle:"h23", year:"numeric", month:"numeric", day:"numeric", hour:"numeric", minute:"numeric", second:"numeric"};
+        let t = Temporal.PlainDateTime.from("2021-08-04T00:30:45.123456789");
+        t.toLocaleString("en", options) + "|" + t.with({hour:23}).toLocaleString("en", options)
+    "#;
+    assert_eq!(
+        realm.evaluate_script(script).unwrap(),
+        ScriptValue::String("8/4/2021, 00:30:45|8/4/2021, 23:30:45".into())
+    );
+}
+
+#[test]
 fn function_instance_hooks_and_caller_boundaries() {
     for stress in [false, true] {
         for script in [
@@ -3457,6 +3487,40 @@ fn function_instance_hooks_and_caller_boundaries() {
                 "{script}"
             );
         }
+    }
+}
+
+#[test]
+fn temporal_transitions_require_a_change_of_offset() {
+    let mut realm = runtime(false).into_realm();
+    let script = r#"
+        let t = Temporal.Instant.from("1966-07-01T00:00Z");
+        let city = t.toZonedDateTimeISO("America/New_York");
+        let federal = t.toZonedDateTimeISO("EST5EDT");
+        let paris = new Temporal.PlainDateTime(1800,1,1).toZonedDateTime("Europe/Paris");
+        let transition = paris.getTimeZoneTransition("next");
+        !city.equals(federal) && city.offset !== federal.offset &&
+        transition.toInstant().toString() === "1911-03-10T23:50:39Z" &&
+        transition.subtract({nanoseconds:1}).getTimeZoneTransition("next").equals(transition) &&
+        transition.getTimeZoneTransition("previous") === null
+    "#;
+    assert_eq!(realm.evaluate_script(script).unwrap(), Boolean(true));
+}
+
+#[test]
+fn temporal_fixed_zones_use_localized_gmt_offsets() {
+    let mut realm = runtime(false).into_realm();
+    for (zone, suffix) in [
+        ("+00:00", "GMT"),
+        ("+01:00", "GMT+1"),
+        ("-01:00", "GMT-1"),
+        ("+05:30", "GMT+5:30"),
+    ] {
+        let script = format!("new Temporal.ZonedDateTime(0n, '{zone}').toLocaleString('en')");
+        let ScriptValue::String(text) = realm.evaluate_script(&script).unwrap() else {
+            panic!()
+        };
+        assert!(text.ends_with(suffix), "{zone}: {text}");
     }
 }
 

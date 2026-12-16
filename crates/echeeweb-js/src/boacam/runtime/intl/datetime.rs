@@ -46,15 +46,105 @@ fn timestamp(n: f64) -> Js<i64> {
     Ok(n as i64)
 }
 
+// Convert both range arguments before checking their kinds or clipping
+// numeric values. Plain dates may extend beyond the legacy TimeClip range.
+enum DateValue {
+    Legacy(f64),
+    Temporal {
+        ms: i64,
+        calendar: Option<&'static str>,
+        mode: Mode,
+    },
+    Zoned,
+}
+impl DateTimeFormat {
+    fn temporal_format(&self, calendar: Option<&str>, mode: Mode) -> Js<Self> {
+        let mut local = self.clone();
+        if let Some(cal) = calendar {
+            if (cal != "iso8601" || matches!(mode, Mode::MonthDay | Mode::YearMonth))
+                && cal != local.calendar
+            {
+                return Err(invalid());
+            }
+            local.zone = Zone::parse("UTC")?;
+            local.fields.remove("timeZoneName");
+        }
+        if calendar.is_some() && matches!(local.time_style.as_deref(), Some("long" | "full")) {
+            // Plain values never show a zone name.
+            local.time_style = Some("medium".into());
+        }
+        if mode == Mode::Time {
+            if local.date_style.is_some() && local.time_style.is_none() {
+                return Err(incompatible_date());
+            }
+            local.fields.retain(|k, _| {
+                matches!(
+                    *k,
+                    "hour" | "minute" | "second" | "fractionalSecondDigits" | "dayPeriod"
+                )
+            });
+            local.date_style = None;
+        }
+        if matches!(mode, Mode::MonthDay | Mode::YearMonth) {
+            let year = mode == Mode::YearMonth;
+            // A date style must not reveal the ISO reference year or
+            // day used to represent a partial date.
+            if let Some(style) = local.date_style.take() {
+                let month = match style.as_str() {
+                    "long" | "full" => "long",
+                    "medium" => "short",
+                    _ => "numeric",
+                };
+                local.fields.insert("month", month.into());
+                if year {
+                    local.fields.insert(
+                        "year",
+                        if style == "short" {
+                            "2-digit"
+                        } else {
+                            "numeric"
+                        }
+                        .into(),
+                    );
+                } else {
+                    local.fields.insert("day", "numeric".into());
+                }
+            }
+            local.fields.retain(|k, _| {
+                *k == "month"
+                    || if year {
+                        matches!(*k, "year" | "era")
+                    } else {
+                        *k == "day"
+                    }
+            });
+            local.time_style = None;
+        } else if mode == Mode::Date {
+            local
+                .fields
+                .retain(|k, _| matches!(*k, "weekday" | "era" | "year" | "month" | "day"));
+            local.time_style = None;
+        } else if local.date_style.is_none()
+            && local.time_style.is_none()
+            && local.default_components
+        {
+            let hour = if local.cycle.starts_with("h2") {
+                "2-digit"
+            } else {
+                "numeric"
+            };
+            local.fields.insert("hour", hour.into());
+            local.fields.insert("minute", "2-digit".into());
+            local.fields.insert("second", "2-digit".into());
+        }
+        if local.fields.is_empty() && local.date_style.is_none() && local.time_style.is_none() {
+            return Err(incompatible_date());
+        }
+        Ok(local)
+    }
+}
 impl Runtime {
-    pub(in super::super) fn format_date(
-        &mut self,
-        state: Rc<DateTimeFormat>,
-        value: V,
-        parts: bool,
-    ) -> Js<V> {
-        // The same bound formatter can receive a legacy Date, a wall clock
-        // value and an Instant in succession. Never mutate the stored options.
+    fn date_value(&mut self, value: V) -> Js<DateValue> {
         if let V::Object(k) = value {
             let temporal = match &self.object(k)?.kind {
                 ObjectKind::Instant(t) => Some((t.epoch_milliseconds(), None, Mode::Both)),
@@ -83,87 +173,11 @@ impl Runtime {
                     Some("iso8601"),
                     Mode::Time,
                 )),
+                ObjectKind::ZonedDateTime(_) => return Ok(DateValue::Zoned),
                 _ => None,
             };
             if let Some((ms, calendar, mode)) = temporal {
-                let mut local = (*state).clone();
-                if let Some(cal) = calendar {
-                    if (cal != "iso8601" || matches!(mode, Mode::MonthDay | Mode::YearMonth))
-                        && cal != local.calendar
-                    {
-                        return Err(invalid());
-                    }
-                    local.zone = Zone::parse("UTC")?;
-                    local.fields.remove("timeZoneName");
-                }
-                if mode == Mode::Time {
-                    local.fields.retain(|k, _| {
-                        matches!(
-                            *k,
-                            "hour" | "minute" | "second" | "fractionalSecondDigits" | "dayPeriod"
-                        )
-                    });
-                    local.date_style = None;
-                }
-                if matches!(mode, Mode::MonthDay | Mode::YearMonth) {
-                    let year = mode == Mode::YearMonth;
-                    // A date style must not reveal the ISO reference year or
-                    // day used to represent a partial date.
-                    if let Some(style) = local.date_style.take() {
-                        let month = match style.as_str() {
-                            "long" | "full" => "long",
-                            "medium" => "short",
-                            _ => "numeric",
-                        };
-                        local.fields.insert("month", month.into());
-                        if year {
-                            local.fields.insert(
-                                "year",
-                                if style == "short" {
-                                    "2-digit"
-                                } else {
-                                    "numeric"
-                                }
-                                .into(),
-                            );
-                        } else {
-                            local.fields.insert("day", "numeric".into());
-                        }
-                    }
-                    local.fields.retain(|k, _| {
-                        *k == "month"
-                            || if year {
-                                matches!(*k, "year" | "era")
-                            } else {
-                                *k == "day"
-                            }
-                    });
-                    local.time_style = None;
-                } else if mode == Mode::Date {
-                    local
-                        .fields
-                        .retain(|k, _| matches!(*k, "weekday" | "era" | "year" | "month" | "day"));
-                    local.time_style = None;
-                } else if local.date_style.is_none()
-                    && local.time_style.is_none()
-                    && local.default_components
-                {
-                    let hour = if local.cycle.starts_with("h2") {
-                        "2-digit"
-                    } else {
-                        "numeric"
-                    };
-                    local.fields.insert("hour", hour.into());
-                    local.fields.insert("minute", "2-digit".into());
-                    local.fields.insert("second", "2-digit".into());
-                }
-                if local.fields.is_empty()
-                    && local.date_style.is_none()
-                    && local.time_style.is_none()
-                {
-                    return Err(incompatible_date());
-                }
-                return self.date_output(local.render(ms, None)?, parts, false);
+                return Ok(DateValue::Temporal { ms, calendar, mode });
             }
         }
         let n = if value == V::Undefined {
@@ -171,7 +185,22 @@ impl Runtime {
         } else {
             self.primitive(value, "number")?.number()?
         };
-        self.date_output(state.render(timestamp(n)?, None)?, parts, false)
+        Ok(DateValue::Legacy(n))
+    }
+    pub(in super::super) fn format_date(
+        &mut self,
+        state: Rc<DateTimeFormat>,
+        value: V,
+        parts: bool,
+    ) -> Js<V> {
+        let list = match self.date_value(value)? {
+            DateValue::Legacy(n) => state.render(timestamp(n)?, None)?,
+            DateValue::Temporal { ms, calendar, mode } => {
+                state.temporal_format(calendar, mode)?.render(ms, None)?
+            }
+            DateValue::Zoned => return Err(incompatible_date()),
+        };
+        self.date_output(list, parts, false)
     }
 
     pub(in super::super) fn datetime_builtin(
@@ -307,9 +336,34 @@ impl Runtime {
                 if start == V::Undefined || end == V::Undefined {
                     return Err(incompatible_date());
                 }
-                let a = self.primitive(start, "number")?.number()?;
-                let b = self.primitive(end, "number")?.number()?;
-                let list = state.render(timestamp(a)?, Some(timestamp(b)?))?;
+                let list = match (self.date_value(start)?, self.date_value(end)?) {
+                    (DateValue::Legacy(a), DateValue::Legacy(b)) => {
+                        state.render(timestamp(a)?, Some(timestamp(b)?))?
+                    }
+                    (
+                        DateValue::Temporal {
+                            ms: a,
+                            calendar,
+                            mode,
+                        },
+                        DateValue::Temporal {
+                            ms: b,
+                            calendar: other,
+                            mode: kind,
+                        },
+                    ) if mode == kind && calendar.is_some() == other.is_some() => {
+                        let local = state.temporal_format(calendar, mode)?;
+                        if let Some(cal) = other
+                            && cal != state.calendar
+                            && (cal != "iso8601"
+                                || matches!(kind, Mode::MonthDay | Mode::YearMonth))
+                        {
+                            return Err(invalid());
+                        }
+                        local.render(a, Some(b))?
+                    }
+                    _ => return Err(incompatible_date()),
+                };
                 self.date_output(list, method == "formatRangeToParts", true)
             }
             _ => Err(Fault::Internal),

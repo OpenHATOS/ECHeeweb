@@ -861,12 +861,43 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_LOCALE_METHOD_REPORT="$PWD/locale-metho
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_locale_methods -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_intl -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 \
+  BOACAM_TEMPORAL_INTL_REPORT="$PWD/temporal-intl.tsv" \
+  BOACAM_PARTIAL_INTL_REPORT="$PWD/partial-intl.tsv" \
+  BOACAM_DTF_TEMPORAL_REPORT="$PWD/dtf-temporal.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- \
+  --ignored --nocapture --test-threads=1 boacam_temporal_intl boacam_partial_intl boacam_dtf_temporal
+```
+
+For `datetime-locales`, use a separate checkout at [Test262 revision 61dc4de](https://github.com/tc39/test262/commit/61dc4de40b466df629a796773055b825e7a9e8fe).
+This revision corrects the four US time zone identifiers in `Temporal/ZonedDateTime/links.js` for IANA 2026d.
+The other locale scripts and the harness are identical to the baseline. Each report records its revision.
+
+```sh
+git -C /path/to/test262 fetch origin 61dc4de40b466df629a796773055b825e7a9e8fe
+git -C /path/to/test262 worktree add --detach /path/to/test262-datetime 61dc4de40b466df629a796773055b825e7a9e8fe
+ECHEEWEB_TEST262=/path/to/test262-datetime BOACAM_DATETIME_INTL_REPORT="$PWD/datetime-intl.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_datetime_intl -- --ignored --nocapture
 ```
 
 The locales job saves `intl.tsv`, `number.tsv` and `locale-method.tsv` for 30 days.
 The three reports cover 1,279 different scripts under `test/intl402`.
 The temporal job adds 15 locale scripts for `PlainTime` and `Now`.
-Of the other 2,127 scripts, 2,116 need Temporal and 11 need another realm.
+Two jobs check 2,116 more scripts in both strictness modes with normal and stress collection.
+Together, the reports cover 3,410 of 3,421 locale scripts. The other 11 scripts need another realm.
+
+| Job | Report | Scripts | Scope |
+| --- | --- | ---: | --- |
+| `temporal-locales` | `temporal-intl.tsv` | 543 | Duration, Instant and PlainDate |
+| `temporal-locales` | `partial-intl.tsv` | 422 | PlainYearMonth and PlainMonthDay |
+| `datetime-locales` | `datetime-intl.tsv` | 1,086 | PlainDateTime and ZonedDateTime |
+| `temporal-locales` | `dtf-temporal.tsv` | 65 | DateTimeFormat with Temporal values |
+
+The zone identity test compares each pair of the 445 primary identifiers.
+This test has a limit of 64 million instructions and 1,200 seconds per run.
+The range checks compare text and the source of each part.
+Plain values keep their local date and time. An instant uses the time zone of the formatter.
+Two large calendar comparisons in `formatToParts` have limits of 64 million instructions and 1,200 seconds per run.
 
 The `locale-method.tsv` report adds 288 checks for 72 scripts.
 It covers all 22 scripts at the top level and locale methods on arrays, typed arrays, strings, numbers and BigInts.
@@ -1099,7 +1130,9 @@ The value of `z.hoursInDay` is 23 because the clock moves forward one hour.
 The expression `z.add({days: 1})` gives midnight on March 11.
 The expression `z.add({hours: 24})` gives 01:00 on March 11.
 Use `z.getTimeZoneTransition("next")` to get the next change in the UTC offset.
-This method returns `null` if the zone has no further changes.
+This method skips changes to the abbreviation alone. It returns `null` if the zone has no further changes.
+IANA 2026d restored separate rules for `EST5EDT`, `CST6CDT`, `MST7MDT` and `PST8PDT`.
+For example, `EST5EDT` and `America/New_York` have different UTC offsets in July 1966.
 
 Use `Temporal.PlainMonthDay` for a date that repeats each year.
 For example, `Temporal.PlainMonthDay.from("02-29").toPlainDate({year: 2023})` gives February 28, 2023.

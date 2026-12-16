@@ -275,6 +275,14 @@ impl DateTimeFormat {
                     _ => {}
                 }
             }
+            // ICU renders a zero offset for an unnamed zone as GMT+0.
+            // Use the zero form without changing localized non-GMT names.
+            if p.kind == "timeZoneName"
+                && matches!(self.zone, Zone::Fixed(_, 0))
+                && matches!(p.value.as_str(), "GMT+0" | "GMT+00:00")
+            {
+                p.value = "GMT".into();
+            }
             if p.kind == "dayPeriod" {
                 if let Some(name) = self.period(local) {
                     p.value = name.into();
@@ -311,8 +319,10 @@ impl DateTimeFormat {
                 {
                     p.value.insert(0, zero);
                 }
-                if self.fields.len() == 1
-                    && matches!(p.kind, "second" | "minute")
+                // ICU may pad the entire field bag when the hour is
+                // two digits. Preserve independent numeric date widths.
+                if (matches!(p.kind, "day" | "month")
+                    || (self.fields.len() == 1 && matches!(p.kind, "second" | "minute")))
                     && self.fields.get(p.kind).is_some_and(|v| v == "numeric")
                     && p.value.starts_with(zero)
                     && p.value.chars().count() > 1
@@ -372,6 +382,23 @@ impl DateTimeFormat {
                 return Ok(self.interval(left, right));
             }
             let end = self.input(other)?;
+            // ICU4X can repeat the date for a same-day interval. Keep the
+            // date prefix shared and let ICU format the time interval.
+            if start.date == end.date
+                && let Some(index) = left.iter().position(|p| p.kind == "hour")
+                && left[..index].iter().any(|p| p.kind == "day")
+                && right.get(..index) == Some(&left[..index])
+            {
+                let mut time = self.clone();
+                time.date_style = None;
+                for field in ["weekday", "era", "year", "month", "day"] {
+                    time.fields.remove(field);
+                }
+                let mut result = left;
+                result.truncate(index);
+                result.extend(time.render(millis, Some(other))?);
+                return Ok(result);
+            };
             let fmt =
                 DateRangeFormatter::try_new((&locale).into(), fields).map_err(|_| invalid())?;
             fmt.format(&start, &end)

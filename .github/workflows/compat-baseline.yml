@@ -163,6 +163,11 @@ jobs:
             minutes: 120
           - suite: temporal
             minutes: 120
+          - suite: temporal-locales
+            minutes: 180
+          - suite: datetime-locales
+            test262: 61dc4de40b466df629a796773055b825e7a9e8fe
+            minutes: 180
           - suite: buffers
             minutes: 120
           - suite: iterators
@@ -185,7 +190,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: tc39/test262
-          ref: 3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9
+          ref: ${{ matrix.test262 || '3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9' }}
           path: test262-checkout
           persist-credentials: false
 
@@ -234,6 +239,28 @@ jobs:
           mkdir -p "$RUNNER_TEMP/boacam-reports"
           cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
           test -s "$BOACAM_PRIMITIVE_REPORT"
+
+      - name: Check Temporal calendar arithmetic and locale output
+        if: matrix.suite == 'temporal-locales'
+        env:
+          BOACAM_TEMPORAL_INTL_REPORT: ${{ runner.temp }}/boacam-reports/temporal-intl.tsv
+          BOACAM_PARTIAL_INTL_REPORT: ${{ runner.temp }}/boacam-reports/partial-intl.tsv
+          BOACAM_DTF_TEMPORAL_REPORT: ${{ runner.temp }}/boacam-reports/dtf-temporal.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_temporal_intl boacam_partial_intl boacam_dtf_temporal
+          test -s "$BOACAM_TEMPORAL_INTL_REPORT"
+          test -s "$BOACAM_PARTIAL_INTL_REPORT"
+          test -s "$BOACAM_DTF_TEMPORAL_REPORT"
+
+      - name: Check plain and zoned date-time locale output
+        if: matrix.suite == 'datetime-locales'
+        env:
+          BOACAM_DATETIME_INTL_REPORT: ${{ runner.temp }}/boacam-reports/datetime-intl.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_datetime_intl
+          test -s "$BOACAM_DATETIME_INTL_REPORT"
 
       - name: Check Temporal.PlainDate, Temporal.PlainTime and Temporal.Now
         if: matrix.suite == 'temporal'

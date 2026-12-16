@@ -2972,6 +2972,17 @@ fn boacam_plain_time() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_partial_intl() -> Result<(), String> {
+    temporal_cases(
+        "intl402",
+        &["PlainMonthDay", "PlainYearMonth"],
+        "BOACAM_PARTIAL_INTL_REPORT",
+        422,
+    )
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_partial_date() -> Result<(), String> {
     temporal_cases(
         "built-ins",
@@ -2997,6 +3008,51 @@ fn boacam_plain_datetime() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_plain_date() -> Result<(), String> {
     temporal_suite("PlainDate", "BOACAM_PLAIN_DATE_REPORT", 656)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_dtf_temporal() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "grep",
+            "-lz",
+            "features:.*Temporal",
+            "HEAD",
+            "--",
+            "test/intl402/DateTimeFormat",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("HEAD:test/intl402/"))
+        .collect();
+    assert_eq!(cases.len(), 65);
+    run_suite("intl402", &cases, "BOACAM_DTF_TEMPORAL_REPORT", 260)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_datetime_intl() -> Result<(), String> {
+    temporal_cases(
+        "intl402",
+        &["PlainDateTime", "ZonedDateTime"],
+        "BOACAM_DATETIME_INTL_REPORT",
+        1086,
+    )
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_temporal_intl() -> Result<(), String> {
+    temporal_cases(
+        "intl402",
+        &["Duration", "Instant", "PlainDate"],
+        "BOACAM_TEMPORAL_INTL_REPORT",
+        543,
+    )
 }
 
 fn temporal_suite(name: &str, report: &str, count: usize) -> Result<(), String> {
@@ -3735,14 +3791,21 @@ fn run_suite(
     expected: usize,
 ) -> Result<(), String> {
     let pins = compat::pins()?;
-    let revision = &pins
-        .corpus
-        .iter()
-        .find(|c| c.id == "test262")
-        .unwrap()
-        .revision;
+    let revision = if report_var == "BOACAM_DATETIME_INTL_REPORT" {
+        // The base pin still requires four obsolete US aliases in links.js.
+        // This upstream revision fixes only that file in intl402 and leaves
+        // the harness unchanged. Use a clean checkout for the whole job.
+        "61dc4de40b466df629a796773055b825e7a9e8fe"
+    } else {
+        pins.corpus
+            .iter()
+            .find(|c| c.id == "test262")
+            .unwrap()
+            .revision
+            .as_str()
+    };
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
-    assert_eq!(git(&repo, &["rev-parse", "HEAD"])?, *revision);
+    assert_eq!(git(&repo, &["rev-parse", "HEAD"])?, revision);
     let mut report =
         fs::File::create_new(env::var_os(report_var).ok_or_else(|| format!("set {report_var}"))?)
             .map_err(super::err)?;
@@ -3759,6 +3822,7 @@ fn run_suite(
         "BOACAM_IMMUTABLE_REPORT"
             | "BOACAM_STRING_REPORT"
             | "BOACAM_OBJECT_REPORT"
+            | "BOACAM_DATETIME_INTL_REPORT"
             | "BOACAM_TYPED_REPORT"
             | "BOACAM_ITERATOR_REPORT"
             | "BOACAM_NUMERIC_REPORT"
@@ -3938,6 +4002,68 @@ fn run_suite(
                     limits.text_units = 32 * 1024 * 1024;
                     limits.timeout = std::time::Duration::from_secs(240);
                 }
+                if matches!(
+                    report_var,
+                    "BOACAM_DATETIME_INTL_REPORT" | "BOACAM_PARTIAL_INTL_REPORT"
+                ) && stress_gc
+                {
+                    // Date-time arithmetic tables cover every calendar and
+                    // exercise the same forced collections as PlainDate.
+                    limits.timeout = std::time::Duration::from_secs(90);
+                }
+                if matches!(
+                    report_var,
+                    "BOACAM_TEMPORAL_INTL_REPORT" | "BOACAM_DATETIME_INTL_REPORT"
+                ) {
+                    // Enumerate 2,101 Hebrew years or each day of a year for
+                    // every non-ISO calendar in the pinned data.
+                    if matches!(
+                        *path,
+                        "Temporal/PlainDate/from/hebrew-keviah.js"
+                            | "Temporal/PlainDate/prototype/dayOfYear/non-iso-calendar-basic.js"
+                            | "Temporal/PlainDateTime/prototype/dayOfYear/non-iso-calendar-basic.js"
+                            | "Temporal/ZonedDateTime/prototype/dayOfYear/non-iso-calendar-basic.js"
+                    ) {
+                        limits.instructions = 8_000_000;
+                        limits.timeout = std::time::Duration::from_secs(240);
+                    } else if stress_gc
+                        && (*path == "Temporal/PlainDate/from/persian-new-year-dates.js"
+                            || path.starts_with("Temporal/PlainDate/prototype/since/basic-")
+                            || path.starts_with("Temporal/PlainDate/prototype/until/basic-"))
+                    {
+                        limits.timeout = std::time::Duration::from_secs(90);
+                    }
+                }
+                if *path == "Temporal/ZonedDateTime/prototype/equals/canonical-not-equal.js" {
+                    // Compare each distinct pair of primary time zone identifiers.
+                    limits.instructions = 64_000_000;
+                    limits.entries = 4_000_000;
+                    limits.text_units = 64 * 1024 * 1024;
+                    limits.loop_iterations = 1_000_000;
+                    limits.timeout = std::time::Duration::from_secs(1200);
+                }
+                if stress_gc
+                    && matches!(
+                        *path,
+                        "DateTimeFormat/prototype/formatRangeToParts/temporal-objects-resolved-time-zone.js"
+                            | "DateTimeFormat/prototype/formatToParts/temporal-objects-resolved-time-zone.js"
+                    )
+                {
+                    // Deep part comparisons force over 400,000 collections per run.
+                    limits.timeout = std::time::Duration::from_secs(90);
+                }
+                // Compare every month from 1950 through 2050 across
+                // multiple calendars, including leap months.
+                if matches!(
+                    *path,
+                    "DateTimeFormat/prototype/formatToParts/compare-to-temporal-lunisolar.js"
+                        | "DateTimeFormat/prototype/formatToParts/compare-to-temporal.js"
+                ) {
+                    limits.instructions = 64_000_000;
+                    limits.entries = 2_000_000;
+                    limits.text_units = 64 * 1024 * 1024;
+                    limits.timeout = std::time::Duration::from_secs(1200);
+                }
                 // Both equal-epoch tests check all 55 unit pairs at three
                 // instants in four zones, including all ten duration fields.
                 if matches!(
@@ -3986,7 +4112,10 @@ fn run_suite(
                     // The test retains 1,000 pairs through over 200,000 collections.
                     limits.timeout = std::time::Duration::from_secs(120);
                 }
-                if report_var == "BOACAM_LOCALE_METHOD_REPORT" && stress_gc {
+                if stress_gc
+                    && (report_var == "BOACAM_LOCALE_METHOD_REPORT"
+                        || *path == "Intl/getCanonicalLocales/invalid-tags.js")
+                {
                     // Permit CPU contention during parallel language tag checks.
                     limits.timeout = std::time::Duration::from_secs(90);
                 }
