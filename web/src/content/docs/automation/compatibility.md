@@ -580,17 +580,17 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_RUNTIME_REPORT="$PWD/interpreter.tsv" \
 The Rust tests compare script results with expected values and Boa.
 They also check callbacks, cancellation, resource limits and the lifetime of handles.
 The baseline workflow saves a separate `interpreter.tsv` file.
-The list in `xtask/src/compat_run/interpreter.rs` selects 201 scripts.
+The list in `xtask/src/compat_run/interpreter.rs` selects 202 scripts.
 The list includes 105 scripts for the arguments object and two tests of parameter scope.
 It includes all 43 mapped and five unmapped cases in the two Test262 subdirectories under `language/arguments-object`.
-The list also includes 69 scripts for synchronous `using` declarations and loop headers.
-The interpreter runs 171 scripts with normal and stress collection. Flags restrict 64 of these scripts to one strictness mode.
-Each of the 556 runs uses a new realm with the original `sta.js` and `assert.js` files.
+The list also includes 70 scripts for synchronous `using` declarations and loop headers.
+The interpreter runs 172 scripts with normal and stress collection. Flags restrict 64 of these scripts to one strictness mode.
+Each of the 560 runs uses a new realm with the original `sta.js` and `assert.js` files.
 The report gives the revision, result, path, modes, step count and collection count.
 Any harness error, unsupported operation or uncaught exception fails this check.
 The compiler checks 30 more scripts for syntax errors. Two of these scripts specify one strictness mode.
 The 58 rows with `phase=parse` require a syntax error and do not run the script.
-These 614 checks cover part of the language. They give no evidence of browser compatibility.
+These 618 checks cover part of the language. They give no evidence of browser compatibility.
 
 ### Check the Boacam built-ins with Test262
 
@@ -603,21 +603,25 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-The report contains 4,580 checks. The interpreter runs 1,144 scripts with normal and stress collection.
+The report contains 5,040 checks. The interpreter runs 1,259 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts, eight iterator scripts and nine function scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
 The runner accepts `wellKnownIntrinsicObjects.js`, `compareArray.js`, `compareIterator.js`, `deepEqual.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
 The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
-The 4,538 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+The 4,998 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
 The regular expression tests include all 114 generated Unicode set scripts and seven positive scripts for properties of strings.
 The compiler checks 21 more scripts for invalid properties of strings in both strictness modes.
 Each of these 42 rows has `phase=parse`. Only a syntax error passes this check. The runner does not execute these scripts.
 
-The suite includes 84 of 93 `DisposableStack` scripts and all six `Iterator.prototype[Symbol.dispose]` scripts.
-Five stack scripts require `AsyncDisposableStack`, three need classes and one needs a second realm.
+The suite includes all 48 scripts for `Number.prototype.toFixed`, `toExponential` and `toPrecision`.
+It includes 64 of 65 scripts for `ArrayBuffer.prototype.slice` and `SharedArrayBuffer.prototype.slice`.
+The other script needs immutable storage.
+
+The suite includes 87 of 93 `DisposableStack` scripts and all six `Iterator.prototype[Symbol.dispose]` scripts.
+Five stack scripts require `AsyncDisposableStack` and one needs a second realm.
 The Rust tests check invalid receivers, error identity and nested errors directly.
 
 The suite includes 242 of the 389 pinned Atomics scripts.
@@ -629,30 +633,37 @@ The `String/prototype/repeat/repeat-string-n-times.js` script constructs its exp
 This loop alone allocates 50,005,000 units. The runner gives this case a budget of 67,108,864 units.
 The default budget remains 4,194,304 units.
 
-### Check iterator methods and destructuring with Test262
+### Check classes, iterator methods and destructuring with Test262
 
 Use a new file for each report.
 
 ```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_CLASS_REPORT="$PWD/classes.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_classes -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_ITERATOR_REPORT="$PWD/iterator.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_iterator -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PATTERN_REPORT="$PWD/patterns.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_patterns -- --ignored --nocapture
 ```
 
-The baseline workflow saves both files.
-The iterator report covers 324 scripts under `test/built-ins/Iterator` and all 25 scripts under `test/built-ins/Object/fromEntries`.
-The 1,396 runtime checks use both strictness modes with normal and stress collection.
+The baseline workflow saves all three reports.
+The class report covers 292 of 318 scripts in 11 directories under `test/language/statements/class`.
+The report includes 1,000 runtime checks and 74 syntax checks.
+It covers class definitions, method names, accessors, parameters, strict mode, `super` and subclasses of built-in constructors.
+The other 26 scripts require asynchronous execution, generators or a private field.
+
+The iterator report covers 491 scripts under `test/built-ins/Iterator` and all 25 scripts under `test/built-ins/Object/fromEntries`.
+The 2,064 runtime checks use both strictness modes with normal and stress collection.
 They check the constructor, prototype, lazy helpers, joint iteration, consumers and property creation.
-The report excludes 354 iterator scripts that need classes, generators, a second realm or helpers for Temporal.
+The report excludes 187 iterator scripts that need generators, a second realm or helpers for Temporal.
 The separate built-in report covers iterator disposal.
 
-The pattern report covers 1,368 of 1,606 scripts in eight directories under `test/language`.
+The pattern report covers 1,396 of 1,606 scripts in eight directories under `test/language`.
 The assignment directories are `expressions/assignment/destructuring` and `expressions/assignment/dstr`.
 The other directories are the `dstr` subdirectories of `statements/let`, `statements/const`, `statements/variable`, `statements/try`, `statements/for` and `statements/for-of`.
-The other scripts require classes or generators.
-The interpreter runs 1,189 scripts in 4,560 checks. The compiler checks 179 invalid scripts in 316 parse checks.
-The report contains 4,876 checks in total.
+The other scripts require generators.
+The interpreter runs 1,217 scripts in 4,672 checks. The compiler checks 179 invalid scripts in 316 parse checks.
+The report contains 4,988 checks in total.
 
 ### Check Boacam locale operations with Test262
 
@@ -664,18 +675,18 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 949 scripts in both strictness modes with normal and stress collection, for 3,796 runs.
+The suite runs 957 scripts in both strictness modes with normal and stress collection, for 3,828 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
-It excludes tests that require subclasses, generators or a second realm.
+It excludes tests that require generators or a second realm.
 The suite includes all 22 pinned scripts for `getTextInfo` and `getWeekInfo`.
 It also includes all 18 scripts for `getCalendars` and `getHourCycles` and eight of ten scripts for `getNumberingSystems`.
 The number format suite includes the other two scripts. They require `Intl.NumberFormat.supportedLocalesOf()`.
 All six time zone list scripts and all 13 collation list scripts run.
-The suite includes 173 of 246 `Intl.DateTimeFormat` scripts, 12 `Date` scripts and the fallback symbol description.
-The other date format scripts require Temporal, a helper for Temporal, a generator, a subclass or a second realm.
-The suite includes 63 of 65 `Intl.Collator` scripts and all ten `String.prototype.localeCompare` scripts.
-Two collator scripts require a subclass or another realm.
+The suite includes 174 of 246 `Intl.DateTimeFormat` scripts, 12 `Date` scripts and the fallback symbol description.
+The other date format scripts require Temporal, a helper for Temporal, a generator or a second realm.
+The suite includes 64 of 65 `Intl.Collator` scripts and all ten `String.prototype.localeCompare` scripts.
+One collator script requires another realm.
 The Rust tests check that a call to `Intl.Collator` ignores the receiver.
 The suite includes all 25 `Intl.supportedValuesOf` scripts.
 The currency name script checks all 17,576 three-letter codes. Its limits are 18 million instructions, 524,288 entries and 180 seconds.
@@ -684,14 +695,14 @@ The Rust tests check invalid receivers directly.
 It includes 100 of 110 `Intl.DurationFormat` scripts. Five use a generator and four require `Temporal.Duration`.
 One needs the Temporal helper.
 Rust tests also check positive duration parts, the length property and option order.
-The suite includes 79 of 81 `Intl.ListFormat` scripts and 78 of 80 `Intl.RelativeTimeFormat` scripts.
-For each formatter, the other two scripts require a subclass or another realm.
-The suite includes 76 of 79 `Intl.Segmenter` scripts. One script needs a subclass and two need a separate realm.
+The suite includes 80 of 81 `Intl.ListFormat` scripts and 79 of 80 `Intl.RelativeTimeFormat` scripts.
+For each formatter, one script requires another realm.
+The suite includes 77 of 79 `Intl.Segmenter` scripts. Two scripts need a separate realm.
 Three multilingual scripts use up to six million instructions and 120 seconds per run.
 These are `containing/iswordlike.js`, `containing/word-iswordlike.js` and `segment-grapheme-iterable.js` under `Segmenter/prototype/segment`.
 The other interpreter limits stay at their defaults for these scripts.
-The suite includes 50 of 53 `Intl.PluralRules` scripts.
-The other three require subclass syntax, another realm or the Temporal helper.
+The suite includes 51 of 53 `Intl.PluralRules` scripts.
+The other two require another realm or the Temporal helper.
 Rust tests check constructor calls without `new` and the option read order directly.
 
 ### Check Boacam number formats with Test262
@@ -703,12 +714,12 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMBER_REPORT="$PWD/number.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_number_format -- --ignored --nocapture
 ```
 
-The baseline workflow saves `number.tsv`. It runs 246 of 251 pinned `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
-Each script runs in both strictness modes with normal and stress collection. The report contains 992 checks.
+The baseline workflow saves `number.tsv`. It runs 247 of 251 pinned `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
+Each script runs in both strictness modes with normal and stress collection. The report contains 996 checks.
 The tests cover options, locale selection, decimal, currency, unit and percent output, rounding, signs, exponents and parts.
 The selection includes 20 of 21 range tests and three tests for the optional legacy constructor behavior.
 The remaining range script uses a generator for comparisons. Rust tests check the part values, sources, prototypes and property attributes directly.
-The locale suite runs `NumberFormat/this-value-ignored.js`. The other three scripts require a second realm, subclass syntax or the Temporal helper.
+The locale suite runs `NumberFormat/this-value-ignored.js`. The other two scripts require a second realm or the Temporal helper.
 A Rust test uses a proxy to check the option read order without the Temporal helper.
 The exhaustive unit tests and the significant digit carry test use up to four million instructions each.
 The mixed rounding priority test uses up to 16 million instructions and 16 nested callbacks.
@@ -811,7 +822,16 @@ The `emojis` 0.9.0 catalog and nine individual components supply 3,953 distinct 
 These properties include basic emoji, keycaps, flags, modifiers, tag sequences, zero-width joiner sequences and their union, `RGI_Emoji`.
 Only fully qualified sequences and the individual components match. The code point properties use the separate ICU4X data described below.
 
-Classes, async calls and modules remain incomplete.
+#### Classes and inheritance
+
+The interpreter supports class declarations, class expressions, public fields, methods, accessors and static blocks.
+Use `extends` to inherit from another class. A derived constructor can use `this` after `super()` returns.
+An arrow function in the constructor shares this binding.
+The interpreter evaluates computed keys once per class. It creates instance fields for each new object.
+For example, `class Counter extends Iterator { n = 0; next() { return { value: this.n++ }; } }` defines an infinite iterator.
+The expression `new Counter().take(3).toArray()` returns `[0, 1, 2]`.
+
+Private elements, async calls and modules remain incomplete.
 The interpreter does not send unsupported scripts to Boa.
 
 #### Iterator methods and patterns
@@ -936,6 +956,9 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `using` declarations | `using_declarations_unwind_on_scope_exit` | Block and function exits, loop order, exceptions and read-only bindings |
 | `DisposableStack` and iterator disposal | `disposable_stack_roots_reentry_and_suppression` | Callback order, nested disposal, moves, receivers and errors |
 | `Intl.DateTimeFormat` and `Date` locale methods | `localized_dates_preserve_offsets_fields_and_range_sources`, `timezone_identifiers_and_transitions` | Zone names, offsets, clock changes, field widths and range sources |
+| Buffer subclasses | `buffer_species_can_change_the_source` | Source resize, detachment, shared storage and custom constructors |
+| Number formatting | `number_digit_rounding_and_receivers` | Decimal ties, exponent changes, subnormal values, precision and receiver checks |
+| Classes | `class_construction_and_method_receivers` | Lexical names, inheritance, field order, accessors, method receivers, derived constructors and static blocks |
 | Lazy iterator helpers | `lazy_iterator_state_and_close_order` | Callback reentry, nested cleanup, joint iteration, padding, partial groups and symbol keys |
 | Iterator methods | `iterator_consumers_cache_next_and_close_on_early_exit` | Wrapper identity, lookup order, callbacks, reductions and early exits |
 | Assignment patterns | `assignment_pattern_references_and_object_rest` | Target evaluation, symbol keys, default names, nested assignments and exceptions |
@@ -1126,6 +1149,8 @@ The `Atomics.waitAsync` method returns an immediate result for a value mismatch 
 A wait that needs a promise gives an unsupported operation error.
 
 A subarray shares the storage of its source. A slice has a separate copy.
+For `ArrayBuffer` and `SharedArrayBuffer`, `slice()` uses the constructor from `Symbol.species`.
+A subclass can override this constructor. The interpreter checks the source and destination again before it copies bytes.
 The collector keeps the buffer alive while a live view refers to it.
 The byte limit counts new allocations and growth. A shrink does not restore this budget.
 The monitor includes the fixed built-in objects in its live cell count.

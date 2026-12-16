@@ -23,12 +23,14 @@ impl Runtime {
     }
     pub(super) fn constructor(&self, k: Key) -> bool {
         match self.heap.get(k) {
-            Some(Cell::Function { receiver, .. }) => receiver.is_none(),
+            Some(Cell::Function {
+                receiver,
+                properties,
+                ..
+            }) => receiver.is_none() && !matches!(properties.kind, Kind::Method),
             Some(Cell::Object(o)) => match o.kind {
                 Kind::Builtin(id) => {
-                    id == "Proxy"
-                        || (!matches!(id, "Symbol" | "BigInt")
-                            && builtin::CONSTRUCTORS.iter().any(|c| c.0 == id))
+                    id == "Proxy" || builtin::CONSTRUCTORS.iter().any(|c| c.0 == id)
                 }
                 Kind::Proxy { constructor, .. } | Kind::Bound { constructor, .. } => constructor,
                 _ => false,

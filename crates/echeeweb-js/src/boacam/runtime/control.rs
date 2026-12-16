@@ -6,9 +6,14 @@ impl Runtime {
     pub(super) fn deferred(&mut self, f: &mut Frame, a: &Action, n: usize) -> Js<Move> {
         use Action::*;
         match a {
-            Block | FunctionBody => {
+            Class {
+                declaration,
+                named,
+                extends,
+            } => self.evaluate_class(f, *declaration, *named, *extends),
+            Block | FunctionBody | StaticBlock => {
                 if f.phase == 0 {
-                    let function = matches!(a, FunctionBody);
+                    let function = matches!(a, FunctionBody | StaticBlock);
                     if !function {
                         f.env = self.extend(f.env)?;
                     }
@@ -97,6 +102,15 @@ impl Runtime {
                 } else {
                     let deleted = match target {
                         V::Ref {
+                            super_this: Some(_),
+                            ..
+                        } => {
+                            return Err(Fault::Native(
+                                NativeError::Reference,
+                                "Cannot delete super property",
+                            ));
+                        }
+                        V::Ref {
                             owner: Some(k),
                             name,
                             ..
@@ -179,6 +193,10 @@ impl Runtime {
                 optional,
                 ..
             } => match f.phase {
+                0 if classes::is_super(f)? => {
+                    f.stack.push(self.read(f.receiver.clone())?);
+                    f.eval(1, 2)
+                }
                 0 => f.eval(0, 1),
                 1 => {
                     let owner = self.read(f.take()?)?;
@@ -195,10 +213,24 @@ impl Runtime {
                     let value = self.read(f.take()?)?;
                     let name = self.primitive(value, "string")?.property_key()?;
                     let owner = f.pop()?;
+                    let (owner, super_this) =
+                        if classes::is_super(f)? {
+                            let home = self.class_slot(f.env, classes::HOME)?.key()?;
+                            (
+                                V::Object(self.prototype(home)?.ok_or(Fault::Native(
+                                    NativeError::Type,
+                                    "Null super prototype",
+                                ))?),
+                                Some(Rc::new(owner)),
+                            )
+                        } else {
+                            (owner, None)
+                        };
                     let primitive = !matches!(owner, V::Object(_));
                     let key = self.box_value(owner)?;
                     f.result(V::Ref {
                         owner: Some(key),
+                        super_this,
                         member: true,
                         primitive,
                         symbol: self.symbols.resolve(&name),
@@ -245,7 +277,12 @@ impl Runtime {
                 }
             }
             if init && f.phase == 0 {
-                return f.enter(child(&f.unit, decl, 1)?, 1);
+                f.phase = 1;
+                return Ok(Move::Enter(self.initializer_frame(
+                    f,
+                    child(&f.unit, decl, 1)?,
+                    pattern,
+                )?));
             }
             if init || !kind.is_var() {
                 let value = if init {
@@ -515,8 +552,25 @@ impl Runtime {
         };
         if f.phase == 1 {
             let name = self.read(f.take()?)?;
-            f.stack.push(self.primitive(name, "string")?);
-            return f.enter(child(&f.unit, f.arg(f.index)?, 1)?, 2);
+            let name = self.primitive(name, "string")?;
+            let item = f.arg(f.index)?;
+            let expr = child(&f.unit, item, 1)?;
+            if let Some((Action::ObjectMethod { kind, .. }, _)) = action(&f.unit, item) {
+                use oxc_ast::ast::{MethodDefinitionKind as M, ObjectMethodKind as O};
+                let kind = match kind {
+                    O::Method => M::Method,
+                    O::Get => M::Get,
+                    O::Set => M::Set,
+                };
+                let mut frame = f.frame(expr);
+                frame.env = self.method_scope(f.env, key)?;
+                let method = self.make_closure(&frame, expr, false, true)?.key()?;
+                self.install_method(key, name.property_key()?.into(), kind, method, true)?;
+                f.index += 1;
+            } else {
+                f.stack.push(name);
+                return f.enter(expr, 2);
+            }
         }
         if f.phase == 2 {
             let value = self.read(f.take()?)?;
@@ -528,22 +582,6 @@ impl Runtime {
                 f.pop()?.property_key()?
             };
             match action(&f.unit, f.arg(f.index)?) {
-                Some((Action::ObjectMethod { kind, .. }, _))
-                    if !matches!(kind, oxc_ast::ast::ObjectMethodKind::Method) =>
-                {
-                    let (mut get, mut set) = self
-                        .object(key)?
-                        .fields
-                        .get(&*name)
-                        .and_then(|d| d.access.clone())
-                        .unwrap_or((V::Undefined, V::Undefined));
-                    if matches!(kind, oxc_ast::ast::ObjectMethodKind::Get) {
-                        get = value
-                    } else {
-                        set = value
-                    }
-                    self.define_own(key, name.into(), super::Property::accessor(get, set))?;
-                }
                 Some((
                     Action::Property {
                         computed: false,

@@ -56,6 +56,16 @@ impl Runtime {
                     }
                 }
                 Some((
+                    Action::Class {
+                        declaration: true,
+                        named: true,
+                        ..
+                    },
+                    _,
+                )) if direct => {
+                    names.insert(binding(unit, child(unit, id, 0)?)?, (true, true));
+                }
+                Some((
                     Action::Function {
                         declaration: true, ..
                     },
@@ -208,6 +218,34 @@ impl Runtime {
         Ok(())
     }
 
+    // Class names must be in place before static initializers execute.
+    pub(super) fn initializer_frame(
+        &mut self,
+        f: &Frame,
+        mut expr: u32,
+        pattern: u32,
+    ) -> Js<Frame> {
+        let unit = &f.unit;
+        while let Some(Op::Forward(id)) = unit.blocks()[expr as usize].code.first().map(|i| &i.op) {
+            self.tick()?;
+            expr = *id;
+        }
+        let mut frame = f.frame(expr);
+        if matches!(
+            action(unit, expr),
+            Some((Action::Class { named: false, .. }, _))
+        ) {
+            frame.inferred_name = match unit.blocks()[pattern as usize].code[0].op {
+                Op::Resolve(slot) => Some(unit.names()[slot as usize].spelling.as_str().into()),
+                _ if matches!(action(unit, pattern), Some((Action::Bind(_), _))) => {
+                    Some(binding(unit, pattern)?)
+                }
+                _ => None,
+            };
+        }
+        Ok(frame)
+    }
+
     // NamedEvaluation applies to an anonymous function expression inside
     // parentheses, but not to the result of a sequence or a call.
     pub(super) fn name_initializer(
@@ -242,6 +280,9 @@ impl Runtime {
     }
 
     pub(super) fn closure(&mut self, f: &Frame, id: u32, arrow: bool) -> Js<V> {
+        self.make_closure(f, id, arrow, false)
+    }
+    pub(super) fn make_closure(&mut self, f: &Frame, id: u32, arrow: bool, method: bool) -> Js<V> {
         let named = matches!(
             action(&f.unit, id),
             Some((
@@ -259,7 +300,13 @@ impl Runtime {
             env,
             properties: JsObject::new(
                 Some(self.intrinsic("Function.prototype")?),
-                ObjectKind::Ordinary,
+                if arrow {
+                    ObjectKind::Arrow(f.new_target.clone())
+                } else if method {
+                    ObjectKind::Method
+                } else {
+                    ObjectKind::Ordinary
+                },
             ),
             receiver: arrow.then(|| f.receiver.clone()),
         })?;
@@ -282,7 +329,7 @@ impl Runtime {
             V::text("")
         };
         self.function_metadata(key, length as f64, name)?;
-        if !arrow {
+        if !arrow && !method {
             let prototype = self.plain()?;
             self.define_own(
                 key,
@@ -345,6 +392,13 @@ impl Runtime {
         optional: bool,
     ) -> Js<Move> {
         match f.phase {
+            0 if classes::is_super(f)? => {
+                let class = self.class_slot(f.env, classes::CONSTRUCTOR)?.key()?;
+                let parent = self.prototype(class)?.map_or(V::Null, V::Object);
+                f.stack.push(V::Undefined);
+                f.stack.push(parent);
+                f.index = 1;
+            }
             0 => return f.eval(0, 1),
             1 => {
                 let r = f.take()?;
@@ -388,7 +442,15 @@ impl Runtime {
             }
             return f.eval(f.index, 2);
         }
+        if classes::is_super(f)? {
+            let value = self.super_call(f, &f.stack[2..])?;
+            return f.result(value);
+        }
         let receiver = match f.stack[0] {
+            V::Ref {
+                super_this: Some(ref v),
+                ..
+            } => (**v).clone(),
             V::Ref {
                 owner: Some(k),
                 member: true,
@@ -401,6 +463,7 @@ impl Runtime {
         let args = &f.stack[2..];
         if let V::Object(key) = callee
             && matches!(self.heap.get(key), Some(Cell::Function { .. }))
+            && !matches!(&self.object(key)?.kind,ObjectKind::Class(c) if c.default)
         {
             let (frame, expr) =
                 self.function_frame(key, receiver, args, construct.then_some(key))?;
@@ -428,7 +491,13 @@ impl Runtime {
             Ok(_) => V::Undefined,
         };
         if construct && !matches!(value, V::Object(_)) {
-            Ok(receiver.clone())
+            if matches!(receiver, V::Ref { .. }) && value != V::Undefined {
+                return Err(Fault::Native(
+                    NativeError::Type,
+                    "Derived constructor returned a primitive",
+                ));
+            }
+            self.read(receiver.clone())
         } else {
             Ok(value)
         }
@@ -521,6 +590,14 @@ impl Runtime {
                 kind: ObjectKind::Builtin(id),
                 ..
             })) => self.builtin(id, receiver, args, new_target),
+            Some(Cell::Function {
+                properties:
+                    JsObject {
+                        kind: ObjectKind::Class(c),
+                        ..
+                    },
+                ..
+            }) if c.default => self.default_constructor(key, c.clone(), args, new_target),
             Some(Cell::Function { .. }) => {
                 let (frame, expr) = self.function_frame(key, receiver, args, new_target)?;
                 let this = frame.receiver.clone();
@@ -575,11 +652,30 @@ impl Runtime {
         let params = child(&unit, id, arity - 2)?;
         let body = child(&unit, id, arity - 1)?;
         let strict = unit.metadata().scopes[unit.blocks()[body as usize].scope].strict;
-        let this = if let Some(new) = new_target {
-            if receiver.is_some() {
+        let class = match &self.object(key)?.kind {
+            ObjectKind::Class(c) => Some(c.clone()),
+            _ => None,
+        };
+        if class.is_some() && new_target.is_none() {
+            return Err(classes::needs_new());
+        }
+        let env = self.extend(parent)?;
+        self.temporary.push(env);
+        let this = if class.as_ref().is_some_and(|c| c.derived) {
+            self.define(
+                env,
+                classes::CONSTRUCTOR.into(),
+                V::Object(key),
+                false,
+                false,
+            )?;
+            self.define(env, classes::THIS.into(), V::Uninitialized, true, false)?;
+            self.resolve(env, classes::THIS, true)?
+        } else if let Some(new) = new_target {
+            if !self.constructor(key) {
                 return Err(Fault::Native(
                     NativeError::Type,
-                    "Arrow is not a constructor",
+                    "Function is not a constructor",
                 ));
             }
             let proto = match self.get(new, "prototype")? {
@@ -596,11 +692,14 @@ impl Runtime {
         } else {
             this_arg
         };
-        let env = self.extend(parent)?;
         // A pattern getter may call back into a script and trigger GC before
         // this frame has entered the VM.
-        self.temporary.push(env);
         this.trace(&mut |k| self.temporary.push(k));
+        if let Some(c) = class
+            && !c.derived
+        {
+            self.initialize_fields(key, &c, this.key()?)?;
+        }
         let Some((Action::Parameters, count)) = action(&unit, params) else {
             return Err(Fault::Internal);
         };
@@ -654,6 +753,8 @@ impl Runtime {
         let mut frame = Frame::new(unit.clone(), body, env, env, this);
         if let Some(new) = new_target {
             frame.new_target = V::Object(new)
+        } else if let ObjectKind::Arrow(target) = &self.object(key)?.kind {
+            frame.new_target = target.clone()
         }
         for i in 0..count {
             let param = child(&unit, params, i)?;

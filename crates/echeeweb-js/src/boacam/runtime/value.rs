@@ -15,6 +15,7 @@ pub(super) enum Value {
     Symbol(Key),
     Ref {
         owner: Option<Key>,
+        super_this: Option<Rc<V>>,
         symbol: Option<Key>,
         member: bool,
         primitive: bool,
@@ -65,6 +66,13 @@ impl Fault {
 }
 impl Trace for V {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        if let Self::Ref {
+            super_this: Some(v),
+            ..
+        } = self
+        {
+            v.trace(visit)
+        }
         if let Self::Ref {
             symbol: Some(k), ..
         } = self

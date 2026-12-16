@@ -283,6 +283,9 @@ const METHODS: &[(&str, usize)] = &[
     ("Boolean.prototype.toString", 0),
     ("Number.prototype.valueOf", 0),
     ("Number.prototype.toString", 1),
+    ("Number.prototype.toFixed", 1),
+    ("Number.prototype.toPrecision", 1),
+    ("Number.prototype.toExponential", 1),
     ("Number.isNaN", 1),
     ("Number.isFinite", 1),
     ("Number.isInteger", 1),
@@ -805,19 +808,25 @@ impl Runtime {
             target.insert(field, Property::hidden(V::Object(method)));
         }
 
-        let constructor = self.intrinsic("RegExp")?;
         let species = self.symbols.well_known("species")?;
-        let getter = self.install_function("RegExp.species", "get [Symbol.species]", 0)?;
-        let target = self.object_mut(constructor)?;
-        let field: Rc<str> = species.symbol_name().into();
-        target.symbols.insert(field.clone(), species);
-        target.insert(
-            field,
-            Property {
-                enumerable: false,
-                ..Property::accessor(V::Object(getter), V::Undefined)
-            },
-        );
+        for (class, id) in [
+            ("RegExp", "RegExp.species"),
+            ("ArrayBuffer", "ArrayBuffer.species"),
+            ("SharedArrayBuffer", "SharedArrayBuffer.species"),
+        ] {
+            let getter = self.install_function(id, "get [Symbol.species]", 0)?;
+            let ctor = self.intrinsic(class)?;
+            let target = self.object_mut(ctor)?;
+            let field: Rc<str> = species.symbol_name().into();
+            target.symbols.insert(field.clone(), species);
+            target.insert(
+                field,
+                Property {
+                    enumerable: false,
+                    ..Property::accessor(V::Object(getter), V::Undefined)
+                },
+            );
+        }
         for (name, id, arity) in [
             ("match", "RegExp.prototype.match", 1),
             ("matchAll", "RegExp.prototype.matchAll", 1),
@@ -833,7 +842,30 @@ impl Runtime {
             target.symbols.insert(field.clone(), symbol);
             target.insert(field, Property::hidden(V::Object(func)));
         }
-        self.install_function("%ThrowTypeError%", "", 0)?;
+        let throw = V::Object(self.install_function("%ThrowTypeError%", "", 0)?);
+        let functions = self.intrinsic("Function.prototype")?;
+        for name in ["caller", "arguments"] {
+            self.object_mut(functions)?.insert(
+                name.into(),
+                Property {
+                    enumerable: false,
+                    ..Property::accessor(throw.clone(), throw.clone())
+                },
+            );
+        }
+        let tag = self.symbols.well_known("toStringTag")?;
+        let getter = self.install_function("TypedArray.tag", "get [Symbol.toStringTag]", 0)?;
+        let proto = self.intrinsic("TypedArray.prototype")?;
+        let target = self.object_mut(proto)?;
+        let field: Rc<str> = tag.symbol_name().into();
+        target.symbols.insert(field.clone(), tag);
+        target.insert(
+            field,
+            Property {
+                enumerable: false,
+                ..Property::accessor(V::Object(getter), V::Undefined)
+            },
+        );
         self.install_function("Segments.prototype.iterator", "[Symbol.iterator]", 0)?;
         self.install_function("String.prototype.iterator", "[Symbol.iterator]", 0)?;
         let iter = self.symbols.well_known("iterator")?;
@@ -988,14 +1020,14 @@ impl Runtime {
             id.split_once(".prototype."),
             Some(("Array" | "TypedArray", "keys" | "values" | "entries"))
         ) {
-            return self.collection_builtin(id, this, args, construct);
+            return self.collection_builtin(id, this, args, new_target);
         }
         if matches!(
             id.split('.').next(),
             Some("TypedArray" | "ArrayBuffer" | "DataView" | "SharedArrayBuffer")
         ) || views::element(id).is_some()
         {
-            return self.buffer_builtin(id, this, args, construct);
+            return self.buffer_builtin(id, this, args, new_target);
         }
         if id.starts_with("Array.prototype.") || id == "Array.from" {
             return self.array_builtin(id, this, args);
@@ -1022,14 +1054,29 @@ impl Runtime {
         match id {
             "Function" => self.dynamic_function(args, new_target),
             "Function.prototype" => Ok(V::Undefined),
+            "Object" if new_target.is_some() && new_target != Some(self.intrinsic("Object")?) => {
+                let proto =
+                    self.constructor_prototype(new_target.ok_or(Fault::Internal)?, "Object")?;
+                Ok(V::Object(self.ordinary(Some(proto))?))
+            }
             "Object" if first.nullish() => Ok(V::Object(self.plain()?)),
             "Object" => Ok(V::Object(self.box_value(first)?)),
-            "Array" if matches!(args, [V::Number(_)]) => {
-                let k = self.array()?;
-                self.set(k, "length".into(), first)?;
+            "Array" => {
+                let proto = self.constructor_prototype(
+                    new_target.unwrap_or(self.intrinsic("Array")?),
+                    "Array",
+                )?;
+                let k = self.alloc(Cell::Object(JsObject::new(Some(proto), ObjectKind::Array)))?;
+                if matches!(args, [V::Number(_)]) {
+                    self.set(k, "length".into(), first)?;
+                } else {
+                    for (i, v) in args.iter().enumerate() {
+                        self.property(k, i.to_string().into(), v.clone())?;
+                    }
+                }
                 Ok(V::Object(k))
             }
-            "Array" | "Array.of" => self.array_of(args.iter().cloned()),
+            "Array.of" => self.array_of(args.iter().cloned()),
             "Array.isArray" => Ok(V::Bool(self.is_array(&first)?)),
             "Function.prototype.bind" => self.bind_function(this, args),
             "Function.prototype.call" => {

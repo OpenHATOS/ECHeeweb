@@ -4,6 +4,7 @@ mod arrays;
 mod bigint;
 mod buffer;
 mod builtin;
+mod classes;
 mod collections;
 mod control;
 mod errors;

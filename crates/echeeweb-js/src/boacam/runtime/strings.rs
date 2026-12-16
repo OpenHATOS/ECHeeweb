@@ -1,6 +1,7 @@
 //! String indices and search offsets count UTF-16 code units. Only code point
 //! operations combine surrogate pairs. Lone code units survive ordinary copies.
 use super::*;
+mod decimal;
 use builtin::arg;
 use icu_locale_core::LanguageIdentifier;
 
@@ -125,6 +126,9 @@ impl Runtime {
                 _ => return Err(Fault::Internal),
             }));
         };
+        if matches!(method, "toFixed" | "toPrecision" | "toExponential") {
+            return self.number_digits(this, method, arg(args, 0));
+        }
         if matches!(method, "valueOf" | "toString") {
             let value = match this {
                 V::Object(k) => self.receiver(k, true).map_err(|_| incompatible())?,

@@ -7,6 +7,9 @@ pub(super) enum Kind {
     // A mapped index has one source of truth: the parameter slot. Its
     // property stores only the attributes until the mapping is removed.
     Arguments(HashMap<u32, (Key, Rc<str>)>),
+    Class(Rc<classes::Class>),
+    Method,
+    Arrow(V),
     Error,
     DisposableStack(Option<disposable::Resources>),
     Date(f64),
@@ -246,6 +249,12 @@ impl Runtime {
     }
     pub(super) fn ordinary(&mut self, proto: Option<Key>) -> Js<Key> {
         self.alloc(Cell::Object(Object::new(proto, Kind::Ordinary)))
+    }
+    pub(super) fn constructor_prototype(&mut self, new: Key, class: &str) -> Js<Key> {
+        match self.get(new, "prototype")? {
+            V::Object(k) => Ok(k),
+            _ => self.intrinsic(&format!("{class}.prototype")),
+        }
     }
     pub(super) fn plain(&mut self) -> Js<Key> {
         self.ordinary(Some(self.intrinsic("Object.prototype")?))

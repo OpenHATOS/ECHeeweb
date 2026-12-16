@@ -136,6 +136,8 @@ impl Trace for Kind {
                     v.trace(visit)
                 }
             }
+            Kind::Class(c) => c.trace(visit),
+            Kind::Arrow(v) => v.trace(visit),
             Kind::Helper(state) => state.trace(visit),
             Kind::WrappedIterator(iter, next) => {
                 iter.trace(visit);
@@ -250,19 +252,28 @@ impl Runtime {
         let proto = self.intrinsic(&format!("{class}.prototype"))?;
         self.alloc(Cell::Object(JsObject::new(Some(proto), kind)))
     }
-    fn collection_new(&mut self, class: &'static str, first: V) -> Js<V> {
+    fn collection_instance(&mut self, class: &str, new: Key, kind: Kind) -> Js<Key> {
+        let proto = self.constructor_prototype(new, class)?;
+        self.alloc(Cell::Object(JsObject::new(Some(proto), kind)))
+    }
+    fn collection_new(&mut self, class: &'static str, first: V, new: Key) -> Js<V> {
         match class {
             "WeakRef" => {
                 let key = self.weak_key(&first).ok_or_else(bad_key)?;
                 self.kept.insert(key);
-                Ok(V::Object(self.instance(class, Kind::WeakRef(Some(key)))?))
+                Ok(V::Object(self.collection_instance(
+                    class,
+                    new,
+                    Kind::WeakRef(Some(key)),
+                )?))
             }
             "FinalizationRegistry" => {
                 if !self.callable(&first) {
                     return Err(invalid());
                 }
-                let k = self.instance(
+                let k = self.collection_instance(
                     class,
+                    new,
                     Kind::Registry(Registry {
                         callback: first,
                         records: Vec::new(),
@@ -274,7 +285,7 @@ impl Runtime {
             _ => {
                 let table = Table::new(class);
                 let map = table.map;
-                let k = self.instance(class, Kind::Collection(table))?;
+                let k = self.collection_instance(class, new, Kind::Collection(table))?;
                 if !first.nullish() {
                     let adder = self.get(k, if map { "set" } else { "add" })?;
                     if !self.callable(&adder) {
@@ -292,10 +303,7 @@ impl Runtime {
                             }
                         })();
                         if let Err(e) = result {
-                            if !e.fatal() {
-                                let _ = self.close_iterator(&iterator);
-                            }
-                            return Err(e);
+                            return Err(self.close_throw(&iterator, e));
                         }
                     }
                 }
@@ -309,14 +317,13 @@ impl Runtime {
         id: &'static str,
         this: V,
         args: &[V],
-        construct: bool,
+        new_target: Option<Key>,
     ) -> Js<V> {
         let first = arg(args, 0);
         let Some((class, method)) = id.split_once(".prototype.") else {
-            if !construct {
-                return Err(Fault::Native(NativeError::Type, "Constructor requires new"));
-            }
-            return self.collection_new(id, first);
+            let new =
+                new_target.ok_or(Fault::Native(NativeError::Type, "Constructor requires new"))?;
+            return self.collection_new(id, first, new);
         };
         let k = if class == "Array" {
             self.box_value(this.clone())?

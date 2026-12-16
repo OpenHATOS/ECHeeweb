@@ -122,7 +122,8 @@ impl Runtime {
                         if v == V::Undefined
                             && let Some(expr) = default
                         {
-                            v = self.pattern_expression(frame.frame(expr), true)?;
+                            let init = self.initializer_frame(frame, expr, id)?;
+                            v = self.pattern_expression(init, true)?;
                             if matches!(action(unit, id), Some((Action::Bind(_), _)))
                                 || matches!(unit.blocks()[id as usize].code[0].op, Op::Resolve(_))
                             {

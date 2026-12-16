@@ -41,6 +41,7 @@ pub(super) struct Frame {
     pub id: u32,
     pub env: Key,
     pub var_env: Key,
+    pub inferred_name: Option<Rc<str>>,
     pub parameter_env: Option<Key>,
     pub receiver: V,
     pub new_target: V,
@@ -87,6 +88,7 @@ impl Frame {
             id,
             env,
             var_env,
+            inferred_name: None,
             parameter_env: None,
             receiver,
             new_target: V::Undefined,
@@ -121,6 +123,7 @@ impl Frame {
             Function {
                 declaration: false, ..
             }
+            | Class { .. }
             | Arrow { .. }
             | Object
             | Array
@@ -311,7 +314,7 @@ impl Runtime {
             Op::Apply { operation, argc } => {
                 let value = match operation {
                     Operation::Deferred(a) => return self.deferred(f, a, *argc as usize),
-                    Operation::This => f.receiver.clone(),
+                    Operation::This => self.read(f.receiver.clone())?,
                     Operation::FunctionReturn => return Err(Fault::Return(self.read(f.pop()?)?)),
                     Operation::ReferenceError => {
                         return Err(Fault::Native(
@@ -445,6 +448,7 @@ impl Runtime {
         }
         Ok(V::Ref {
             owner,
+            super_this: None,
             member,
             primitive: false,
             symbol: None,
@@ -455,6 +459,7 @@ impl Runtime {
     pub(super) fn read(&mut self, value: V) -> Js<V> {
         let V::Ref {
             owner,
+            super_this,
             name,
             primitive,
             ..
@@ -475,13 +480,21 @@ impl Runtime {
                 }
                 Ok(v.clone())
             }
-            Some(_) => self.get_with_receiver(key, &name, self.receiver(key, primitive)?),
+            Some(_) => self.get_with_receiver(
+                key,
+                &name,
+                match super_this {
+                    Some(v) => (*v).clone(),
+                    None => self.receiver(key, primitive)?,
+                },
+            ),
             _ => Err(Fault::Internal),
         }
     }
     pub(super) fn write(&mut self, reference: &V, value: V) -> Js<()> {
         let V::Ref {
             owner,
+            super_this,
             name,
             strict,
             primitive,
@@ -520,7 +533,10 @@ impl Runtime {
                     key,
                     name.clone(),
                     value,
-                    self.receiver(key, *primitive)?,
+                    match super_this {
+                        Some(v) => (**v).clone(),
+                        None => self.receiver(key, *primitive)?,
+                    },
                 )? && *strict
                 {
                     return Err(Fault::Native(NativeError::Type, "Cannot set property"));

@@ -298,8 +298,21 @@ impl Runtime {
             .ok_or(Fault::Internal)?;
         Ok(true)
     }
-    fn construct_view(&mut self, id: &str, args: &[V]) -> Js<V> {
+    fn construct_view(&mut self, id: &str, args: &[V], new: Key) -> Js<V> {
         let first = arg(args, 0);
+        let object_input = matches!(first, V::Object(_));
+        let length = if object_input {
+            0
+        } else if id == "DataView" {
+            return Err(incompatible());
+        } else {
+            index(&first)?
+        };
+        let proto = if id == "DataView" {
+            None
+        } else {
+            Some(self.constructor_prototype(new, id)?)
+        };
         if let V::Object(k) = first
             && matches!(
                 self.heap.get(k),
@@ -315,7 +328,23 @@ impl Runtime {
                 .filter(|v| **v != V::Undefined)
                 .map(index)
                 .transpose()?;
-            return self.attach(id, k, start, count).map(V::Object);
+            let proto = match proto {
+                Some(p) => p,
+                None => {
+                    let store = self.storage(k)?;
+                    if store.detached {
+                        return Err(incompatible());
+                    }
+                    let available = store.bytes.len().checked_sub(start).ok_or_else(range)?;
+                    if count.is_some_and(|n| n > available) {
+                        return Err(range());
+                    }
+                    self.constructor_prototype(new, id)?
+                }
+            };
+            let view = self.attach(id, k, start, count)?;
+            self.object_mut(view)?.proto = Some(proto);
+            return Ok(V::Object(view));
         }
         let e = element(id).ok_or_else(incompatible)?;
         let values = if let V::Object(key) = first {
@@ -349,11 +378,12 @@ impl Runtime {
         };
         let len = match &values {
             Some(items) => items.len(),
-            None => index(&first)?,
+            None => length,
         };
         let bytes = len.checked_mul(e.width()).ok_or_else(range)?;
         let buffer = self.allocate_buffer(bytes, None, false)?;
         let key = self.attach(id, buffer, 0, Some(len))?;
+        self.object_mut(key)?.proto = proto;
         if let Some(items) = values {
             let v = self.view(key)?;
             for (i, item) in items.iter().enumerate() {
@@ -398,19 +428,30 @@ impl Runtime {
         id: &str,
         this: V,
         args: &[V],
-        construct: bool,
+        new_target: Option<Key>,
     ) -> Js<V> {
         let first = arg(args, 0);
         let second = arg(args, 1);
+        if matches!(id, "ArrayBuffer.species" | "SharedArrayBuffer.species") {
+            return Ok(this);
+        }
+        if id == "TypedArray.tag" {
+            if let V::Object(k) = this
+                && let Kind::View(view) = self.object(k)?.kind
+                && let Some(e) = view.element
+            {
+                return Ok(V::text(&format!("{e:?}Array")));
+            }
+            return Ok(V::Undefined);
+        }
         if id == "ArrayBuffer.isView" {
             return Ok(V::Bool(
                 matches!(first,V::Object(k) if self.object(k).is_ok_and(|o|matches!(o.kind,Kind::View(_)))),
             ));
         }
         let Some((class, method)) = id.split_once(".prototype.") else {
-            if !construct {
-                return Err(Fault::Native(NativeError::Type, "Constructor requires new"));
-            }
+            let new =
+                new_target.ok_or(Fault::Native(NativeError::Type, "Constructor requires new"))?;
             if matches!(id, "ArrayBuffer" | "SharedArrayBuffer") {
                 let initial = index(&first)?;
                 let maximum = if let V::Object(options) = second {
@@ -423,13 +464,12 @@ impl Runtime {
                 } else {
                     None
                 };
-                return Ok(V::Object(self.allocate_buffer(
-                    initial,
-                    maximum,
-                    id == "SharedArrayBuffer",
-                )?));
+                let proto = self.constructor_prototype(new, id)?;
+                let k = self.allocate_buffer(initial, maximum, id == "SharedArrayBuffer")?;
+                self.object_mut(k)?.proto = Some(proto);
+                return Ok(V::Object(k));
             }
-            return self.construct_view(id, args);
+            return self.construct_view(id, args, new);
         };
         let key = this.key()?;
         if is_getter(method) {
@@ -541,16 +581,47 @@ impl Runtime {
                 Ok(V::Undefined)
             }
             "slice" => {
-                let start = relative(&first, old)?;
+                let start = relative(&self.primitive(first, "number")?, old)?;
                 let end = if second == V::Undefined {
                     old
                 } else {
-                    relative(&second, old)?
+                    relative(&self.primitive(second, "number")?, old)?
                 };
                 let len = end.saturating_sub(start);
-                let out = self.allocate_buffer(len, None, shared)?;
-                let copy = self.storage(key)?.bytes[start..start + len].to_vec();
-                self.storage_mut(out)?.bytes.copy_from_slice(&copy);
+                let ctor = self.get(key, "constructor")?;
+                let species = if ctor == V::Undefined {
+                    V::Undefined
+                } else {
+                    self.get(
+                        ctor.key()?,
+                        &self.symbols.well_known("species")?.symbol_name(),
+                    )?
+                };
+                let out = if species.nullish() {
+                    self.allocate_buffer(len, None, shared)?
+                } else {
+                    if !self.constructor(species.key()?) {
+                        return Err(incompatible());
+                    }
+                    self.invoke(species, V::Undefined, &[V::Number(len as f64)], true)?
+                        .key()?
+                };
+                // Species construction can detach or shrink the source.
+                // Copy only the bytes still available, preserving any extra
+                // bytes initialized by the constructor in a larger result.
+                let dest = self.storage(out)?;
+                if out == key || dest.detached || dest.shared != shared || dest.bytes.len() < len {
+                    return Err(incompatible());
+                }
+                let source = self.storage(key)?;
+                if source.detached {
+                    return Err(incompatible());
+                }
+                let count = len.min(source.bytes.len().saturating_sub(start));
+                if count != 0 {
+                    let copy = source.bytes[start..start + count].to_vec();
+                    self.storage_mut(out)?.bytes[..count].copy_from_slice(&copy);
+                }
                 Ok(V::Object(out))
             }
             "transfer" | "transferToFixedLength" => {

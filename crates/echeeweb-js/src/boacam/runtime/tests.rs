@@ -2925,3 +2925,91 @@ fn lazy_iterator_state_and_close_order() {
         }
     }
 }
+#[test]
+fn class_construction_and_method_receivers() {
+    for stress in [false, true] {
+        for source in [
+            "class C extends Object {} let c=new C({x:1});c instanceof C&&c.x===undefined",
+            "class C extends Array {} let c=new C(3,4);c instanceof C&&Array.isArray(c)&&c.join()==='3,4'",
+            "class C extends Map{set(k,v){return super.set(k,v+1)}}let c=new C([['a',1]]);c instanceof C&&c.get('a')===2",
+            "let o={__proto__:{x:2},m(){return super.x}};o.m()===2&&o.m.name==='m'&&!('prototype' in o.m)",
+            "class C {} let c=new C(); c instanceof C&&C.name==='C'&&C.length===0&&C.prototype.constructor===C",
+            "let C=class{static label=this.name};let D=class{static name(){return 1}};C.label==='C'&&D.name()===1",
+            "let C=class {};C.name==='C'&&new C() instanceof C",
+            "let C=class A { me(){return A} };let D=C;C=0;new D().me()===D&&typeof A==='undefined'",
+            "let ok=false;try{class C extends C{}}catch(e){ok=e instanceof ReferenceError}ok",
+            "class C{constructor(a,b=2){this.v=a+b}}let x=new C(4);C.length===1&&x.v===6",
+            "class A{constructor(x){this.x=x;this.n=new.target}}class B extends A{}let b=new B(7);b.n===B&&b.x===7&&b instanceof B&&b instanceof A",
+            "class A{constructor(x){this.x=x}}class B extends A{constructor(x){let f=()=>this;super(x);this.same=f()===this}}let b=new B(7);b.x===7&&b.same",
+            "class C extends Iterator{constructor(){super();this.n=1}next(){return {value:this.n++,done:this.n>4}}}new C().map(x=>x*2).join()==='2,4,6'",
+            "class C extends Error{} let e=new C('oops');e instanceof Error&&e instanceof C&&e.message==='oops'",
+            "class A{get x(){return this.y}set x(v){this.y=v}m(){return this.y*2}}class B extends A{test(){super.x=4;return super.x+super.m()}}new B().test()===12",
+            "class A { static f(){return this.n} } class B extends A{static n=3;static g(){return super.f()}}B.g()===3",
+            "class A {x=1;constructor(v=this.x){this.y=v}}class B extends A{z=this.y+1;constructor(){super();this.w=this.z}}let b=new B();b.w===2",
+            "let a=[];class A{static x=A.f();static {let y=3;this.z=y}static f(){return 2}[a.push(1)]=a.push(2)}a.join()==='1'&&new A()[1]===2&&A.x===2&&A.z===3",
+            "let k=Symbol('x');class A{[k](){return 1}}new A()[k]()===1&&A.prototype[k].name==='[x]'&&!Object.getOwnPropertyDescriptor(A.prototype,k).enumerable",
+            "class A{m(){}}let f=A.prototype.m;try{new f()}catch(e){e instanceof TypeError&&!('prototype' in f)}",
+            "class A{}try{A()}catch(e){e instanceof TypeError}",
+            "class A extends Object{constructor(){this.x=1;super()}}try{new A()}catch(e){e instanceof ReferenceError}",
+            "class A extends Object{constructor(){super();super()}}try{new A()}catch(e){e instanceof ReferenceError}",
+            "class A extends Object{constructor(){return 2}}try{new A()}catch(e){e instanceof TypeError}",
+            "class A extends Object{constructor(){}}try{new A()}catch(e){e instanceof ReferenceError}",
+            "class A extends null{constructor(){return {a:1}}}new A().a===1&&Object.getPrototypeOf(A.prototype)===null",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn number_digit_rounding_and_receivers() {
+    for stress in [false, true] {
+        for source in [
+            "(2.5).toFixed(0)==='3'&&(-2.5).toFixed()==='-3'&&(2.55).toFixed(1)==='2.5'",
+            "(9.99).toFixed(1)==='10.0'&&(9.99).toPrecision(2)==='10'&&(9.99).toExponential(1)==='1.0e+1'",
+            "(0.000001).toPrecision(2)==='0.0000010'&&(0.0000001).toPrecision(2)==='1.0e-7'",
+            "(5e-324).toExponential()==='5e-324'&&(5e-324).toPrecision(4)==='4.941e-324'",
+            "(1e21).toFixed(2)==='1e+21'&&(-0).toFixed(2)==='0.00'&&(-0.01).toFixed(1)==='-0.0'",
+            "class N extends Number{}let n=new N(42);n.toPrecision(4)==='42.00'&&n.toExponential()==='4.2e+1'",
+            "let n=0;try{Number.prototype.toFixed.call({}, {valueOf(){n++}})}catch(e){n===0&&e instanceof TypeError}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn buffer_species_can_change_the_source() {
+    for stress in [false, true] {
+        for source in [
+            "class A extends ArrayBuffer{}let b=new A(4),c=b.slice(1,3);c instanceof A&&c.byteLength===2",
+            "let b=new ArrayBuffer(4,{maxByteLength:4});new Uint8Array(b).fill(5);b.constructor={[Symbol.species]:function(n){b.resize(2);let c=new ArrayBuffer(n+1);new Uint8Array(c).fill(9);return c}};let a=new Uint8Array(b.slice(1));a.length===4&&a[0]===5&&a[1]===9&&a[3]===9",
+            "let b=new ArrayBuffer(4);b.constructor={[Symbol.species]:function(n){b.transfer();return new ArrayBuffer(n)}};try{b.slice(0)}catch(e){e instanceof TypeError&&b.detached}",
+            "let b=new ArrayBuffer(4,{maxByteLength:4});let c=b.slice({valueOf(){b.resize(0);return 2}});c.byteLength===2&&new Uint8Array(c)[0]===0",
+            "let b=new SharedArrayBuffer(4);b.constructor={[Symbol.species]:ArrayBuffer};try{b.slice(0)}catch(e){e instanceof TypeError}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
