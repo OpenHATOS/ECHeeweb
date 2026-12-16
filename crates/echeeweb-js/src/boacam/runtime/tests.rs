@@ -1513,6 +1513,24 @@ fn spread_and_rest_iteration() {
 }
 
 #[test]
+fn regexp_escape_preserves_utf16() {
+    for stress in [false, true] {
+        for script in [
+            r"RegExp.escape('a. /-\n\u2028\ud800😀')==='\\x61\\.\\x20\\/\\x2d\\n\\u2028\\ud800😀'",
+            r"let text='9^.$[]{}()/|?*+\\';new RegExp('^'+RegExp.escape(text)+'$', 'u').test(text)",
+            r"let touched=false;try{RegExp.escape({toString(){touched=true}})}catch(e){e instanceof TypeError&&!touched}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm.evaluate_script(script).unwrap(),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}
+
+#[test]
 fn regexp_construction() {
     // Boa differs from V8 on the source of a literal with an escaped slash.
     for stress in [false, true] {
@@ -3196,5 +3214,63 @@ fn generator_resume_and_delegation() {
             realm.evaluate_script("i.next().value.x").unwrap(),
             Number(5.)
         );
+    }
+}
+
+#[test]
+fn exact_sum_rounds_after_cancellation() {
+    for stress in [false, true] {
+        for script in [
+            "let m=Number.MAX_VALUE;Math.sumPrecise([m,m,-m,-m,Number.MIN_VALUE])===Number.MIN_VALUE",
+            "Math.sumPrecise([1,2**-53])===1&&Math.sumPrecise([1,2**-53,Number.MIN_VALUE])===1+Number.EPSILON",
+            "Object.is(Math.sumPrecise([]),-0)&&Object.is(Math.sumPrecise([-0,-0]),-0)&&Object.is(Math.sumPrecise([1,-1]),0)",
+            "let done=false;function* g(){try{yield NaN;yield '1'}finally{done=true}}try{Math.sumPrecise(g())}catch(e){e instanceof TypeError&&done}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm.evaluate_script(script).unwrap(),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}
+
+#[test]
+fn numeric_prefix_parsers() {
+    for stress in [false, true] {
+        for script in [
+            "Number.parseInt===parseInt&&Number.parseFloat===parseFloat&&!Object.hasOwn(BigInt,'parseInt')",
+            r"Object.is(parseInt('-0x0'),-0)&&parseInt('\ufeff+0xF!')===15&&parseInt('0x10',10)===0",
+            "let s='';let n=parseInt({toString(){s+='a';return '10'}},{valueOf(){s+='b';return 4294967298}});n===2&&s==='ab'",
+            r"parseFloat('.5e+')===0.5&&parseFloat('1e-1\ud800')===0.1&&parseFloat('-Infinity!')===-Infinity&&isNaN(parseFloat('inf'))",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm.evaluate_script(script).unwrap(),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}
+
+#[test]
+fn uri_utf8_and_reserved_characters() {
+    for stress in [false, true] {
+        for script in [
+            "encodeURI('a b/#?😀')==='a%20b/#?%F0%9F%98%80'&&encodeURIComponent('/#?')==='%2F%23%3F'",
+            "decodeURI('%2f%23%3f%41')==='%2f%23%3fA'&&decodeURIComponent('%2f%23%3f%F0%9F%98%80')==='/#?😀'",
+            r"decodeURI('\ud800')==='\ud800'",
+            r"try{encodeURI('\udfff')}catch(e){e instanceof URIError}",
+            "['%','%1','%x0','%80','%c0%af','%E0%80%80','%ED%A0%80','%F4%90%80%80','%F0%90%80'].every(s=>{try{decodeURI(s)}catch(e){return e instanceof URIError}})",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm.evaluate_script(script).unwrap(),
+                Boolean(true),
+                "{script}"
+            );
+        }
     }
 }

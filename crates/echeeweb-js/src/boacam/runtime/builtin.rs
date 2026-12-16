@@ -179,6 +179,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Math.sin", 1),
     ("Math.sinh", 1),
     ("Math.sqrt", 1),
+    ("Math.sumPrecise", 1),
     ("Math.tan", 1),
     ("Math.tanh", 1),
     ("Math.trunc", 1),
@@ -228,6 +229,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Date.prototype.setUTCSeconds", 2),
     ("Date.prototype.getUTCMilliseconds", 0),
     ("Date.prototype.setUTCMilliseconds", 1),
+    ("RegExp.escape", 1),
     ("RegExp.prototype.exec", 1),
     ("RegExp.prototype.test", 1),
     ("RegExp.prototype.toString", 0),
@@ -677,7 +679,20 @@ impl Runtime {
         }
         let proxy = self.install_function("Proxy", "Proxy", 2)?;
         self.install_global("Proxy", proxy)?;
-        for name in ["isFinite", "isNaN"] {
+        for (name, length) in [("parseInt", 2), ("parseFloat", 1)] {
+            let k = self.install_function(name, name, length)?;
+            self.install_global(name, k)?;
+            self.object_mut(number)?
+                .insert(name.into(), Property::hidden(V::Object(k)));
+        }
+        for name in [
+            "isFinite",
+            "isNaN",
+            "encodeURI",
+            "encodeURIComponent",
+            "decodeURI",
+            "decodeURIComponent",
+        ] {
             let k = self.install_function(name, name, 1)?;
             self.install_global(name, k)?;
         }
@@ -1148,6 +1163,15 @@ impl Runtime {
         }
         if id.starts_with("Array.prototype.") || id == "Array.from" {
             return self.array_builtin(id, this, args);
+        }
+        if matches!(
+            id,
+            "encodeURI" | "encodeURIComponent" | "decodeURI" | "decodeURIComponent"
+        ) {
+            return self.uri_builtin(id, arg(args, 0));
+        }
+        if matches!(id, "parseInt" | "parseFloat") {
+            return self.parse_numeric(id, args);
         }
         if matches!(id, "isFinite" | "isNaN") {
             let n = self.primitive(arg(args, 0), "number")?.number()?;

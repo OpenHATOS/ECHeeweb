@@ -10,6 +10,7 @@ pub(super) enum NativeError {
     Range,
     Syntax,
     Reference,
+    Uri,
 }
 
 impl NativeError {
@@ -19,6 +20,7 @@ impl NativeError {
             Self::Range => "RangeError",
             Self::Syntax => "SyntaxError",
             Self::Reference => "ReferenceError",
+            Self::Uri => "URIError",
         }
     }
 }

@@ -91,6 +91,14 @@ jobs:
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_builtins -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/builtins.tsv"
 
+      - name: Check global and Number parsing functions
+        env:
+          ECHEEWEB_TEST262: ${{ runner.temp }}/test262
+          BOACAM_NUMERIC_REPORT: ${{ runner.temp }}/results/numeric.tsv
+        run: |
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_numeric_parsers -- --ignored --nocapture
+          test -s "$BOACAM_NUMERIC_REPORT"
+
       - name: Check keyed collections and synchronous generators
         env:
           ECHEEWEB_TEST262: ${{ runner.temp }}/test262
@@ -151,6 +159,7 @@ jobs:
             ${{ runner.temp }}/results/frontend.tsv
             ${{ runner.temp }}/results/interpreter.tsv
             ${{ runner.temp }}/results/builtins.tsv
+            ${{ runner.temp }}/results/numeric.tsv
             ${{ runner.temp }}/results/keyed.tsv
             ${{ runner.temp }}/results/generator.tsv
             ${{ runner.temp }}/results/genfn.tsv
@@ -244,5 +253,42 @@ jobs:
         with:
           name: boacam-iterators-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/iterator.tsv
+          if-no-files-found: error
+          retention-days: 30
+
+  uri:
+    name: Boacam URI codecs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned Test262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tc39/test262
+          ref: 3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9
+          path: test262-checkout
+          persist-credentials: false
+
+      - name: Check URI and component encoding and decoding
+        env:
+          ECHEEWEB_TEST262: ${{ github.workspace }}/test262-checkout
+          BOACAM_URI_REPORT: ${{ runner.temp }}/uri.tsv
+        run: |
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_uri -- --ignored --nocapture
+          test -s "$BOACAM_URI_REPORT"
+
+      - name: Keep the URI report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boacam-uri-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/uri.tsv
           if-no-files-found: error
           retention-days: 30

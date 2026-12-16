@@ -1072,6 +1072,16 @@ fn boacam_builtins() -> Result<(), String> {
         "Math/round/S15.8.2.15_A5.js",
         "Math/round/S15.8.2.15_A6.js",
         "Math/round/S15.8.2.15_A7.js",
+        "Math/sumPrecise/length.js",
+        "Math/sumPrecise/name.js",
+        "Math/sumPrecise/not-a-constructor.js",
+        "Math/sumPrecise/prop-desc.js",
+        "Math/sumPrecise/sum-is-NaN.js",
+        "Math/sumPrecise/sum-is-infinite.js",
+        "Math/sumPrecise/sum-is-minus-zero.js",
+        "Math/sumPrecise/sum.js",
+        "Math/sumPrecise/takes-iterable.js",
+        "Math/sumPrecise/throws-on-non-number.js",
         "Object/keys/return-order.js",
         "Proxy/apply/call-result.js",
         "Proxy/construct/call-parameters-new-target.js",
@@ -1101,6 +1111,25 @@ fn boacam_builtins() -> Result<(), String> {
         "Reflect/set/return-abrupt-from-property-key.js",
         "Reflect/set/return-false-if-receiver-is-not-writable.js",
         "RegExp/duplicate-flags.js",
+        "RegExp/escape/escaped-control-characters.js",
+        "RegExp/escape/escaped-lineterminator.js",
+        "RegExp/escape/escaped-otherpunctuators.js",
+        "RegExp/escape/escaped-solidus-character-mixed.js",
+        "RegExp/escape/escaped-solidus-character-simple.js",
+        "RegExp/escape/escaped-surrogates.js",
+        "RegExp/escape/escaped-syntax-characters-mixed.js",
+        "RegExp/escape/escaped-syntax-characters-simple.js",
+        "RegExp/escape/escaped-utf16encodecodepoint.js",
+        "RegExp/escape/escaped-whitespace.js",
+        "RegExp/escape/initial-char-escape.js",
+        "RegExp/escape/is-function.js",
+        "RegExp/escape/length.js",
+        "RegExp/escape/name.js",
+        "RegExp/escape/non-string-inputs.js",
+        "RegExp/escape/not-a-constructor.js",
+        "RegExp/escape/not-escaped-underscore.js",
+        "RegExp/escape/not-escaped.js",
+        "RegExp/escape/prop-desc.js",
         "RegExp/from-regexp-like-get-flags-err.js",
         "RegExp/property-escapes/generated/strings/Basic_Emoji-negative-CharacterClass.js",
         "RegExp/property-escapes/generated/strings/Basic_Emoji-negative-P.js",
@@ -1562,7 +1591,7 @@ fn boacam_builtins() -> Result<(), String> {
         "WeakMap/prototype/get/returns-value-with-symbol-key.js",
         "WeakMap/prototype/set/throw-if-key-cannot-be-held-weakly.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 5256)
+    run_suite("built-ins", cases, "BOACAM_BUILTINS_REPORT", 5372)
 }
 
 #[test]
@@ -2918,6 +2947,59 @@ fn boacam_yield() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_uri() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/encodeURI",
+            "test/built-ins/encodeURIComponent",
+            "test/built-ins/decodeURI",
+            "test/built-ins/decodeURIComponent",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .collect();
+    assert_eq!(cases.len(), 173);
+    run_suite("built-ins", &cases, "BOACAM_URI_REPORT", 692)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_numeric_parsers() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/parseInt",
+            "test/built-ins/parseFloat",
+            "test/built-ins/Number/parseInt",
+            "test/built-ins/Number/parseFloat",
+            "test/built-ins/BigInt/parseInt",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .collect();
+    assert_eq!(cases.len(), 112);
+    run_suite("built-ins", &cases, "BOACAM_NUMERIC_REPORT", 448)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_keyed() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let paths = [
@@ -3132,6 +3214,13 @@ fn boacam_patterns() -> Result<(), String> {
     run_suite("language", &cases, "BOACAM_PATTERN_REPORT", 5828)
 }
 
+fn supplementary_uri_test(path: &str) -> bool {
+    matches!(
+        path,
+        "decodeURI/S15.1.3.1_A2.5_T1.js" | "decodeURIComponent/S15.1.3.2_A2.5_T1.js"
+    )
+}
+
 fn exhaustive_buffer_test(path: &str) -> bool {
     matches!(
         path,
@@ -3171,7 +3260,11 @@ fn run_suite(
     // order even when a later script finishes first.
     let parallel = matches!(
         report_var,
-        "BOACAM_IMMUTABLE_REPORT" | "BOACAM_TYPED_REPORT" | "BOACAM_ITERATOR_REPORT"
+        "BOACAM_IMMUTABLE_REPORT"
+            | "BOACAM_TYPED_REPORT"
+            | "BOACAM_ITERATOR_REPORT"
+            | "BOACAM_NUMERIC_REPORT"
+            | "BOACAM_URI_REPORT"
     );
     let threads = if parallel {
         std::thread::available_parallelism().map_or(1, |n| n.get().min(6))
@@ -3180,7 +3273,11 @@ fn run_suite(
     };
     let mut tasks = Vec::new();
     for path in cases {
-        if exhaustive_buffer_test(path)
+        if matches!(
+            *path,
+            "parseFloat/S15.1.2.3_A6.js" | "parseInt/S15.1.2.2_A8.js"
+        ) || supplementary_uri_test(path)
+            || exhaustive_buffer_test(path)
             || matches!(
                 *path,
                 "Iterator/zip/basic-longest.js" | "Iterator/zipKeyed/basic-longest.js"
@@ -3215,6 +3312,7 @@ fn run_suite(
                         | "testIntl.js"
                         | "testIntlNumberFormat.js"
                         | "dateConstants.js"
+                        | "decimalToHexString.js"
                         | "deepEqual.js"
                         | "wellKnownIntrinsicObjects.js"
                         | "testAtomics.js"
@@ -3341,6 +3439,30 @@ fn run_suite(
                     limits.text_units = 32 * 1024 * 1024;
                     limits.loop_iterations = 200_000;
                     limits.timeout = std::time::Duration::from_secs(300);
+                }
+                if report_var == "BOACAM_URI_REPORT" {
+                    // The largest UTF-8 tests iterate over every scalar in
+                    // the supplementary planes. Each invokes the JS harness.
+                    let large = supplementary_uri_test(path);
+                    limits.instructions = if large { 1_000_000_000 } else { 80_000_000 };
+                    limits.loop_iterations = if large { 8_000_000 } else { 500_000 };
+                    limits.text_units = if large {
+                        512 * 1024 * 1024
+                    } else {
+                        64 * 1024 * 1024
+                    };
+                    limits.entries = if large { 32_000_000 } else { 4_000_000 };
+                    limits.timeout =
+                        std::time::Duration::from_secs(if large { 10800 } else { 1800 });
+                }
+                if report_var == "BOACAM_NUMERIC_REPORT"
+                    && meta.includes.iter().any(|n| n == "decimalToHexString.js")
+                {
+                    // Exhaustive suffix checks iterate over all 65,536 UTF-16 units.
+                    limits.instructions = 32_000_000;
+                    limits.loop_iterations = 100_000;
+                    limits.text_units = 16 * 1024 * 1024;
+                    limits.timeout = std::time::Duration::from_secs(600);
                 }
                 // The zip helper generates every prefix combination of
                 // three four-element inputs for several modes and paddings.

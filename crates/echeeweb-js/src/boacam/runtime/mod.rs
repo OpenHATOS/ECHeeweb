@@ -27,6 +27,7 @@ mod heap;
 mod intl;
 mod iterator;
 mod json;
+mod uri;
 mod value;
 mod views;
 mod vm;

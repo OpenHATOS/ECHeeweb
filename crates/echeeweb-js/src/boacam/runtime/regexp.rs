@@ -225,6 +225,53 @@ impl Runtime {
         };
         self.new_regexp(raw, flags, proto)
     }
+    fn escape_regexp(&mut self, input: V) -> Js<V> {
+        let V::String(units) = input else {
+            return Err(Fault::Native(
+                NativeError::Type,
+                "RegExp.escape requires a string",
+            ));
+        };
+        let mut out = Vec::new();
+        for point in char::decode_utf16(units.iter().copied()) {
+            self.tick()?;
+            let code = match point {
+                Ok(c) if c.len_utf16() == 2 => {
+                    self.append_units(&mut out, c.encode_utf16(&mut [0; 2]))?;
+                    continue;
+                }
+                Ok(c) => c as u16,
+                Err(lone) => lone.unpaired_surrogate(),
+            };
+            let ascii = u8::try_from(code).ok();
+            let slash = u16::from(b'\\');
+            if ascii.is_some_and(|c| br"^$\.*+?()[]{}|/".contains(&c)) {
+                self.append_units(&mut out, &[slash, code])?;
+            } else if (9..=13).contains(&code) {
+                let control = b"tnvfr"[usize::from(code - 9)];
+                self.append_units(&mut out, &[slash, u16::from(control)])?;
+            } else if strings::whitespace(code)
+                || (0xd800..=0xdfff).contains(&code)
+                || ascii.is_some_and(|c| {
+                    (out.is_empty() && c.is_ascii_alphanumeric())
+                        || br#",-=<>#&!%:;@~'`""#.contains(&c)
+                })
+            {
+                // A leading letter or digit can extend a preceding escape.
+                let text = if code <= 255 {
+                    format!("\\x{code:02x}")
+                } else {
+                    format!("\\u{code:04x}")
+                };
+                self.charge_text(text.len())?;
+                out.extend(text.encode_utf16());
+            } else {
+                self.append_units(&mut out, &[code])?;
+            }
+        }
+        Ok(V::String(out.into()))
+    }
+
     pub(super) fn regexp_builtin(
         &mut self,
         id: &str,
@@ -232,6 +279,9 @@ impl Runtime {
         args: &[V],
         new: Option<Key>,
     ) -> Js<V> {
+        if id == "RegExp.escape" {
+            return self.escape_regexp(arg(args, 0));
+        }
         if id == "RegExp.species" {
             return Ok(this);
         }

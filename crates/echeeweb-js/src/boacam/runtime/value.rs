@@ -538,3 +538,91 @@ fn decode(raw: &[u16]) -> Js<Vec<u16>> {
     }
     Ok(out)
 }
+
+// Both parsers accept a prefix. The number grammar is ASCII after the
+// initial whitespace, even when the rest contains a lone surrogate.
+fn numeric_prefix(units: &[u16]) -> String {
+    units
+        .iter()
+        .copied()
+        .skip_while(|&c| strings::whitespace(c))
+        .take_while(|&c| c < 128)
+        .map(|c| char::from(c as u8))
+        .collect()
+}
+
+fn decimal_prefix(s: &str) -> f64 {
+    let negative = s.starts_with('-');
+    let magnitude = s.strip_prefix(['+', '-']).unwrap_or(s);
+    if magnitude.starts_with("Infinity") {
+        return if negative {
+            f64::NEG_INFINITY
+        } else {
+            f64::INFINITY
+        };
+    }
+    let after_integer = magnitude.trim_start_matches(|c: char| c.is_ascii_digit());
+    let mut rest = if let Some(fraction) = after_integer.strip_prefix('.') {
+        fraction.trim_start_matches(|c: char| c.is_ascii_digit())
+    } else {
+        after_integer
+    };
+    if let Some(exponent) = rest.strip_prefix(['e', 'E']) {
+        let digits = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
+        let tail = digits.trim_start_matches(|c: char| c.is_ascii_digit());
+        if tail.len() != digits.len() {
+            rest = tail;
+        }
+    }
+    s[..s.len() - rest.len()].parse().unwrap_or(f64::NAN)
+}
+
+fn integer_prefix(s: &str, radix: i32) -> f64 {
+    if radix != 0 && !(2..=36).contains(&radix) {
+        return f64::NAN;
+    }
+    let mut digits = s.strip_prefix(['+', '-']).unwrap_or(s);
+    let base = if matches!(radix, 0 | 16) && (digits.starts_with("0x") || digits.starts_with("0X"))
+    {
+        digits = &digits[2..];
+        16
+    } else if radix == 0 {
+        10
+    } else {
+        radix as u32
+    };
+    let end = digits
+        .find(|c: char| !c.is_digit(base))
+        .unwrap_or(digits.len());
+    if end == 0 {
+        return f64::NAN;
+    }
+    let significant = digits[..end].trim_start_matches('0');
+    let value = if significant.is_empty() {
+        0.0
+    } else if significant.len() > 1024 {
+        f64::INFINITY
+    } else if base.is_power_of_two() {
+        radix_number(significant, base)
+    } else if base == 10 {
+        significant.parse().unwrap_or(f64::NAN)
+    } else {
+        ibig::UBig::from_str_radix(significant, base).map_or(f64::NAN, |n| n.to_f64())
+    };
+    if s.starts_with('-') { -value } else { value }
+}
+
+impl Runtime {
+    pub(super) fn parse_numeric(&mut self, id: &str, args: &[V]) -> Js<V> {
+        // ToString precedes the radix conversion, which may execute JS.
+        let text = self.units(builtin::arg(args, 0))?;
+        let prefix = numeric_prefix(&text);
+        let n = if id == "parseFloat" {
+            decimal_prefix(&prefix)
+        } else {
+            let radix = int32(self.primitive(builtin::arg(args, 1), "number")?.number()?);
+            integer_prefix(&prefix, radix)
+        };
+        Ok(V::Number(n))
+    }
+}

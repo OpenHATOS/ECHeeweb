@@ -603,15 +603,17 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-The report contains 5,256 checks. The interpreter runs 1,313 scripts with normal and stress collection.
+The report contains 5,372 checks. The interpreter runs 1,342 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts, eight iterator scripts and nine function scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
 The runner accepts `wellKnownIntrinsicObjects.js`, `compareArray.js`, `compareIterator.js`, `deepEqual.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
 The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
-The 5,214 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+The 5,330 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
+All ten scripts for `Math.sumPrecise` run. Boacam adds the finite terms as exact multiples of the smallest positive double. It rounds the sum once.
+The runner checks 19 of the 20 scripts for `RegExp.escape`. One script needs a second realm.
 The regular expression tests include all 114 generated Unicode set scripts and seven positive scripts for properties of strings.
 The compiler checks 21 more scripts for invalid properties of strings in both strictness modes.
 Each of these 42 rows has `phase=parse`. Only a syntax error passes this check. The runner does not execute these scripts.
@@ -630,6 +632,16 @@ The suite includes 242 of the 389 pinned Atomics scripts.
 The immutable buffer suite includes nine more Atomics scripts.
 Other scripts need extra agents, asynchronous jobs, waits that block the agent or a host function to detach a buffer.
 Some scripts use `assert.throws` to check the constructor of the exception.
+
+The `numeric.tsv` report covers 112 scripts in 448 checks.
+Boacam uses the same functions for the global `parseInt` and `parseFloat` names and their `Number` properties.
+One script checks that `BigInt` has no `parseInt` property.
+Two scripts use `decimalToHexString.js` and test every UTF-16 code unit after a number.
+
+The URI job writes `uri.tsv` and keeps it for 30 days.
+It checks all 173 scripts for `encodeURI`, `decodeURI`, `encodeURIComponent` and `decodeURIComponent`.
+It runs 692 checks. Two scripts test each of the 1,048,576 supplementary Unicode code points.
+The test runner gives these two scripts a larger time and instruction budget.
 
 The buffer job saves three reports in a separate artifact for 30 days.
 Each suite runs scripts with normal and stress collection.
@@ -651,11 +663,15 @@ The `String/prototype/repeat/repeat-string-n-times.js` script constructs its exp
 This loop alone allocates 50,005,000 units. The runner gives this case a budget of 67,108,864 units.
 The default budget remains 4,194,304 units.
 
-### Check classes, iterator methods and destructuring with Test262
+### Run the other Boacam Test262 suites
 
 Use a new file for each report.
 
 ```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_uri -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMERIC_REPORT="$PWD/numeric.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_numeric_parsers -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_TYPED_REPORT="$PWD/typed.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_typed -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_IMMUTABLE_REPORT="$PWD/immutable.tsv" \

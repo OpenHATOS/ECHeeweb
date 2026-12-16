@@ -41,6 +41,9 @@ impl Runtime {
         Ok(())
     }
     pub(super) fn math_builtin(&mut self, name: &str, args: &[V]) -> Js<V> {
+        if name == "sumPrecise" {
+            return self.sum_precise(arg(args, 0));
+        }
         if name == "random" {
             // A fresh keyed hash per realm and a strictly increasing input.
             // Use the upper 53 bits. This is not a cryptographic generator.
@@ -124,5 +127,89 @@ impl Runtime {
             _ => return Err(Fault::Internal),
         };
         Ok(V::Number(result))
+    }
+}
+
+// A finite double is an integer multiple of 2^-1074. In those units the
+// largest term has 2098 bits. Even 2^53 terms need at most 2151 bits.
+fn rounded_sum(sum: ibig::IBig) -> Js<f64> {
+    use ibig::ops::UnsignedAbs;
+    let sign = if sum < ibig::IBig::from(0) {
+        1u64 << 63
+    } else {
+        0
+    };
+    let n = sum.unsigned_abs();
+    let shift = n.bit_len().saturating_sub(53);
+    if shift > 2045 {
+        return Ok(f64::from_bits(sign | f64::INFINITY.to_bits()));
+    }
+    let mut top = u64::try_from(&n >> shift).map_err(|_| Fault::Internal)?;
+    // Round once, to nearest with ties to even. Adding the implicit
+    // leading bit also carries a rounded-up significand into the exponent.
+    if shift > 0
+        && n.bit(shift - 1)
+        && (top & 1 != 0 || n.trailing_zeros().is_some_and(|zeros| zeros < shift - 1))
+    {
+        top += 1;
+    }
+    Ok(f64::from_bits(sign | (((shift as u64) << 52) + top)))
+}
+
+impl Runtime {
+    fn sum_precise(&mut self, input: V) -> Js<V> {
+        use ibig::IBig;
+        let iter = self.iterator(input)?;
+        iter.0.trace(&mut |k| self.temporary.push(k));
+        iter.1.trace(&mut |k| self.temporary.push(k));
+        let mut total = IBig::from(0);
+        let mut special = 0.0f64;
+        let mut negative_zero = true;
+        let mut count = 0u64;
+        while let Some(value) = self.advance(&iter)? {
+            self.tick()?;
+            count += 1;
+            let error = if count >= 1 << 53 {
+                Some(Fault::Native(NativeError::Range, "Too many summands"))
+            } else if !matches!(value, V::Number(_)) {
+                Some(Fault::Native(NativeError::Type, "Expected a number"))
+            } else {
+                None
+            };
+            if let Some(error) = error {
+                if let Err(close) = self.close_iterator(&iter)
+                    && close.fatal()
+                {
+                    return Err(close);
+                }
+                return Err(error);
+            }
+            let V::Number(n) = value else {
+                return Err(Fault::Internal);
+            };
+            negative_zero &= n.to_bits() == (-0.0f64).to_bits();
+            if !n.is_finite() {
+                // Continue to check the remaining values even after NaN.
+                special += n;
+            } else if special == 0.0 && n != 0.0 {
+                let bits = n.abs().to_bits();
+                let exp = (bits >> 52) as usize;
+                let fraction = bits & ((1 << 52) - 1);
+                let significand = fraction | (u64::from(exp != 0) << 52);
+                let term = IBig::from(significand) << exp.saturating_sub(1);
+                if n.is_sign_negative() {
+                    total -= term;
+                } else {
+                    total += term;
+                }
+            }
+        }
+        Ok(V::Number(if negative_zero {
+            -0.0
+        } else if special != 0.0 {
+            special
+        } else {
+            rounded_sum(total)?
+        }))
     }
 }
