@@ -251,6 +251,7 @@ pub struct Runtime {
     visible_from: usize,
     temporary: Vec<Key>,
     nested: usize,
+    active_arguments: Vec<Vec<Key>>,
     active_operands: usize,
     joining: Vec<Key>,
     kept: std::collections::HashSet<Key>,
@@ -302,6 +303,7 @@ impl Runtime {
             visible_from: 0,
             temporary: Vec::new(),
             nested: 0,
+            active_arguments: Vec::new(),
             active_operands: 0,
             joining: Vec::new(),
             kept: Default::default(),
@@ -414,6 +416,7 @@ impl Runtime {
         // Inactive contexts are traced through their live objects.
         keys.extend(self.realm_callers.iter().copied());
         keys.extend(self.temporary.iter().copied());
+        keys.extend(self.active_arguments.iter().flatten().copied());
         keys.extend(self.kept.iter().copied());
         keys.extend(self.templates.values().map(|(_, key)| *key));
         self.symbols.roots(&mut keys);

@@ -51,6 +51,7 @@ pub(super) struct Frame {
     pub new_target: V,
     pub pc: usize,
     pub stack: Vec<V>,
+    argument_roots: Option<Vec<Key>>,
     pub incoming: Option<Js<V>>,
     pub phase: usize,
     pub index: usize,
@@ -65,6 +66,14 @@ pub(super) struct Frame {
 }
 impl Trace for Frame {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        self.trace_context(visit);
+        for v in &self.stack {
+            v.trace(visit);
+        }
+    }
+}
+impl Frame {
+    fn trace_context(&self, visit: &mut dyn FnMut(Key)) {
         if let Some(resources) = &self.resources {
             resources.trace(visit);
         }
@@ -85,9 +94,7 @@ impl Trace for Frame {
         self.receiver.trace(visit);
         self.new_target.trace(visit);
         self.last.trace(visit);
-        for v in &self.stack {
-            v.trace(visit);
-        }
+
         for result in [&self.pending, &self.incoming].into_iter().flatten() {
             if let Ok(v)
             | Err(
@@ -114,6 +121,7 @@ impl Frame {
             new_target: V::Undefined,
             pc: 0,
             stack: Vec::new(),
+            argument_roots: None,
             incoming: None,
             phase: 0,
             index: 0,
@@ -239,9 +247,41 @@ impl Runtime {
             let mut f = self.frames.pop().ok_or(Fault::Internal)?;
             operands -= f.stack.len();
             let start = self.temporary.len();
-            f.trace(&mut |key| self.temporary.push(key));
-            self.active_operands = operands + f.stack.len();
+            // Argument evaluation only appends until invocation. Keep the
+            // accumulated roots available to reentrant calls without tracing
+            // every preceding argument on each step. Suspended frames still
+            // trace their real stack when the collector runs.
+            let previous = f.stack.len();
+            let building_args = previous >= 32
+                && matches!(f.phase, 2 | 4)
+                && matches!(
+                    action(&f.unit, f.id),
+                    Some((Action::Call { .. } | Action::Construct | Action::Tag, _))
+                );
+            if building_args {
+                f.trace_context(&mut |k| self.temporary.push(k));
+                self.active_arguments
+                    .push(f.argument_roots.take().unwrap_or_else(|| {
+                        let mut keys = Vec::new();
+                        for v in &f.stack {
+                            v.trace(&mut |k| keys.push(k));
+                        }
+                        keys
+                    }));
+            } else {
+                f.trace(&mut |key| self.temporary.push(key));
+            }
+            self.active_operands = operands + previous;
             let mut result = self.step(&mut f);
+            if building_args {
+                let mut keys = self.active_arguments.pop().ok_or(Fault::Internal)?;
+                if matches!(result, Ok(Move::Enter(_))) && matches!(f.phase, 2 | 4) {
+                    for v in &f.stack[previous..] {
+                        v.trace(&mut |k| keys.push(k));
+                    }
+                    f.argument_roots = Some(keys);
+                }
+            }
             // A declaration registers on the enclosing scope frame. Unwind
             // before delivering either a value or an abrupt completion.
             if matches!(result, Ok(Move::Done(_)) | Err(_))

@@ -4197,3 +4197,23 @@ fn locale_scripts_magnitudes_and_primary_time_zones() {
         );
     }
 }
+
+#[test]
+fn long_argument_lists_survive_suspension_and_collection() {
+    let mut rt = runtime(true);
+    rt.register("gc", |cb| {
+        cb.collect();
+        Response::Primitive(Undefined)
+    })
+    .unwrap();
+    let src = format!(
+        "function* g(){{return Array({{x:4}},{}{{y:8}},yield 1,...[{{z:3}}],gc())}}let i=g();i.next();gc();let a=i.next(7).value;a[0].x+a[65].y+a[66]+a[67].z",
+        "0,".repeat(64)
+    );
+    assert_eq!(rt.into_realm().evaluate_script(&src).unwrap(), Number(22.));
+    let src = format!("Math.max({}42)", "1,".repeat(16_000));
+    assert_eq!(
+        runtime(false).into_realm().evaluate_script(&src).unwrap(),
+        Number(42.)
+    );
+}
