@@ -10,6 +10,8 @@ pub(super) use list::ListFormat;
 mod number;
 mod rules;
 pub(super) use number::{NumberFormat, PluralState, RelativeTime};
+mod segment;
+pub(super) use segment::{Segmenter, Segments};
 mod tag;
 
 impl Runtime {

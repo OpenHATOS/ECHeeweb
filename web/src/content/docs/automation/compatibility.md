@@ -601,14 +601,14 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_BUILTINS_REPORT="$PWD/builtins.tsv" \
 ```
 
 The baseline workflow saves `builtins.tsv` with the other reports.
-The report contains 4,018 checks. The interpreter runs 999 scripts with normal and stress collection.
+The report contains 4,200 checks. The interpreter runs 1,049 scripts with normal and stress collection.
 It uses strict and non-strict mode unless the script specifies one mode.
-Two replacement scripts and eight iterator scripts each specify one mode.
+Two replacement scripts, eight iterator scripts and nine function scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
 It accepts `compareArray.js`, `compareIterator.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
 The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
-The 3,976 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
+The 4,158 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
 The regular expression tests include all 114 generated Unicode set scripts and seven positive scripts for properties of strings.
 The compiler checks 21 more scripts for invalid properties of strings in both strictness modes.
@@ -633,7 +633,7 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 503 scripts in both strictness modes with normal and stress collection, for 2,012 runs.
+The suite runs 579 scripts in both strictness modes with normal and stress collection, for 2,316 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
 It excludes tests that require subclasses, generators or a second realm.
@@ -647,6 +647,10 @@ The third, `this-value-ignored.js`, also constructs `Intl.NumberFormat` and `Int
 The Rust tests check that a call to `Intl.Collator` ignores the receiver.
 The suite includes 79 of 81 `Intl.ListFormat` scripts and 78 of 80 `Intl.RelativeTimeFormat` scripts.
 For each formatter, the other two scripts require a subclass or another realm.
+The suite includes 76 of 79 `Intl.Segmenter` scripts. One script needs a subclass and two need a separate realm.
+Three multilingual scripts use up to six million instructions and 120 seconds per run.
+These are `containing/iswordlike.js`, `containing/word-iswordlike.js` and `segment-grapheme-iterable.js` under `Segmenter/prototype/segment`.
+The other interpreter limits stay at their defaults for these scripts.
 The suite includes 49 of 53 `Intl.PluralRules` scripts.
 The other four require subclass syntax, another realm, the Temporal helper or `Intl.DateTimeFormat`.
 Rust tests check constructor calls without `new` and the option read order directly.
@@ -729,6 +733,11 @@ These limits do not set a memory limit for the browser process.
 
 The interpreter supports ordinary, default and rest parameters, closures, data properties, loops, `switch` and exception handlers.
 It supports synchronous `for…of`, `for…in` and object patterns with static property names in parameters and declarations.
+Use `Function('a', 'return a + 1')` to compile an ordinary function from source in the experimental interpreter.
+The function uses the global environment of its realm. It cannot read local variables from the caller.
+The interpreter checks the generated parameter and body boundaries and verifies the bytecode before use.
+The source counts toward the realm text budget. The normal parser limits apply.
+Browser policy checks for dynamic code are part of [host integration](https://github.com/OpenHATOS/ECHeeweb/issues/92).
 Use `Function.prototype.bind` to set a receiver and initial arguments.
 Global object properties support descriptors. Top-level `let` and `const` bindings stay separate.
 The object model and built-ins are incomplete.
@@ -808,6 +817,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | RegExp iteration | `regexp_match_all` | Lazy evaluation, iterator lifetime, species constructors and UTF-16 offsets |
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
+| `Intl.Segmenter` | `segment_boundaries_and_independent_cursors` | Combining marks, emoji, isolated surrogates, word types, sentence boundaries and independent iterators |
 | `Intl.ListFormat` | `list_patterns_and_iterator_close` | Spanish and Hebrew separators, Māori suffixes, UTF-16 strings, option order and iterator errors |
 | `Intl.RelativeTimeFormat` | `relative_time_direction_digits_and_coercion` | Negative zero, exact offsets, Arabic patterns, rounded values, unit parts and option order |
 | `Intl.PluralRules` | `plural_selection_and_option_order`, `cldr_plural_examples` | Cardinal and ordinal categories, ranges, visible digits, compact exponents and CLDR examples |
@@ -830,6 +840,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Proxy.revocable` | `proxy_lifetime_and_recursion` | Revocation during trap access, collection and the recursion limit |
 | `JSON` | `json_structures_and_callbacks`, `json_resource_limits`, `json::lexer` | Syntax, UTF-16, source text, callbacks, raw tokens, cycles and quotas |
 | Control flow | `iteration_and_switch` | Per-iteration bindings, iterator close, inherited properties, case selection and fallthrough |
+| `Function` constructor | `dynamic_functions_use_global_scope_and_validate_delimiters` and 50 Test262 scripts | Global scope, parameter conversion, syntax errors, name, length and custom prototypes |
 | `Function.prototype.bind` | `bound_calls_and_construction` | Receiver, arguments, name, length, construction and `new.target` |
 | Global object | `global_property_descriptors` | Property attributes, accessors, declarations and lexical scope |
 | `Function` | `descriptors_prototypes_and_reflection` | Constructor receiver, `new.target`, `call` and `Reflect.apply` |
@@ -848,7 +859,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 
 String indices count UTF-16 code units. The string iterator combines a valid surrogate pair into one code point.
 Normalization and case conversion preserve lone surrogates. The `toWellFormed()` method replaces them with U+FFFD.
-The locked ICU4X 2.4.0 normalization, case, locale, calendar and property data use Unicode 18.0.0 and CLDR 49.0.0.
+The locked ICU4X 2.4.0 normalization, case, locale, calendar, segmentation and property data use Unicode 18.0.0 and CLDR 49.0.0.
 Case conversion uses the first requested language tag or the root locale (`und`) by default.
 Use `Intl.getCanonicalLocales` to validate locale identifiers and remove duplicates in input order.
 Use `new Intl.Locale(tag, options)` to apply language, script, region, variant and Unicode keyword options.
@@ -873,6 +884,13 @@ The `compare` function retains its options when you pass it to `Array.prototype.
 Use `resolvedOptions()` to inspect the locale, usage, sensitivity, punctuation, collation, numeric order and case order.
 ICU4X 2.4.0 supplies sort data. For German search, Boacam uses the phonebook rules that CLDR specifies.
 Other search requests use the locale sort data. The compiled ICU4X data lacks dedicated search rules.
+
+Use `new Intl.Segmenter('en').segment('a😀b').containing(2)` to find the grapheme at UTF-16 index 2.
+The result has `segment` equal to `😀` and `index` equal to 1. Both code units belong to the same grapheme.
+Set `granularity` to `word` or `sentence` for larger units. Word results also have an `isWordLike` flag.
+Each iterator has its own position. A call to `containing()` leaves all iterators at their current positions.
+Boacam uses ICU4X 2.4.0 to compute the boundaries when you call `segment()`.
+The text budget includes the input length for each set of boundaries.
 
 Use `new Intl.ListFormat('en').format(['a', 'b', 'c'])` to get `a, b, and c`.
 Use `formatToParts()` to separate each element from the literal text.

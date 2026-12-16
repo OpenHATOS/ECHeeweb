@@ -5,6 +5,7 @@ use super::*;
 pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
     ("Intl.Collator", "Intl.Collator.prototype", 0),
+    ("Intl.Segmenter", "Intl.Segmenter.prototype", 0),
     ("Intl.ListFormat", "Intl.ListFormat.prototype", 0),
     (
         "Intl.RelativeTimeFormat",
@@ -56,6 +57,11 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
 ];
 const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
 const METHODS: &[(&str, usize)] = &[
+    ("Intl.Segmenter.supportedLocalesOf", 1),
+    ("Intl.Segmenter.prototype.segment", 1),
+    ("Intl.Segmenter.prototype.resolvedOptions", 0),
+    ("Segments.prototype.containing", 1),
+    ("SegmentIterator.prototype.next", 0),
     ("Intl.ListFormat.prototype.format", 1),
     ("Intl.RelativeTimeFormat.prototype.format", 2),
     ("Intl.ListFormat.prototype.formatToParts", 1),
@@ -565,10 +571,15 @@ impl Runtime {
             "Iterator.prototype",
             JsObject::new(Some(root), ObjectKind::Ordinary),
         )?;
+        self.install_cell(
+            "Segments.prototype",
+            JsObject::new(Some(root), ObjectKind::Ordinary),
+        )?;
         self.install_symbols()?;
         let iterator = self.intrinsic("Iterator.prototype")?;
         for (id, label) in [
             ("RegExpStringIterator.prototype", "RegExp String Iterator"),
+            ("SegmentIterator.prototype", "Segmenter String Iterator"),
             ("StringIterator.prototype", "String Iterator"),
             ("ArrayIterator.prototype", "Array Iterator"),
             ("MapIterator.prototype", "Map Iterator"),
@@ -686,9 +697,11 @@ impl Runtime {
             target.insert(field, Property::hidden(V::Object(func)));
         }
         self.install_function("%ThrowTypeError%", "", 0)?;
+        self.install_function("Segments.prototype.iterator", "[Symbol.iterator]", 0)?;
         self.install_function("String.prototype.iterator", "[Symbol.iterator]", 0)?;
         let iter = self.symbols.well_known("iterator")?;
         for (class, method) in [
+            ("Segments", "iterator"),
             ("String", "iterator"),
             ("Map", "entries"),
             ("Set", "values"),
@@ -739,10 +752,17 @@ impl Runtime {
             "Intl.Collator.supportedLocalesOf"
                 | "Intl.NumberFormat.supportedLocalesOf"
                 | "Intl.PluralRules.supportedLocalesOf"
+                | "Intl.Segmenter.supportedLocalesOf"
                 | "Intl.ListFormat.supportedLocalesOf"
                 | "Intl.RelativeTimeFormat.supportedLocalesOf"
         ) {
             return self.supported_locales(args);
+        }
+        if id.starts_with("Intl.Segmenter")
+            || id.starts_with("Segments.")
+            || id.starts_with("SegmentIterator.")
+        {
+            return self.segment_builtin(id, this, args, new_target);
         }
         if id.starts_with("Intl.RelativeTimeFormat") {
             return self.relative_builtin(id, this, args, new_target);
@@ -843,6 +863,7 @@ impl Runtime {
         }
         let first = arg(args, 0);
         match id {
+            "Function" => self.dynamic_function(args, new_target),
             "Function.prototype" => Ok(V::Undefined),
             "Object" if first.nullish() => Ok(V::Object(self.plain()?)),
             "Object" => Ok(V::Object(self.box_value(first)?)),

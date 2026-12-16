@@ -2648,3 +2648,50 @@ fn relative_time_direction_digits_and_coercion() {
         }
     }
 }
+
+#[test]
+fn segment_boundaries_and_independent_cursors() {
+    for stress in [false, true] {
+        for source in [
+            r"let s=new Intl.Segmenter('en').segment('a\u0301👩‍🔬\ud800');s.containing(1).segment==='a\u0301'&&s.containing(5).index===2&&s.containing(7).segment==='\ud800'&&s.containing(8)===undefined",
+            "let s=new Intl.Segmenter('en',{granularity:'word'}).segment('abc 123!');s.containing(0).isWordLike&&!s.containing(3).isWordLike&&s.containing(5).isWordLike&&!s.containing(7).isWordLike",
+            "let s=new Intl.Segmenter('en',{granularity:'sentence'}).segment('Hello. Bye.');let a=s[Symbol.iterator](),b=s[Symbol.iterator]();a.next().value.segment==='Hello. '&&a.next().value.index===7&&s.containing(7).segment==='Bye.'&&b.next().value.index===0&&a.next().done&&a.next().done",
+            "let s=new Intl.Segmenter().segment('');s.containing()===undefined&&s[Symbol.iterator]().next().done",
+            "let s=new Intl.Segmenter().segment('abc');let it=s[Symbol.iterator]();Object.prototype.toString.call(it)==='[object Segmenter String Iterator]'&&it[Symbol.iterator]()===it&&s.containing(NaN).index===0&&s.containing(-0.7).index===0",
+            "let s=new Intl.Segmenter().segment('abc');let first=s.containing(0);first.segment='xyz';s.containing(0).segment==='a'",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_functions_use_global_scope_and_validate_delimiters() {
+    for stress in [false, true] {
+        for source in [
+            "let f=new Function();f.name==='anonymous'&&f.length===0&&f()===undefined&&new f() instanceof f",
+            "let x=5;function g(x){return Function('a','b=1','return a+b+x')};let f=g(8);f(3)===9&&f.length===1&&typeof anonymous==='undefined'",
+            "let f=Function('x','return x+1');f(3)===4",
+            "let log='';try{Function({toString(){log+='a';return 'x'}},{toString(){log+='b';return 'return )'}})}catch(e){log==='ab'&&e instanceof SyntaxError}",
+            "try{Function('a/*','*/return 1')}catch(e){e instanceof SyntaxError}",
+            "let x=0;try{Function('} x=1; function q(){')}catch(e){e instanceof SyntaxError&&x===0}",
+            "let C=new Function();let p={};C.prototype=p;let f=Reflect.construct(Function,['return 7'],C);Object.getPrototypeOf(f)===p&&f()===7",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

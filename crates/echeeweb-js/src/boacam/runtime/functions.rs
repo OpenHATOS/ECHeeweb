@@ -950,3 +950,93 @@ impl Runtime {
         Ok(V::Object(key))
     }
 }
+
+impl Runtime {
+    // Compile a declaration but instantiate only its closure. Never execute the
+    // wrapper as a script or install its name in the global environment.
+    pub(super) fn dynamic_function(&mut self, args: &[V], new_target: Option<Key>) -> Js<V> {
+        let syntax = || Fault::Native(NativeError::Syntax, "Invalid Function constructor source");
+        let (body, params) = args
+            .split_last()
+            .map_or((None, &[][..]), |(body, params)| (Some(body), params));
+        let mut units = Vec::new();
+        let mut append = |rt: &mut Self, text: &[u16]| -> Js<usize> {
+            rt.charge_text(text.len())?;
+            if text.len() > super::super::MAX_CODE_UNITS.saturating_sub(units.len()) {
+                return Err(Fault::Limit("function source"));
+            }
+            units.extend_from_slice(text);
+            Ok(units.len())
+        };
+        append(
+            self,
+            &"function anonymous(".encode_utf16().collect::<Vec<_>>(),
+        )?;
+        for (index, param) in params.iter().enumerate() {
+            self.tick()?;
+            if index != 0 {
+                append(self, &[u16::from(b',')])?;
+            }
+            let V::String(text) = self.text_value(param.clone())? else {
+                return Err(Fault::Internal);
+            };
+            append(self, &text)?;
+        }
+        let start = append(self, &"\n) ".encode_utf16().collect::<Vec<_>>())?;
+        append(self, &[u16::from(b'{'), u16::from(b'\n')])?;
+        if let Some(body) = body {
+            let V::String(text) = self.text_value(body.clone())? else {
+                return Err(Fault::Internal);
+            };
+            append(self, &text)?;
+        }
+        let end = append(self, &[u16::from(b'\n'), u16::from(b'}')])?;
+        let source = Source::from_utf16(&units).map_err(|_| Fault::Limit("function source"))?;
+        let unit = compile(&source, Goal::Script).map_err(|e| match e {
+            Error::Syntax { .. } => syntax(),
+            Error::Limit { resource, .. } => Fault::Limit(resource),
+            _ => Fault::Internal,
+        })?;
+        self.interrupt()?;
+        // Reject parameters or a body that consumed the generated delimiters.
+        // A valid wrapper has one declaration whose body spans exactly the
+        // braces we supplied. Source spans count original UTF-16 code units.
+        let Some(Op::Eval(id)) = unit.blocks()[0].code.get(1).map(|i| &i.op) else {
+            return Err(syntax());
+        };
+        let id = *id;
+        if !matches!(
+            action(&unit, id),
+            Some((
+                Action::Function {
+                    declaration: true,
+                    ..
+                },
+                3
+            ))
+        ) {
+            return Err(syntax());
+        }
+        let body = child(&unit, id, 2)?;
+        if unit.blocks()[body as usize].code[0].span != (start as u32..end as u32) {
+            return Err(syntax());
+        }
+        let mut proto = self.intrinsic("Function.prototype")?;
+        if let Some(target) = new_target
+            && let V::Object(key) = self.get(target, "prototype")?
+        {
+            proto = key;
+        }
+        self.temporary.push(proto);
+        let frame = Frame::new(
+            Rc::new(unit),
+            0,
+            self.lexical,
+            self.global,
+            V::Object(self.global),
+        );
+        let function = self.closure(&frame, id, false)?;
+        self.object_mut(function.key()?)?.proto = Some(proto);
+        Ok(function)
+    }
+}
