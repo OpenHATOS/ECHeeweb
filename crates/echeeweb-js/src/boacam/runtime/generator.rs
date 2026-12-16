@@ -1,4 +1,4 @@
-//! A synchronous generator owns its suspended bytecode frames. Move them
+//! A generator owns its suspended bytecode frames. Move them
 //! into the active VM for each resume so ordinary exception and finally
 //! handling also applies to throw() and return().
 use super::*;
@@ -33,12 +33,31 @@ fn invalid() -> Fault {
 }
 
 impl Runtime {
-    pub(super) fn create_generator(&mut self, func: Key, frame: Frame) -> Js<V> {
-        let proto = self.constructor_prototype(func, "Generator")?;
-        let kind = ObjectKind::Generator(State::Suspended {
+    pub(super) fn create_generator(
+        &mut self,
+        func: Key,
+        frame: Frame,
+        asynchronous: bool,
+    ) -> Js<V> {
+        let proto = self.constructor_prototype(
+            func,
+            if asynchronous {
+                "AsyncGenerator"
+            } else {
+                "Generator"
+            },
+        )?;
+        let state = State::Suspended {
             started: false,
             frames: vec![frame],
-        });
+        };
+        // Keep the brands separate. Synchronous next, throw and return
+        // must never enter a frame that requires promise jobs.
+        let kind = if asynchronous {
+            ObjectKind::AsyncGenerator(state)
+        } else {
+            ObjectKind::Generator(state)
+        };
         Ok(V::Object(
             self.alloc(Cell::Object(JsObject::new(Some(proto), kind)))?,
         ))

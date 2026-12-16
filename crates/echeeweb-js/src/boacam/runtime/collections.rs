@@ -137,7 +137,7 @@ impl Trace for Kind {
                     v.trace(visit)
                 }
             }
-            Kind::Generator(state) => state.trace(visit),
+            Kind::Generator(state) | Kind::AsyncGenerator(state) => state.trace(visit),
             Kind::Class(c) => c.trace(visit),
             Kind::Arrow(v) => v.trace(visit),
             Kind::AutoAccessor { token, .. } => visit(*token),

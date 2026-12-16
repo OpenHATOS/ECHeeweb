@@ -31,14 +31,18 @@ impl Runtime {
                 receiver.is_none()
                     && !matches!(
                         properties.kind,
-                        Kind::Method | Kind::GeneratorFunction | Kind::AsyncFunction
+                        Kind::Method | Kind::GeneratorFunction { .. } | Kind::AsyncFunction
                     )
             }
             Some(Cell::Object(o)) => match o.kind {
                 Kind::Builtin(id, _) => {
                     matches!(
                         id,
-                        "Proxy" | "TypedArray" | "GeneratorFunction" | "AsyncFunction"
+                        "Proxy"
+                            | "TypedArray"
+                            | "GeneratorFunction"
+                            | "AsyncFunction"
+                            | "AsyncGeneratorFunction"
                     ) || builtin::CONSTRUCTORS.iter().any(|c| c.0 == id)
                 }
                 Kind::Proxy { constructor, .. } | Kind::Bound { constructor, .. } => constructor,

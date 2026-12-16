@@ -352,31 +352,18 @@ impl Runtime {
         method_source: Option<u32>,
     ) -> Js<V> {
         let method = method_source.is_some();
-        let asynchronous = matches!(
-            action(&f.unit, id),
+        let (asynchronous, generator) = match action(&f.unit, id) {
             Some((
                 Action::Function {
-                    asynchronous: true,
-                    generator: false,
-                    ..
-                } | Action::Arrow {
-                    asynchronous: true,
+                    asynchronous,
+                    generator,
                     ..
                 },
-                _
-            ))
-        );
-        let generator = matches!(
-            action(&f.unit, id),
-            Some((
-                Action::Function {
-                    generator: true,
-                    asynchronous: false,
-                    ..
-                },
-                _
-            ))
-        );
+                _,
+            )) => (*asynchronous, *generator),
+            Some((Action::Arrow { asynchronous, .. }, _)) => (*asynchronous, false),
+            _ => (false, false),
+        };
         let named = matches!(
             action(&f.unit, id),
             Some((
@@ -394,7 +381,9 @@ impl Runtime {
             source_id: method_source.unwrap_or(id),
             env,
             properties: JsObject::new(
-                Some(self.intrinsic(if asynchronous {
+                Some(self.intrinsic(if asynchronous && generator {
+                    "AsyncGeneratorFunction.prototype"
+                } else if asynchronous {
                     "AsyncFunction.prototype"
                 } else if generator {
                     "GeneratorFunction.prototype"
@@ -402,7 +391,7 @@ impl Runtime {
                     "Function.prototype"
                 })?),
                 if generator {
-                    ObjectKind::GeneratorFunction
+                    ObjectKind::GeneratorFunction { asynchronous }
                 } else if arrow {
                     ObjectKind::Arrow(f.new_target.clone())
                 } else if asynchronous {
@@ -452,7 +441,11 @@ impl Runtime {
         }
         if generator || (!asynchronous && !arrow && !method) {
             let prototype = if generator {
-                self.ordinary(Some(self.intrinsic("Generator.prototype")?))?
+                self.ordinary(Some(self.intrinsic(if asynchronous {
+                    "AsyncGenerator.prototype"
+                } else {
+                    "Generator.prototype"
+                })?))?
             } else {
                 self.plain()?
             };
@@ -679,8 +672,8 @@ impl Runtime {
         {
             let (frame, expr) =
                 self.function_frame(key, receiver, args, construct.then_some(key))?;
-            if matches!(self.object(key)?.kind, ObjectKind::GeneratorFunction) {
-                return f.result(self.create_generator(key, frame)?);
+            if let ObjectKind::GeneratorFunction { asynchronous } = self.object(key)?.kind {
+                return f.result(self.create_generator(key, frame, asynchronous)?);
             }
             f.last = frame.receiver.clone();
             f.index = usize::from(expr);
@@ -827,8 +820,8 @@ impl Runtime {
             }) if c.default => self.default_constructor(key, c.clone(), args, new_target),
             Some(Cell::Function { .. }) => {
                 let (frame, expr) = self.function_frame(key, receiver, args, new_target)?;
-                if matches!(self.object(key)?.kind, ObjectKind::GeneratorFunction) {
-                    return self.create_generator(key, frame);
+                if let ObjectKind::GeneratorFunction { asynchronous } = self.object(key)?.kind {
+                    return self.create_generator(key, frame, asynchronous);
                 }
                 let this = frame.receiver.clone();
                 let prior = self.calls;
@@ -1036,20 +1029,6 @@ impl Runtime {
             };
             self.bind_parameter(&frame, target, value)?;
         }
-        // Async generators also initialize parameters synchronously.
-        if matches!(
-            action(&unit, id),
-            Some((
-                Action::Function {
-                    asynchronous: true,
-                    generator: true,
-                    ..
-                },
-                _
-            ))
-        ) {
-            return Err(Fault::Unsupported("async generator body"));
-        }
         if defaults {
             // A closure created by a default cannot see body declarations.
             frame.parameter_env = Some(env);
@@ -1214,6 +1193,10 @@ impl Runtime {
             "Function" => ("function anonymous(", "Function.prototype"),
             "GeneratorFunction" => ("function* anonymous(", "GeneratorFunction.prototype"),
             "AsyncFunction" => ("async function anonymous(", "AsyncFunction.prototype"),
+            "AsyncGeneratorFunction" => (
+                "async function* anonymous(",
+                "AsyncGeneratorFunction.prototype",
+            ),
             _ => return Err(Fault::Internal),
         };
         append(self, &prefix.encode_utf16().collect::<Vec<_>>())?;

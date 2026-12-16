@@ -3548,6 +3548,43 @@ fn boacam_function_objects() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_async_function_objects() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Function/prototype/toString",
+            "test/built-ins/AsyncGeneratorFunction",
+            "test/built-ins/AsyncGeneratorPrototype/constructor.js",
+            "test/built-ins/AsyncGeneratorPrototype/Symbol.toStringTag.js",
+            "test/built-ins/AsyncIteratorPrototype/Symbol.asyncIterator",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        // Six constructor tests await jobs. Two use the second-realm hook.
+        .filter(|p| p.ends_with(".js") && !p.contains("-realm"))
+        .filter(|p| !p.starts_with("Function/") || p.to_ascii_lowercase().contains("async"))
+        .filter(|p| {
+            !p.starts_with("AsyncGeneratorFunction/invoked-as-")
+                && !matches!(
+                    *p,
+                    "AsyncGeneratorFunction/instance-await-expr-in-param.js"
+                        | "AsyncGeneratorFunction/instance-yield-expr-in-param.js"
+                )
+        })
+        .collect();
+    assert_eq!(cases.len(), 42);
+    run_suite("built-ins", &cases, "BOACAM_ASYNC_SHAPE_REPORT", 168)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_function_source() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(

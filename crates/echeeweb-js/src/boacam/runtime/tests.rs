@@ -3671,3 +3671,23 @@ fn buffer_constructor_order_and_allocation_bounds() {
         }
     }
 }
+
+#[test]
+fn async_generator_identity_and_suspension() {
+    for stress in [false, true] {
+        let mut realm = runtime(stress).into_realm();
+        for source in [
+            "let count=0; async function* g(a=++count){count+=2;yield a} let iter=g(); count===1",
+            "iter[Symbol.asyncIterator]()===iter && Object.getPrototypeOf(iter)===g.prototype",
+            "let sync=(function*(){})();let rejected=false;try{sync.next.call(iter)}catch(e){rejected=e instanceof TypeError}rejected && count===1",
+            "let C=g.constructor;let h=new C('x','yield x');Object.getPrototypeOf(h)===C.prototype && Object.getPrototypeOf(h.prototype)===C.prototype.prototype",
+            "let other=h.call(null,1);Object.prototype.toString.call(other)==='[object AsyncGenerator]'",
+        ] {
+            assert_eq!(
+                realm.evaluate_script(source).unwrap(),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

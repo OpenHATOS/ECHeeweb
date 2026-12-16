@@ -1047,7 +1047,22 @@ impl Runtime {
                 },
             );
         }
+        let async_iterator = self.install_cell(
+            "AsyncIterator.prototype",
+            JsObject::new(Some(root), ObjectKind::Ordinary),
+        )?;
+        let identity = self.install_function(
+            "AsyncIterator.prototype.identity",
+            "[Symbol.asyncIterator]",
+            0,
+        )?;
+        let symbol = self.symbols.well_known("asyncIterator")?;
+        let field: Rc<str> = symbol.symbol_name().into();
+        let target = self.object_mut(async_iterator)?;
+        target.symbols.insert(field.clone(), symbol);
+        target.insert(field, Property::hidden(V::Object(identity)));
         for (id, label) in [
+            ("AsyncGenerator.prototype", "AsyncGenerator"),
             ("RegExpStringIterator.prototype", "RegExp String Iterator"),
             ("SegmentIterator.prototype", "Segmenter String Iterator"),
             ("StringIterator.prototype", "String Iterator"),
@@ -1057,7 +1072,12 @@ impl Runtime {
             ("MapIterator.prototype", "Map Iterator"),
             ("SetIterator.prototype", "Set Iterator"),
         ] {
-            let mut proto = JsObject::new(Some(iterator), ObjectKind::Ordinary);
+            let parent = if id == "AsyncGenerator.prototype" {
+                async_iterator
+            } else {
+                iterator
+            };
+            let mut proto = JsObject::new(Some(parent), ObjectKind::Ordinary);
             let tag = self.symbols.well_known("toStringTag")?;
             let field: Rc<str> = tag.symbol_name().into();
             proto.symbols.insert(field.clone(), tag);
@@ -1074,6 +1094,7 @@ impl Runtime {
         for (name, prototype_name) in [
             ("GeneratorFunction", "GeneratorFunction.prototype"),
             ("AsyncFunction", "AsyncFunction.prototype"),
+            ("AsyncGeneratorFunction", "AsyncGeneratorFunction.prototype"),
         ] {
             let prototype = self.install_cell(
                 prototype_name,
@@ -1089,8 +1110,12 @@ impl Runtime {
             };
             self.object_mut(prototype)?
                 .insert("constructor".into(), link(ctor));
-            if name == "GeneratorFunction" {
-                let generator = self.intrinsic("Generator.prototype")?;
+            if matches!(name, "GeneratorFunction" | "AsyncGeneratorFunction") {
+                let generator = self.intrinsic(if name == "GeneratorFunction" {
+                    "Generator.prototype"
+                } else {
+                    "AsyncGenerator.prototype"
+                })?;
                 self.object_mut(prototype)?
                     .insert("prototype".into(), link(generator));
                 self.object_mut(generator)?
@@ -1403,7 +1428,10 @@ impl Runtime {
         if id == "Proxy" || id == "Proxy.revocable" && !construct {
             return self.new_proxy(args, !construct);
         }
-        if matches!(id, "GeneratorFunction" | "AsyncFunction") {
+        if matches!(
+            id,
+            "GeneratorFunction" | "AsyncFunction" | "AsyncGeneratorFunction"
+        ) {
             return self.dynamic_function(args, new_target, id);
         }
         if construct
@@ -1411,6 +1439,9 @@ impl Runtime {
                 || !CONSTRUCTORS.iter().any(|(name, _, _)| *name == id))
         {
             return Err(Fault::Native(NativeError::Type, "Not a constructor"));
+        }
+        if id == "AsyncIterator.prototype.identity" {
+            return Ok(this);
         }
         if id == "Temporal.Duration.prototype.toLocaleString" {
             return self.duration_builtin(id, this, args, new_target);

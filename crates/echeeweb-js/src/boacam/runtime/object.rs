@@ -9,10 +9,13 @@ pub(super) enum Kind {
     Arguments(HashMap<u32, (Key, Rc<str>)>),
     Class(Rc<classes::Class>),
     Method,
-    GeneratorFunction,
+    GeneratorFunction {
+        asynchronous: bool,
+    },
     AsyncFunction,
     SloppyFunction,
     Generator(generator::State),
+    AsyncGenerator(generator::State),
     AutoAccessor {
         token: Key,
         set: bool,

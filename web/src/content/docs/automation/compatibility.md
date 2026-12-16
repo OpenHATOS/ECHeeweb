@@ -653,9 +653,16 @@ Only ordinary non-strict functions have the legacy `caller` accessor. It does no
 
 The `function-source.tsv` report checks 59 of 80 scripts for `Function.prototype.toString`.
 It runs 236 checks with the Test262 helper `nativeFunctionMatcher.js` where specified.
-The other 21 scripts require asynchronous functions.
+The `async-functions.tsv` report checks the other 21 scripts for async functions and generators.
 For JavaScript functions, the method preserves source comments, spacing, line endings and Unicode escapes.
 For callable proxies and bound functions, it returns native function syntax without a property lookup.
+
+The `async-functions.tsv` report covers 42 scripts in 168 checks.
+In addition to source text, it checks 15 `AsyncGeneratorFunction` scripts, two generator prototype scripts and four `Symbol.asyncIterator` scripts.
+The other eight constructor scripts need promises or a second realm.
+An async generator call initializes the parameters and creates a suspended generator.
+The interpreter keeps its frame alive across collections. Synchronous generator methods reject that receiver.
+The async generator still needs the promise job queue to resume.
 
 The `eval.tsv` report covers all 10 scripts for the global `eval` function in 40 checks.
 The `eval-code.tsv` report covers 294 of 347 scripts in 800 checks.
@@ -766,6 +773,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_PROTOTYPE_REPORT="$PWD/prototypes.tsv" 
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_prototypes -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_FUNCTION_REPORT="$PWD/functions.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_function_objects -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_ASYNC_SHAPE_REPORT="$PWD/async-functions.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_async_function_objects -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_SOURCE_TEXT_REPORT="$PWD/function-source.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_function_source -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_EVAL_REPORT="$PWD/eval-code.tsv" BOACAM_EVAL_FN_REPORT="$PWD/eval.tsv" \
