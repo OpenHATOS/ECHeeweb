@@ -2930,6 +2930,46 @@ fn boacam_yield() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_utility() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Math",
+            "test/built-ins/JSON",
+            "test/built-ins/Proxy",
+            "test/built-ins/Reflect",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .collect();
+    assert_eq!(cases.len(), 957);
+    // The omitted scripts need a second realm or a module namespace.
+    let selected: Vec<_> = cases
+        .into_iter()
+        .filter(|p| {
+            !p.ends_with("realm.js")
+                && !matches!(
+                    *p,
+                    "Proxy/get-fn-realm-recursive.js"
+                        | "Proxy/construct/trap-is-undefined-proto-from-cross-realm-newtarget.js"
+                        | "Proxy/preventExtensions/trap-is-undefined-target-is-proxy.js"
+                )
+        })
+        .collect();
+    assert_eq!(selected.len(), 917);
+    run_suite("built-ins", &selected, "BOACAM_UTILITY_REPORT", 3642)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_primitive() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3220,21 +3260,15 @@ fn boacam_numeric_parsers() -> Result<(), String> {
 fn boacam_keyed() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let paths = [
-        "Map/Symbol.species",
-        "Set/Symbol.species",
-        "Map/groupBy",
+        "Map",
+        "Set",
+        "MapIteratorPrototype",
+        "SetIteratorPrototype",
+        "WeakMap",
+        "WeakSet",
+        "WeakRef",
+        "FinalizationRegistry",
         "Object/groupBy",
-        "Map/prototype/getOrInsert",
-        "Map/prototype/getOrInsertComputed",
-        "WeakMap/prototype/getOrInsert",
-        "WeakMap/prototype/getOrInsertComputed",
-        "Set/prototype/difference",
-        "Set/prototype/intersection",
-        "Set/prototype/isDisjointFrom",
-        "Set/prototype/isSubsetOf",
-        "Set/prototype/isSupersetOf",
-        "Set/prototype/symmetricDifference",
-        "Set/prototype/union",
     ]
     .map(|p| format!("test/built-ins/{p}"));
     let mut args = vec!["ls-tree", "-rz", "--name-only", "HEAD"];
@@ -3245,8 +3279,14 @@ fn boacam_keyed() -> Result<(), String> {
         .filter(|p| p.ends_with(".js"))
         .map(|p| p.strip_prefix("test/built-ins/").unwrap())
         .collect();
-    assert_eq!(cases.len(), 294);
-    run_suite("built-ins", &cases, "BOACAM_KEYED_REPORT", 1172)
+    assert_eq!(cases.len(), 925);
+    // Constructor prototype fallback in these six cases requires a second realm.
+    let selected: Vec<_> = cases
+        .into_iter()
+        .filter(|p| !p.ends_with("/proto-from-ctor-realm.js"))
+        .collect();
+    assert_eq!(selected.len(), 919);
+    run_suite("built-ins", &selected, "BOACAM_KEYED_REPORT", 3664)
 }
 
 #[test]
@@ -3673,6 +3713,10 @@ fn run_suite(
                     limits.text_units = 32 * 1024 * 1024;
                     limits.loop_iterations = 200_000;
                     limits.timeout = std::time::Duration::from_secs(300);
+                }
+                if *path == "Math/sqrt/results.js" && stress_gc {
+                    // The test retains 1,000 pairs through over 200,000 collections.
+                    limits.timeout = std::time::Duration::from_secs(120);
                 }
                 if report_var == "BOACAM_LOCALE_METHOD_REPORT" && stress_gc {
                     // Permit CPU contention during parallel language tag checks.

@@ -640,6 +640,7 @@ One script needs a second realm.
 The prototype of `Object.prototype` stays null.
 The restricted properties `caller` and `arguments` share one frozen function per realm.
 
+The `intrinsics` job saves the prototype, function source, `eval`, primitive, utility and numeric reports for 30 days.
 The `function-source.tsv` report checks 59 of 80 scripts for `Function.prototype.toString`.
 It runs 236 checks with the Test262 helper `nativeFunctionMatcher.js` where specified.
 The other 21 scripts require asynchronous functions.
@@ -658,6 +659,11 @@ The `primitive.tsv` report covers 858 of 893 scripts in 3,402 checks.
 It tests `Boolean`, `Number`, `BigInt`, `Symbol`, the global object, global constants, `isFinite` and `isNaN`.
 It also tests the error constructors, `ThrowTypeError` and the `stack` accessor.
 Of the other scripts, 34 need another realm and one needs `Promise`.
+
+The `utility.tsv` report covers 917 of 957 scripts in 3,642 checks.
+It includes all 327 scripts for `Math` and all 153 for `Reflect`.
+It also covers 164 of 166 scripts for `JSON` and 273 of 311 for `Proxy`.
+Of the other scripts, 39 need another realm and one needs a module namespace.
 
 The `numeric.tsv` report covers 112 scripts in 448 checks.
 Boacam uses the same functions for the global `parseInt` and `parseFloat` names and their `Number` properties.
@@ -702,6 +708,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_EVAL_REPORT="$PWD/eval-code.tsv" BOACAM
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_eval -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PRIMITIVE_REPORT="$PWD/primitive.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_UTILITY_REPORT="$PWD/utility.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_utility -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_uri -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMERIC_REPORT="$PWD/numeric.tsv" \
@@ -731,7 +739,9 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_PATTERN_REPORT="$PWD/patterns.tsv" \
 ```
 
 The baseline workflow saves the reports with the test revision and the number of steps for each runtime check.
-The `keyed.tsv` report covers 294 scripts in 1,172 checks.
+The `keyed.tsv` report covers 919 of 925 scripts in 3,664 checks.
+It covers `Map`, `Set`, their iterators, `WeakMap`, `WeakSet`, `WeakRef` and `FinalizationRegistry`.
+Six constructor scripts need another realm.
 It tests `Object.groupBy`, `Map.groupBy`, the `Map` and `Set` species getters and seven set operations.
 It also covers `getOrInsert` and `getOrInsertComputed` on `Map` and `WeakMap`.
 
@@ -1070,7 +1080,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | API | Test name | Checks |
 | --- | --- | --- |
 | `Object`, `Reflect` | `descriptors_prototypes_and_reflection` | Descriptor flags, accessors, inheritance, key order, freeze and seal |
-| `Reflect.get`, `Reflect.set` | `explicit_reflect_receivers` | Accessors, inherited properties, receiver attributes and explicit undefined values |
+| `Reflect.get`, `Reflect.set` | `explicit_reflect_receivers`, `utility.tsv` | Accessors, inherited properties, receiver attributes and explicit undefined values |
 | `String`, `Boolean`, `Number` | `string_code_units_and_conversion` | UTF-16 indices, iteration, search, replacement, wrappers and conversion |
 | `RegExp` | `regexp_construction` | Source, flags, `lastIndex`, syntax errors and string method restrictions |
 | RegExp nesting | `regexp_nesting_limit` | Nested groups, escaped delimiters, character classes and adjacent groups |
@@ -1106,13 +1116,13 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `arguments` | `function_arguments` | Indexed values, length, iteration, arrow functions, parameter shadowing and strict access restrictions |
 | RegExp replacement and split | `regexp_replace_and_split`, `regexp_dynamic_pattern_limits` | Capture templates, callback order, custom constructors, empty matches and quotas |
 | `Date` | `date_calendar_and_time_clip` | UTC calendar, boundary values, offsets, conversions and date changes |
-| `Math` | `math_numbers_and_conversions` | Signed zero, powers, rounding, integer multiplication and conversion order |
+| `Math` | `math_numbers_and_conversions`, `utility.tsv` | Signed zero, powers, rounding, integer multiplication and conversion order |
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
 | `Error` and native error types | `javascript_error_objects`, `primitive.tsv` | Constructor identity, messages, causes, aggregate errors and explicit throw values |
-| `Proxy` | `proxy_traps_and_invariants`, `proxy_descriptor_presence_and_new_target` | Trap results, target restrictions, descriptor fields and constructor arguments |
+| `Proxy` | `proxy_traps_and_invariants`, `proxy_descriptor_presence_and_new_target`, `utility.tsv` | Trap results, target restrictions, descriptor fields and constructor arguments |
 | `Proxy.revocable` | `proxy_lifetime_and_recursion` | Revocation during trap access, collection and the recursion limit |
-| `JSON` | `json_structures_and_callbacks`, `json_resource_limits`, `json::lexer` | Syntax, UTF-16, source text, callbacks, raw tokens, cycles and quotas |
+| `JSON` | `json_structures_and_callbacks`, `json_resource_limits`, `json::lexer`, `utility.tsv` | Syntax, UTF-16, source text, callbacks, raw tokens, cycles and quotas |
 | Control flow | `iteration_and_switch` | Per-iteration bindings, iterator close, inherited properties, case selection and fallthrough |
 | `Function` constructor | `dynamic_functions_use_global_scope_and_validate_delimiters` and 50 Test262 scripts | Global scope, parameter conversion, syntax errors, name, length and custom prototypes |
 | `Object.prototype.__proto__`, `Function.prototype` | `immutable_root_and_function_metadata`, `prototypes.tsv` | Prototype changes, restricted accessors and property order |

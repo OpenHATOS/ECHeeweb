@@ -864,6 +864,13 @@ impl Runtime {
             "Atomics",
             "Intl",
             "DisposableStack.prototype",
+            "Reflect",
+            "Map.prototype",
+            "Set.prototype",
+            "WeakMap.prototype",
+            "WeakSet.prototype",
+            "WeakRef.prototype",
+            "FinalizationRegistry.prototype",
             "BigInt.prototype",
             "Symbol.prototype",
         ]
@@ -1065,7 +1072,10 @@ impl Runtime {
             ));
         }
         let construct = new_target.is_some();
-        if id == "Proxy" && construct || id == "Proxy.revocable" && !construct {
+        if id == "Proxy" && !construct {
+            return Err(Fault::Native(NativeError::Type, "Proxy requires new"));
+        }
+        if id == "Proxy" || id == "Proxy.revocable" && !construct {
             return self.new_proxy(args, !construct);
         }
         if id == "GeneratorFunction" {

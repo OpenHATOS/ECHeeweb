@@ -58,7 +58,7 @@ impl Runtime {
             Some(self.intrinsic("Function.prototype")?),
             Kind::Revoker(Some(proxy)),
         );
-        for (name, value) in [("name", V::text("")), ("length", V::Number(0.))] {
+        for (name, value) in [("length", V::Number(0.)), ("name", V::text(""))] {
             revoke.insert(
                 name.into(),
                 Property {
