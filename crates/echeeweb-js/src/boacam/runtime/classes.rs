@@ -345,7 +345,7 @@ impl Runtime {
         let mut desc = if matches!(kind, Method::Set | Method::Get) {
             let (mut get, mut set) = self
                 .object(home)?
-                .fields
+                .fields()
                 .get(&key)
                 .and_then(|p| p.access.clone())
                 .unwrap_or((V::Undefined, V::Undefined));

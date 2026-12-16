@@ -3042,6 +3042,25 @@ fn immutable_storage_and_typed_array_results() {
 }
 
 #[test]
+fn primitive_arrays_trace_new_references_after_collection() {
+    let mut realm = runtime(true).into_realm();
+    for script in [
+        "let a=new Array(1000);a.fill(0);a[50]={x:42};a[50].x===42",
+        "a[50]=0;Object.defineProperty(a,51,{get(){return 12}});a[51]===12",
+        "let b=[0,1];b[1]=Symbol('key');b[1].description==='key'",
+        "let c=[0];Object.setPrototypeOf(c,{x:1});c.x===1",
+        "let d={x:0};Object.defineProperty(d,'x',{get(){return 3}});d.x===3",
+    ] {
+        assert_eq!(
+            realm
+                .evaluate_script(script)
+                .unwrap_or_else(|e| panic!("{script}: {e:?}")),
+            Boolean(true)
+        );
+    }
+}
+
+#[test]
 fn typed_array_copies_callbacks_and_search() {
     for stress in [false, true] {
         for source in [

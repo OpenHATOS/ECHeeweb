@@ -136,7 +136,10 @@ pub(super) struct Object {
     pub kind: Kind,
     pub proto: Option<Key>,
     pub extensible: bool,
-    pub fields: HashMap<Rc<str>, Property>,
+    fields: HashMap<Rc<str>, Property>,
+    // False proves that no public property holds a heap key. Once a key
+    // is stored, keep tracing even after deletion or replacement.
+    trace_fields: bool,
     // Never query this table through the object's public internal methods.
     pub private: HashMap<Key, Property>,
     order: Vec<Rc<str>>,
@@ -150,6 +153,7 @@ impl Object {
             proto,
             extensible: true,
             fields: HashMap::new(),
+            trace_fields: false,
             private: HashMap::new(),
             order: Vec::new(),
             symbols: HashMap::new(),
@@ -168,7 +172,15 @@ impl Object {
         }
         obj
     }
+    pub fn fields(&self) -> &HashMap<Rc<str>, Property> {
+        &self.fields
+    }
+
     pub fn insert(&mut self, name: Rc<str>, desc: Property) {
+        if !self.trace_fields {
+            self.trace_fields = desc.access.is_some();
+            desc.value.trace(&mut |_| self.trace_fields = true);
+        }
         if !self.fields.contains_key(&name) {
             self.order.push(name.clone());
         }
@@ -230,7 +242,15 @@ impl Trace for Object {
         for k in self.private.keys() {
             visit(*k)
         }
-        for p in self.fields.values().chain(self.private.values()) {
+        // A large numeric array can survive many collections between writes.
+        // Symbols, private properties, prototypes and internal slots have
+        // independent edges and must still be visited.
+        let public = self
+            .trace_fields
+            .then(|| self.fields.values())
+            .into_iter()
+            .flatten();
+        for p in public.chain(self.private.values()) {
             p.value.trace(visit);
             if let Some((get, set)) = &p.access {
                 get.trace(visit);

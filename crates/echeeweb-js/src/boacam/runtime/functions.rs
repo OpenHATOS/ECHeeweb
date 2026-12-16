@@ -108,7 +108,7 @@ impl Runtime {
                 && *lexical
                 && self
                     .object(self.global)?
-                    .fields
+                    .fields()
                     .get(name)
                     .is_some_and(|s| !s.configurable)
             {
@@ -135,7 +135,7 @@ impl Runtime {
             let target = if lexical { f.env } else { f.var_env };
             let missing = if target == self.global {
                 let global = self.object(target)?;
-                let missing = !global.fields.contains_key(&name);
+                let missing = !global.fields().contains_key(&name);
                 if missing && !global.extensible {
                     return Err(Fault::Native(
                         NativeError::Type,
@@ -176,7 +176,7 @@ impl Runtime {
         let mut closures = Vec::new();
         for (name, id) in functions.into_iter().rev() {
             if target == self.global
-                && self.object(target)?.fields.get(&name).is_some_and(|p| {
+                && self.object(target)?.fields().get(&name).is_some_and(|p| {
                     !p.configurable && (!p.writable || !p.enumerable || p.access.is_some())
                 })
             {

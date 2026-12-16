@@ -789,6 +789,8 @@ The collector runs after each script and at heap thresholds.
 Set `Limits::stress_gc` to collect before each interpreter step.
 The collector skips permanent objects whose references lead only to other permanent objects.
 It resumes checks for an object when the runtime requests mutable access to it.
+For other objects, the collector can skip the public property values until a write adds a heap reference or an accessor.
+The collector checks prototypes, symbol keys, private fields and internal slots separately.
 
 | Resource | Default limit |
 | --- | --- |

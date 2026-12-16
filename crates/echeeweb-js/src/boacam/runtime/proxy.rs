@@ -259,7 +259,7 @@ impl Runtime {
                 }));
             }
             let obj = self.object(k)?;
-            let mut property = obj.fields.get(name).cloned();
+            let mut property = obj.fields().get(name).cloned();
             if let Some((env, param)) = obj.mapped_parameter(name) {
                 let slot = self
                     .environment(*env)?

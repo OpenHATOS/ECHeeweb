@@ -319,7 +319,7 @@ impl Runtime {
         if self
             .object(self.global)
             .map_err(Fault::exception)?
-            .fields
+            .fields()
             .contains_key(name)
         {
             return Err(Exception::new(ExceptionKind::Engine, "Duplicate host name"));
