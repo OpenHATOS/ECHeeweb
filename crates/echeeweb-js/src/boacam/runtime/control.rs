@@ -65,7 +65,7 @@ impl Runtime {
                 if f.phase == 0 {
                     return f.eval(0, 1);
                 }
-                let target = f.take()?;
+                let target = self.member_key(f.take()?)?;
                 let v = self.read(target.clone())?;
                 let v = self.primitive(v, "number")?;
                 let (old, one) = if matches!(v, V::Big(_)) {
@@ -110,16 +110,19 @@ impl Runtime {
                     };
                     V::text(name)
                 } else {
-                    let deleted = match self.member_key(target)? {
+                    if matches!(
+                        &target,
                         V::Ref {
                             super_this: Some(_),
                             ..
-                        } => {
-                            return Err(Fault::Native(
-                                NativeError::Reference,
-                                "Cannot delete super property",
-                            ));
                         }
+                    ) {
+                        return Err(Fault::Native(
+                            NativeError::Reference,
+                            "Cannot delete super property",
+                        ));
+                    }
+                    let deleted = match self.member_key(target)? {
                         V::Ref {
                             owner: Some(k),
                             name,
@@ -367,8 +370,13 @@ impl Runtime {
             0 => f.eval(0, 1),
             1 => {
                 let target = f.take()?;
-                f.stack.push(target.clone());
-                if op != "=" {
+                if op == "=" {
+                    f.stack.push(target);
+                } else {
+                    // GetValue converts the name on the same reference
+                    // that PutValue will use after the right hand side.
+                    let target = self.member_key(target)?;
+                    f.stack.push(target.clone());
                     let old = self.read(target)?;
                     if (op == "&&=" && !old.truth())
                         || (op == "||=" && old.truth())
@@ -747,7 +755,15 @@ impl Runtime {
             None
         };
         if f.phase == 5 {
-            f.take()?;
+            let value = self.read(f.take()?)?;
+            let decl = child(&f.unit, left, 0)?;
+            self.name_initializer(
+                &f.unit,
+                child(&f.unit, decl, 1)?,
+                child(&f.unit, decl, 0)?,
+                &value,
+            )?;
+            self.write(&f.pop()?, value)?;
             return f.eval(1, 1);
         }
         if f.phase == 0 {
@@ -760,7 +776,16 @@ impl Runtime {
                     Some((Action::Declarator, 2))
                 )
             {
-                return f.eval(0, 5);
+                let decl = child(&f.unit, left, 0)?;
+                let pattern = child(&f.unit, decl, 0)?;
+                let name = functions::binding(&f.unit, pattern)?;
+                f.stack.push(self.resolve(f.env, &name, f.strict())?);
+                f.phase = 5;
+                return Ok(Move::Enter(self.initializer_frame(
+                    f,
+                    child(&f.unit, decl, 1)?,
+                    pattern,
+                )?));
             }
             if let Some((kind, pattern)) = declaration
                 && !kind.is_var()

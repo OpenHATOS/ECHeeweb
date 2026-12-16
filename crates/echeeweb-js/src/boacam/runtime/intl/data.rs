@@ -62,7 +62,7 @@ use super::rules::{Category::*, Condition, Range, Rule};
 #[rustfmt::skip]
 pub(super) fn cardinal(locale: &str) -> Option<&'static [Rule]> {
     match locale {
-        "af" | "an" | "asa" | "az" | "bal" | "bem" | "bez" | "bg" | "brx" | "ce" | "cgg" | "chr" | "ckb" | "dv" | "ee" | "el" | "eo" | "eu" | "fo" | "fur" | "gsw" | "ha" | "haw" | "hu" | "jgo" | "jmc" | "ka" | "kaj" | "kcg" | "kk" | "kkj" | "kl" | "ks" | "ksb" | "ku" | "ky" | "lb" | "lg" | "mas" | "mgo" | "ml" | "mn" | "mr" | "nah" | "nb" | "nd" | "ne" | "nn" | "nnh" | "no" | "no-NO" | "nr" | "ny" | "nyn" | "om" | "or" | "os" | "pap" | "ps" | "rm" | "rof" | "rwk" | "saq" | "sd" | "sdh" | "seh" | "sn" | "so" | "sq" | "ss" | "ssy" | "st" | "syr" | "ta" | "te" | "teo" | "tig" | "tk" | "tn" | "tr" | "ts" | "ug" | "uz" | "ve" | "vo" | "vun" | "wae" | "xh" | "xog" => Some(&[
+        "af" | "an" | "asa" | "az" | "bal" | "bem" | "bez" | "bg" | "brx" | "ce" | "cgg" | "chr" | "ckb" | "dv" | "ee" | "el" | "eo" | "eu" | "fo" | "fur" | "gsw" | "ha" | "haw" | "hu" | "jgo" | "jmc" | "ka" | "kaj" | "kcg" | "kk" | "kkj" | "kl" | "ks" | "ksb" | "ku" | "ky" | "lb" | "lg" | "mas" | "mgo" | "ml" | "mn" | "mr" | "nah" | "nb" | "nd" | "ne" | "nn" | "nnh" | "no" | "nr" | "ny" | "nyn" | "om" | "or" | "os" | "pap" | "ps" | "rm" | "rof" | "rwk" | "saq" | "sd" | "sdh" | "seh" | "sn" | "so" | "sq" | "ss" | "ssy" | "st" | "syr" | "ta" | "te" | "teo" | "tig" | "tk" | "tn" | "tr" | "ts" | "ug" | "uz" | "ve" | "vo" | "vun" | "wae" | "xh" | "xog" => Some(&[
             Rule(One, &[&[Condition(b'n', 0, false, &[(1, 1)])]]),
             Rule(Other, &[]),
         ]),
@@ -97,7 +97,7 @@ pub(super) fn cardinal(locale: &str) -> Option<&'static [Rule]> {
             Rule(One, &[&[Condition(b'n', 0, false, &[(1, 1)])]]),
             Rule(Other, &[]),
         ]),
-        "az-Arab" | "az-Cyrl" | "bal-Latn" | "blt-Latn" | "bm" | "bm-Nkoo" | "bo" | "bs-Cyrl" | "byn-Latn" | "cu-Glag" | "dje-Arab" | "dyo-Arab" | "dz" | "en-Dsrt" | "en-Shaw" | "ff-Adlm" | "ff-Arab" | "ha-Arab" | "hnj" | "id" | "ig" | "ii" | "iu-Latn" | "ja" | "jbo" | "jv" | "jw" | "kaa-Latn" | "kde" | "kea" | "kk-Arab" | "km" | "ko" | "ks-Deva" | "ku-Arab" | "kxv-Deva" | "kxv-Orya" | "kxv-Telu" | "ky-Arab" | "ky-Latn" | "lkt" | "lo" | "ml-Arab" | "mn-Mong" | "mni-Mtei" | "ms" | "ms-Arab" | "my" | "nqo" | "osa" | "pa-Arab" | "sah" | "sat-Deva" | "sd-Deva" | "sd-Khoj" | "sd-Sind" | "ses" | "sg" | "shi-Latn" | "so-Arab" | "sr-Latn" | "su" | "suz-Sunu" | "sw-Arab" | "tg-Arab" | "th" | "to" | "tpi" | "ug-Cyrl" | "und" | "uz-Arab" | "uz-Cyrl" | "vai-Latn" | "wo" | "wo-Arab" | "yo" | "yo-Arab" | "yue" | "yue-Hans" | "zh" | "zh-Hant" => Some(&[
+        "bm" | "bo" | "dz" | "hnj" | "id" | "ig" | "ii" | "ja" | "jbo" | "jv" | "jw" | "kde" | "kea" | "km" | "ko" | "lkt" | "lo" | "ms" | "my" | "nqo" | "osa" | "sah" | "ses" | "sg" | "su" | "th" | "to" | "tpi" | "und" | "wo" | "yo" | "yue" | "zh" => Some(&[
             Rule(Other, &[]),
         ]),
         "br" => Some(&[
@@ -112,7 +112,7 @@ pub(super) fn cardinal(locale: &str) -> Option<&'static [Rule]> {
             Rule(Few, &[&[Condition(b'v', 0, false, &[(0, 0)]), Condition(b'i', 10, false, &[(2, 4)]), Condition(b'i', 100, true, &[(12, 14)])], &[Condition(b'f', 10, false, &[(2, 4)]), Condition(b'f', 100, true, &[(12, 14)])]]),
             Rule(Other, &[]),
         ]),
-        "ca" | "gl" | "it" | "lld" | "pt-AO" | "pt-CH" | "pt-CV" | "pt-FR" | "pt-GQ" | "pt-GW" | "pt-LU" | "pt-MO" | "pt-MZ" | "pt-PT" | "pt-ST" | "pt-TL" | "scn" | "vec" => Some(&[
+        "ca" | "gl" | "it" | "lld" | "pt-PT" | "scn" | "vec" => Some(&[
             Rule(One, &[&[Condition(b'i', 0, false, &[(1, 1)]), Condition(b'v', 0, false, &[(0, 0)])]]),
             Rule(Many, &[&[Condition(b'e', 0, false, &[(0, 0)]), Condition(b'i', 0, true, &[(0, 0)]), Condition(b'i', 1000000, false, &[(0, 0)]), Condition(b'v', 0, false, &[(0, 0)])], &[Condition(b'e', 0, true, &[(0, 5)])]]),
             Rule(Other, &[]),
@@ -281,7 +281,7 @@ pub(super) fn ordinal(locale: &str) -> Option<&'static [Rule]> {
             Rule(Few, &[&[Condition(b'i', 100, false, &[(2, 19)])]]),
             Rule(Other, &[]),
         ]),
-        "am" | "an" | "ar" | "ast" | "az-Arab" | "az-Cyrl" | "bal-Latn" | "blt-Latn" | "bm-Nkoo" | "bs" | "bs-Cyrl" | "byn-Latn" | "ce" | "cs" | "cu-Glag" | "cv" | "da" | "de" | "dje-Arab" | "dsb" | "dyo-Arab" | "el" | "en-Dsrt" | "en-Shaw" | "et" | "eu" | "fa" | "ff-Adlm" | "ff-Arab" | "fi" | "fy" | "gl" | "gsw" | "ha-Arab" | "he" | "hr" | "hsb" | "ia" | "id" | "ie" | "is" | "iu-Latn" | "ja" | "kaa-Latn" | "kk-Arab" | "km" | "kn" | "ko" | "ks-Deva" | "ku-Arab" | "kxv-Deva" | "kxv-Orya" | "kxv-Telu" | "ky" | "ky-Arab" | "ky-Latn" | "lt" | "lv" | "ml" | "ml-Arab" | "mn" | "mn-Mong" | "mni-Mtei" | "ms-Arab" | "my" | "nb" | "nl" | "nn" | "no" | "no-NO" | "pa" | "pa-Arab" | "pl" | "prg" | "ps" | "pt" | "ru" | "sat-Deva" | "sd" | "sd-Deva" | "sd-Khoj" | "sd-Sind" | "sh" | "shi-Latn" | "si" | "sk" | "sl" | "so-Arab" | "sr" | "sr-Latn" | "suz-Sunu" | "sw" | "sw-Arab" | "ta" | "te" | "tg" | "tg-Arab" | "th" | "tpi" | "tr" | "ug-Cyrl" | "und" | "ur" | "uz" | "uz-Arab" | "uz-Cyrl" | "vai-Latn" | "wo-Arab" | "yo-Arab" | "yue" | "yue-Hans" | "zh" | "zh-Hant" | "zu" => Some(&[
+        "am" | "an" | "ar" | "ast" | "bs" | "ce" | "cs" | "cv" | "da" | "de" | "dsb" | "el" | "et" | "eu" | "fa" | "fi" | "fy" | "gl" | "gsw" | "he" | "hr" | "hsb" | "ia" | "id" | "ie" | "is" | "ja" | "km" | "kn" | "ko" | "ky" | "lt" | "lv" | "ml" | "mn" | "my" | "nb" | "nl" | "no" | "pa" | "pl" | "prg" | "ps" | "pt" | "ru" | "sd" | "sh" | "si" | "sk" | "sl" | "sr" | "sw" | "ta" | "te" | "tg" | "th" | "tpi" | "tr" | "und" | "ur" | "uz" | "yue" | "zh" | "zu" => Some(&[
             Rule(Other, &[]),
         ]),
         "as" | "bn" => Some(&[

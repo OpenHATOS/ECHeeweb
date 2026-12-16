@@ -49,9 +49,13 @@ impl Runtime {
         } else {
             self.ordinary(None)?
         };
+        self.temporary.push(out);
+        let mark = self.temporary.len();
         let mut index = 0usize;
         while let Some(item) = self.advance(&iter)? {
             self.tick()?;
+            // Key conversion can run after the callback deletes result.value.
+            item.trace(&mut |k| self.temporary.push(k));
             let key = self
                 .invoke(
                     callback.clone(),
@@ -84,6 +88,7 @@ impl Runtime {
             let n = self.get(group, "length")?.number()? as usize;
             self.property(group, n.to_string().into(), item)?;
             index += 1;
+            self.finish_iteration(mark);
         }
         Ok(V::Object(out))
     }

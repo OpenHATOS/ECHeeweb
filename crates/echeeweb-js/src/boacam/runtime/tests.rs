@@ -4010,11 +4010,11 @@ fn borrowed_generator_methods_resume_in_the_generators_realm() {
 }
 
 #[test]
-fn computed_references_coerce_at_each_read_and_write() {
+fn computed_references_defer_coercion_and_reuse_the_read_key() {
     for stress in [false, true] {
         for src in [
             "let log=[],o={},k={toString(){log.push('key');return 'x'}};o[k]=(log.push('rhs'),42);o.x===42&&log.join()==='rhs,key'",
-            "let log=[],o={x:3},k={toString(){log.push('key');return 'x'}};o[k]+=(log.push('rhs'),2);o.x===5&&log.join()==='key,rhs,key'",
+            "let log=[],o={x:3},k={toString(){log.push('key');return 'x'}};o[k]+=(log.push('rhs'),2);o.x===5&&log.join()==='key,rhs'",
             "let i=0,k={toString(){throw 2}};try{null[k]=++i}catch(e){i===1&&e instanceof TypeError}",
             "let k={toString(){return 'x'}};class B{set x(v){this.y=v}}class C extends B{m(){[super[k]]=[42];return this.y}} new C().m()===42",
             "let o={x:1},k={toString(){return 'x'}};delete o[k] && !('x' in o)",
@@ -4121,9 +4121,15 @@ fn cleanup_waits_for_admission_and_excludes_hook_time() {
     let max = rt.limits.nested_callbacks;
     rt.limits.nested_callbacks = 0;
     assert!(matches!(rt.checkpoint(),Err(e) if e.kind()==ExceptionKind::Limit));
+    let hits = |r: &mut Runtime| match r.run("hits", false, &mut || {}) {
+        Run::Ran(Ok(c)) => c.value,
+        _ => panic!("could not read cleanup counter"),
+    };
+    assert_eq!(hits(&mut rt), Number(0.));
     rt.limits.nested_callbacks = max;
     rt.started -= rt.limits.timeout;
     rt.checkpoint().unwrap();
+    assert_eq!(hits(&mut rt), Number(2.));
     rt.checkpoint().unwrap();
     assert_eq!(rt.into_realm().evaluate_script("hits").unwrap(), Number(2.));
 }
@@ -4181,7 +4187,7 @@ fn private_extensibility_proposal_is_explicit_and_checks_method_group_once() {
 #[test]
 fn locale_scripts_magnitudes_and_primary_time_zones() {
     for src in [
-        "new Intl.PluralRules('pa-PK').select(0)==='other'",
+        "['pa','pa-PK','pa-Arab-PK'].every(l=>[0,1,2].map(n=>new Intl.PluralRules(l).select(n)).join()==='one,one,other')",
         "new Intl.DateTimeFormat('ff-Adlm-GH').resolvedOptions().numberingSystem==='adlm'",
         "let f=l=>new Intl.DateTimeFormat(l,{weekday:'short'}).format(0); f('zh-HK')===f('zh-Hant-HK')&&f('pa-PK')===f('pa-Arab-PK')",
         "let f=t=>new Intl.DateTimeFormat('en',{timeZone:t}).resolvedOptions().timeZone;f('asia/calcutta')==='Asia/Kolkata'&&f('Etc/GMT')==='UTC'&&f('Atlantic/Jan_Mayen')==='Arctic/Longyearbyen'&&f('Europe/Bratislava')==='Europe/Bratislava'&&f('+03')==='+03:00'",
@@ -4216,4 +4222,36 @@ fn long_argument_lists_survive_suspension_and_collection() {
         runtime(false).into_realm().evaluate_script(&src).unwrap(),
         Number(42.)
     );
+}
+
+#[test]
+fn group_by_retains_values_across_callback_and_key_coercion() {
+    let src = "let r={value:{x:42}},n=0,it={[Symbol.iterator](){return this},next(){return n++?{done:true}:r}};Object.groupBy(it,()=>{delete r.value;return {[Symbol.toPrimitive](){gc();return 'a'}}}).a[0].x";
+    let mut rt = runtime(true);
+    rt.register("gc", |cb| {
+        cb.collect();
+        Response::Primitive(Undefined)
+    })
+    .unwrap();
+    assert_eq!(rt.into_realm().evaluate_script(src).unwrap(), Number(42.));
+}
+
+#[test]
+fn reference_order_with_super_and_loop_heads() {
+    for stress in [false, true] {
+        for src in [
+            "class C extends null{m(){delete super.x}}try{C.prototype.m()}catch(e){e instanceof ReferenceError}",
+            "let n=0,k={toString(){n++;return 'x'}};class C{m(){delete super[k]}}try{new C().m()}catch(e){e instanceof ReferenceError&&n===0}",
+            "var x=0;const o={x:42};with(o){for(var x=(delete o.x,1) in {}){} }x===0&&o.x===1",
+            "let i=0,o={a:2},k={toString(){return ++i===1?'a':'b'}};o[k]++;i===1&&o.a===3",
+            "let i=0,o={a:2},k={toString(){return ++i===1?'a':'b'}};o[k]&&=4;i===1&&o.a===4",
+            "let i=0,o={},k={[Symbol.toPrimitive](){i++;return Symbol()}};function* g(){o[k]??=yield 1}let it=g();it.next();it.next(3);i===1&&o[Object.getOwnPropertySymbols(o)[0]]===3",
+        ] {
+            assert_eq!(
+                runtime(stress).into_realm().evaluate_script(src).unwrap(),
+                Boolean(true),
+                "{src}"
+            );
+        }
+    }
 }

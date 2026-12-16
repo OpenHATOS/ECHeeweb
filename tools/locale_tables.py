@@ -325,7 +325,9 @@ def plural_test(clause):
 def plural_tables(supplemental):
     yield "use super::rules::{Category::*, Condition, Rule, Range};"
     samples = set()
-    parents = supplemental("parentLocales")["parentLocale"]
+    # Plurals use their own component parents. The main nonlikelyScript
+    # rule would incorrectly map pa-Arab to the root instead of pa.
+    parents = supplemental("parentLocales")["plurals"]
     for ordinal, name, kind in [(False, "plurals", "cardinal"), (True, "ordinals", "ordinal")]:
         groups = {}
         data = supplemental(name)

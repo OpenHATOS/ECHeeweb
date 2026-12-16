@@ -545,6 +545,10 @@ impl Runtime {
                 let key = self.primitive((*value).clone(), "string")?;
                 key.trace(&mut |k| self.temporary.push(k));
                 *name = key.property_key()?.into();
+                // A string slot alone cannot keep a symbol alive across a yield.
+                if matches!(key, V::Symbol(_)) {
+                    *computed = Some(Rc::new(key));
+                }
             }
         }
         Ok(reference)
