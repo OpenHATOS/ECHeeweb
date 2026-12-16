@@ -1,4 +1,4 @@
-//! A fixed suite of classic scripts with synchronous Test262 assertions.
+//! A fixed suite of classic scripts with Test262 assertions and async completion checks.
 //! Any unsupported operation, failed harness load or exception fails the gate.
 use super::{compat, git, metadata, test_source, variants};
 use echeeweb_js::{
@@ -3679,6 +3679,66 @@ fn boacam_async_function_objects() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_atomic_agents() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "grep",
+            "-lzF",
+            "atomicsHelper.js",
+            revision.as_str(),
+            "--",
+            "test/built-ins/Atomics/*.js",
+        ],
+    )?;
+    let prefix = format!("{revision}:test/built-ins/");
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|name| name.strip_prefix(&prefix))
+        .collect();
+    assert_eq!(cases.len(), 112);
+    run_suite("built-ins", &cases, "BOACAM_AGENT_REPORT", 448)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_atomic_waits() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            revision.as_str(),
+            "test/built-ins/Atomics/wait",
+            "test/built-ins/Atomics/waitAsync",
+        ],
+    )?;
+    let mut cases = Vec::new();
+    for path in names.split_terminator('\0').filter(|p| p.ends_with(".js")) {
+        let meta = metadata(&pinned_input(&repo, &revision, path)?)?;
+        if meta
+            .flags
+            .iter()
+            .any(|flag| matches!(flag.as_str(), "CanBlockIsTrue" | "async"))
+            && !meta.includes.iter().any(|f| f == "atomicsHelper.js")
+        {
+            cases.push(
+                path.strip_prefix("test/built-ins/")
+                    .ok_or("invalid Atomics path")?,
+            );
+        }
+    }
+    assert_eq!(cases.len(), 19);
+    run_suite("built-ins", &cases, "BOACAM_WAIT_REPORT", 76)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_async_language() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let revision = baseline_revision()?;
@@ -4380,6 +4440,8 @@ fn run_suite(
             | "BOACAM_FROM_ASYNC_REPORT"
             | "BOACAM_ASYNC_DISPOSAL_REPORT"
             | "BOACAM_ASYNC_LANGUAGE_REPORT"
+            | "BOACAM_WAIT_REPORT"
+            | "BOACAM_AGENT_REPORT"
     );
     let cross_realm = async_suite
         || matches!(
@@ -4474,11 +4536,13 @@ fn run_suite(
                         | "promiseHelper.js"
                         | "nans.js"
                 ) || (async_suite
-                    && f.as_str() == "asyncHelpers.js"))
+                    && f.as_str() == "asyncHelpers.js")
+                    || (report_var == "BOACAM_AGENT_REPORT" && f == "atomicsHelper.js"))
                 && meta.flags.iter().all(|f| matches!(
                     f.as_str(),
                     "onlyStrict" | "noStrict" | "CanBlockIsFalse" | "generated"
-                ) || (async_suite && f.as_str() == "async")),
+                ) || (async_suite && f.as_str() == "async")
+                    || (report_var == "BOACAM_WAIT_REPORT" && f == "CanBlockIsTrue")),
             "unsupported metadata for {path}"
         );
         let mut scripts = vec![("sta", sta.as_str()), ("assert", assert_js.as_str())];
@@ -4802,7 +4866,19 @@ fn run_suite(
                     limits.timeout = std::time::Duration::from_secs(1200);
                 }
                 let keyed = async_suite && is_promise_proposal(&meta.features);
-                let mut runtime = if keyed {
+                let agents = report_var == "BOACAM_AGENT_REPORT";
+                if agents {
+                    // The helper polls the coordination index while worker threads start.
+                    limits.timeout = std::time::Duration::from_secs(20);
+                    limits.loop_iterations = 1_000_000;
+                    limits.instructions = 32_000_000;
+                }
+                let mut runtime = if agents
+                    || report_var == "BOACAM_WAIT_REPORT"
+                        && meta.flags.iter().any(|flag| flag == "CanBlockIsTrue")
+                {
+                    Runtime::test262_worker(limits)
+                } else if keyed {
                     Runtime::with_await_dictionary_proposal(limits)
                 } else {
                     Runtime::new(limits)
@@ -4827,6 +4903,9 @@ fn run_suite(
                 };
                 if cross_realm {
                     runtime.install_test262_realms().unwrap();
+                }
+                if agents {
+                    runtime.install_test262_agents().unwrap();
                 }
                 if meta
                     .includes
@@ -4945,4 +5024,46 @@ fn run_suite(
     assert_eq!(count, expected);
     assert_eq!(failures, 0);
     Ok(())
+}
+
+#[test]
+fn boacam_job_order_matches_reference_shells() {
+    let source = include_str!("../../compat/testdata/async-order.js");
+    let expected =
+        "generator, get, sync, assimilate, caught reason, finally, resolved 3, yield 1, return 2";
+    for stress_gc in [false, true] {
+        let mut rt = Runtime::new(Limits {
+            stress_gc,
+            ..Limits::default()
+        })
+        .unwrap();
+        let lines = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let output = lines.clone();
+        rt.register("print", move |cb| {
+            output.borrow_mut().push(cb.argument(0));
+            Response::Primitive(ScriptValue::Undefined)
+        })
+        .unwrap();
+        let monitor = rt.monitor();
+        rt.into_realm().evaluate_script(source).unwrap();
+        assert_eq!(
+            *lines.borrow(),
+            vec![Some(ScriptValue::String(expected.into()))]
+        );
+        assert_eq!(monitor.stats().unhandled_rejections, 0);
+        assert_eq!(monitor.stats().pending_jobs, 0);
+    }
+}
+
+#[test]
+fn require_one_async_completion_and_no_failure() {
+    let success = "Test262:AsyncTestComplete".to_owned();
+    let error = "Test262:AsyncTestFailure:Test262Error: failed".to_owned();
+    assert!(async_completion(&[]).is_err());
+    assert!(async_completion(std::slice::from_ref(&success)).is_ok());
+    assert!(async_completion(&[success.clone(), success.clone()]).is_err());
+    assert_eq!(
+        async_completion(&[success, error.clone()]).unwrap_err(),
+        error
+    );
 }

@@ -606,3 +606,75 @@ fn from_async_closes_an_iterator_after_a_rejected_mapper() {
         assert_eq!(text(r, "log.join()"), "close,original");
     });
 }
+
+#[test]
+fn atomics_waiters_use_byte_offsets_and_resume_in_notification_order() {
+    each_mode(|r| {
+        run(
+            r,
+            r#"
+            const b = new SharedArrayBuffer(16);
+            const a = new Int32Array(b);
+            const v = new BigInt64Array(b,8);
+            const log = [];
+            Atomics.waitAsync(a,2,0).value.then(x=>log.push('first '+x));
+            Atomics.waitAsync(v,0,0n).value.then(x=>log.push('second '+x));
+            Atomics.waitAsync(a,0,0).value.then(x=>log.push('other '+x));
+            if (Atomics.notify(a,2,0)!==0 || Atomics.notify(v,0,1)!==1) throw 1;
+            if (Atomics.notify(a,0)!==1 || Atomics.notify(a,2)!==1) throw 2;
+        "#,
+        );
+        assert_eq!(text(r, "log.join()"), "first ok,other ok,second ok");
+        assert_eq!(
+            run(
+                r,
+                "try {Atomics.wait(a,0,1,0)}catch(e){e instanceof TypeError}"
+            ),
+            Boolean(true)
+        );
+        assert_eq!(
+            run(
+                r,
+                "typeof $262 === 'undefined' && typeof setTimeout === 'undefined'"
+            ),
+            Boolean(true)
+        );
+    });
+}
+
+#[test]
+fn shared_workers_keep_their_own_heap_and_cancel_on_drop() {
+    let mut rt = Runtime::test262_worker(Limits {
+        stress_gc: true,
+        ..Limits::default()
+    })
+    .unwrap();
+    rt.install_test262_realms().unwrap();
+    rt.install_test262_agents().unwrap();
+    let mut r = rt.into_realm();
+    assert_eq!(
+        text(
+            &mut r,
+            r#"
+        let secret = 42;
+        const sab = new SharedArrayBuffer(8);
+        const a = new Int32Array(sab);
+        $262.agent.start(`
+            $262.agent.receiveBroadcast(b=>{
+                const x = new Int32Array(b);
+                Atomics.add(x,0,1);
+                $262.agent.report(typeof secret);
+                Atomics.wait(x,1,0);
+            });
+        `);
+        $262.agent.broadcast(sab);
+        let report;
+        while ((report = $262.agent.getReport()) === null) $262.agent.sleep(1);
+        report+':'+Atomics.load(a,0)
+    "#
+        ),
+        "undefined:1"
+    );
+    // The worker can be inside an infinite wait. Drop must cancel and join it.
+    drop(r);
+}

@@ -1,6 +1,6 @@
-//! Each backing store belongs to one interpreter agent. The exclusive runtime
-//! borrow covers the entire read-modify-write operation after user callbacks.
-//! Cross-agent storage will need synchronization and a shared waiter list.
+//! Shared operations hold the backing lock across the read and write, or
+//! across the equality check and waiter registration. Convert user arguments
+//! before taking the lock. Release it before sleeping or creating a promise.
 use super::*;
 
 fn integer(n: f64) -> f64 {
@@ -68,7 +68,7 @@ impl Runtime {
         };
         let store = self.storage(view.buffer)?;
         if !valid
-            || (wait && !store.shared)
+            || (wait && !store.bytes.shared())
             || (store.immutable && !matches!(op, "load" | "notify"))
         {
             return Err(incompatible());
@@ -80,8 +80,18 @@ impl Runtime {
         }
         if op == "notify" {
             // Count conversion can throw even when there are no waiters.
-            self.primitive(arg(args, 2), "number")?.number()?;
-            return Ok(V::Number(0.));
+            let limit = match arg(args, 2) {
+                V::Undefined => usize::MAX,
+                v => integer(self.primitive(v, "number")?.number()?) as usize,
+            };
+            let mut bytes = self.storage_mut(view.buffer)?.bytes.write();
+            let count = match &mut bytes {
+                shared::Access::Private(_) => 0,
+                shared::Access::Shared(block) => block.notify(view.start + i * e.width(), limit),
+            };
+            drop(bytes);
+            self.poll_waiters()?;
+            return Ok(V::Number(count as f64));
         }
         let (value, bits) = if op == "load" {
             (V::Undefined, 0)
@@ -98,7 +108,7 @@ impl Runtime {
         } else {
             f64::NAN
         };
-        if op == "wait" {
+        if op == "wait" && !self.can_block {
             return Err(Fault::Native(
                 NativeError::Type,
                 "The main agent cannot block",
@@ -110,21 +120,42 @@ impl Runtime {
             return Err(incompatible());
         }
         let offset = view.start + i * e.width();
-        let old = e.read(&store.bytes, offset, true).ok_or(Fault::Internal)?;
+        let mut bytes = store.bytes.write();
+        let old = e.read(&bytes, offset, true).ok_or(Fault::Internal)?;
         let current = buffer::encode(e, old).ok_or(Fault::Internal)?;
         let next = match op {
             "load" => return Ok(old.into()),
-            "waitAsync" => {
-                let status = if current != bits {
-                    "not-equal"
-                } else if timeout <= 0. {
-                    "timed-out"
+            "wait" | "waitAsync" => {
+                let waiter = if current == bits && (timeout.is_nan() || timeout > 0.) {
+                    let shared::Access::Shared(block) = &mut bytes else {
+                        return Err(Fault::Internal);
+                    };
+                    let waiter = Waiter::new(offset, timeout);
+                    block.enqueue(&waiter);
+                    Some(waiter)
                 } else {
-                    return Err(Fault::Unsupported("asynchronous Atomics waiter"));
+                    None
                 };
+                drop(bytes);
+                let asynchronous = waiter.is_some();
+                let value = match waiter {
+                    None if current != bits => V::text("not-equal"),
+                    None => V::text("timed-out"),
+                    Some(waiter) if op == "wait" => loop {
+                        self.interrupt()?;
+                        if let Some((_, status)) = waiter.result() {
+                            break V::text(status);
+                        }
+                        waiter.sleep(Duration::from_millis(5));
+                    },
+                    Some(waiter) => self.wait_promise(waiter)?,
+                };
+                if op == "wait" {
+                    return Ok(value);
+                }
                 let result = self.plain()?;
-                self.property(result, "async".into(), V::Bool(false))?;
-                self.property(result, "value".into(), V::text(status))?;
+                self.property(result, "async".into(), V::Bool(asynchronous))?;
+                self.property(result, "value".into(), value)?;
                 return Ok(V::Object(result));
             }
             "store" | "exchange" => bits,
@@ -137,7 +168,7 @@ impl Runtime {
             "xor" => current ^ bits,
             _ => return Err(Fault::Internal),
         };
-        e.write(&mut store.bytes, offset, true, buffer::decode(e, next))
+        e.write(&mut bytes, offset, true, buffer::decode(e, next))
             .ok_or(Fault::Internal)?;
         Ok(if op == "store" { value } else { old.into() })
     }

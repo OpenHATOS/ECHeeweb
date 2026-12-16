@@ -707,7 +707,17 @@ The Rust tests check invalid receivers, error identity and nested errors directl
 
 The suite includes 249 of the 389 pinned Atomics scripts.
 The immutable buffer suite includes nine more Atomics scripts.
-The other 131 scripts need extra agents, asynchronous jobs or waits that block the agent.
+The `waits.tsv` report checks 19 scripts in 76 runs. Seven scripts require a worker that can block.
+The `agents.tsv` report checks 112 scripts in 448 runs with the Test262 agent API.
+The runner starts each test in a dedicated worker thread. The `test262-agents` feature is a test dependency of `xtask`.
+The browser does not install these hooks.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_AGENT_REPORT="$PWD/agents.tsv" \
+  BOACAM_WAIT_REPORT="$PWD/waits.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_atomic_agents boacam_atomic_waits
+```
+
 Some scripts use `assert.throws` to check the constructor of the exception.
 
 The `object.tsv` report covers 3,410 of 3,411 `Object` scripts and 17 of 18 `AsyncFunction` scripts in 13,668 checks.
@@ -748,6 +758,18 @@ At the checkpoint after a script, Boacam runs the jobs in sequence. This include
 The monitor counts jobs and rejections without a handler at the checkpoint.
 It also counts these rejections when a script adds the first handler after the checkpoint.
 Use `cargo test --locked -p echeeweb-js --lib async_tests` to check the sequence and the release of references.
+
+Compare the same job sequence with the pinned d8 and SpiderMonkey shells.
+The script checks thenable resolution, exception handling and two requests to an async generator.
+
+```sh
+"$ECHEEWEB_D8" xtask/compat/testdata/async-order.js
+"$SPIDERMONKEY" xtask/compat/testdata/async-order.js
+cargo test --locked -p xtask boacam_job_order_matches_reference_shells
+```
+
+Each shell prints `generator, get, sync, assimilate, caught reason, finally, resolved 3, yield 1, return 2`.
+The Rust test checks this sequence in both collection modes.
 
 The `iterators` CI task saves these reports for the pinned Test262 revision.
 
@@ -1680,12 +1702,15 @@ Boacam rejects a buffer length or maximum of 2⁴⁷ bytes or more with a `Range
 This implementation limit applies to each buffer. The host also limits the total number of bytes that the interpreter can allocate.
 A typed array constructor converts each array-like element before it reads the next element.
 
-Boacam supports `Atomics` operations on integer typed arrays in one interpreter agent.
+Boacam supports `Atomics` operations on integer typed arrays.
 These operations exclude `Uint8ClampedArray`. The interpreter checks the buffer again after argument conversion before it reads or writes an element.
-The agent has exclusive access to its buffers. Other agents cannot share this storage yet.
-The main agent rejects `Atomics.wait` with a `TypeError`. There are no waiters, so `Atomics.notify` returns zero after validation.
+Each agent has a separate heap. Test workers can share the bytes of a `SharedArrayBuffer`.
+The main agent rejects `Atomics.wait` with a `TypeError`.
 The `Atomics.waitAsync` method returns an immediate result for a value mismatch or an expired timeout.
-A wait that needs a promise gives an unsupported operation error.
+Otherwise, the result contains a promise.
+The interpreter checks for notifications and timeouts at job checkpoints.
+The `Atomics.notify` method selects waiters by byte offset and returns the number of notifications.
+When the test host stops, it cancels the workers and waits for each thread to stop.
 
 Use `ArrayBuffer.prototype.sliceToImmutable()` to copy a range without a call to a custom constructor.
 Use `transferToImmutable()` to detach the source and create a fixed buffer.

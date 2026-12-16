@@ -398,6 +398,17 @@ jobs:
           test -s "$BOACAM_IMMUTABLE_REPORT"
           test -s "$BOACAM_CODEC_REPORT"
 
+      - name: Check Atomics on isolated Test262 workers
+        if: matrix.suite == 'iterators'
+        env:
+          BOACAM_AGENT_REPORT: ${{ runner.temp }}/boacam-reports/agents.tsv
+          BOACAM_WAIT_REPORT: ${{ runner.temp }}/boacam-reports/waits.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_atomic_agents boacam_atomic_waits
+          test -s "$BOACAM_AGENT_REPORT"
+          test -s "$BOACAM_WAIT_REPORT"
+
       - name: Check promises, async execution and resource disposal
         if: matrix.suite == 'iterators'
         env:

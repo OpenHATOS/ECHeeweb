@@ -1521,6 +1521,10 @@ impl Runtime {
         if id.starts_with("ShadowRealm") {
             return self.shadow_builtin(id, this, args, new_target);
         }
+        #[cfg(any(test, feature = "test262-agents"))]
+        if let Some(method) = id.strip_prefix("Agent.") {
+            return self.agent_call(method, args);
+        }
         if id == "Test262.createRealm" {
             return self.create_test_realm();
         }

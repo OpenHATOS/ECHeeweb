@@ -1,5 +1,7 @@
 //! Opt-in classic-script interpreter. The browser host still selects Boa.
 //! The only execution entry point accepts an immutable, verified unit.
+#[cfg(any(test, feature = "test262-agents"))]
+mod agents;
 mod arrays;
 #[cfg(test)]
 mod async_tests;
@@ -266,6 +268,9 @@ pub struct Runtime {
     joining: Vec<Key>,
     kept: std::collections::HashSet<Key>,
     jobs: promise::Queue,
+    can_block: bool,
+    #[cfg(any(test, feature = "test262-agents"))]
+    agents: Option<Box<agents::Host>>,
     registries: Vec<Key>,
     private_extensibility: bool,
     preserve_zone_links: bool,
@@ -275,6 +280,15 @@ pub struct Runtime {
 impl Runtime {
     pub fn new(limits: Limits) -> Result<Self, Exception> {
         Self::configured(limits, false)
+    }
+
+    /// Configure an isolated Test262 worker thread. Browser agents use
+    /// Runtime::new and cannot block on a shared buffer.
+    #[cfg(any(test, feature = "test262-agents"))]
+    pub fn test262_worker(limits: Limits) -> Result<Self, Exception> {
+        let mut rt = Self::new(limits)?;
+        rt.can_block = true;
+        Ok(rt)
     }
 
     /// Opt in to the Test262 await-dictionary proposal for this agent.
@@ -330,6 +344,9 @@ impl Runtime {
             joining: Vec::new(),
             kept: Default::default(),
             jobs: promise::Queue::default(),
+            can_block: false,
+            #[cfg(any(test, feature = "test262-agents"))]
+            agents: None,
             registries: Vec::new(),
             private_extensibility: false,
             preserve_zone_links: false,
@@ -445,6 +462,10 @@ impl Runtime {
         keys.extend(self.kept.iter().copied());
         keys.extend(self.templates.values().map(|(_, key)| *key));
         self.jobs.trace(&mut |k| keys.push(k));
+        #[cfg(any(test, feature = "test262-agents"))]
+        if let Some(host) = &self.agents {
+            host.trace(&mut |k| keys.push(k));
+        }
         self.symbols.roots(&mut keys);
         for frame in &self.frames {
             frame.trace(&mut |key| keys.push(key))
@@ -549,6 +570,8 @@ impl Engine for Runtime {
             .drain_jobs()
             .and_then(|()| self.cleanup_registries())
             .and_then(|()| self.drain_jobs());
+        #[cfg(any(test, feature = "test262-agents"))]
+        let result = result.and_then(|()| self.run_agent_tasks());
         self.publish();
         result.map_err(Fault::exception)
     }

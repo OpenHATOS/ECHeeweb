@@ -136,7 +136,8 @@ impl Runtime {
             (len * 4).div_ceil(3)
         };
         self.charge_text(size)?;
-        let bytes = &self.storage(v.buffer)?.bytes[v.start..v.start + len];
+        let guard = self.storage(v.buffer)?.bytes.read();
+        let bytes = &guard[v.start..v.start + len];
         let mut out = Vec::with_capacity(size);
         if hex {
             for &x in bytes {
@@ -196,31 +197,36 @@ impl Runtime {
             (abc, mode)
         };
         let mut fresh = Vec::new();
-        let out = if let Some(v) = target {
-            let store = self.storage_mut(v.buffer)?;
-            let len = v.span(store).ok_or_else(incompatible)?;
-            &mut store.bytes[v.start..v.start + len]
-        } else {
-            let n = if is_hex {
-                input.len() / 2
+        let (read, written) = {
+            let mut guard;
+            let out = if let Some(v) = target {
+                let store = self.storage_mut(v.buffer)?;
+                let len = v.span(store).ok_or_else(incompatible)?;
+                guard = store.bytes.write();
+                &mut guard[v.start..v.start + len]
             } else {
-                input.len().div_ceil(4) * 3
+                let n = if is_hex {
+                    input.len() / 2
+                } else {
+                    input.len().div_ceil(4) * 3
+                };
+                fresh
+                    .try_reserve_exact(n)
+                    .map_err(|_| Fault::Limit("byte decoding"))?;
+                fresh.resize(n, 0);
+                &mut fresh[..]
             };
-            fresh
-                .try_reserve_exact(n)
-                .map_err(|_| Fault::Limit("byte decoding"))?;
-            fresh.resize(n, 0);
-            &mut fresh[..]
-        };
-        let (read, written) = if is_hex {
-            hex(&input, out)?
-        } else {
-            base64(&input, out, abc, mode)?
+            if is_hex {
+                hex(&input, out)?
+            } else {
+                base64(&input, out, abc, mode)?
+            }
         };
         if target.is_none() {
             let buffer = self.allocate_buffer(written, None, false)?;
             self.storage_mut(buffer)?
                 .bytes
+                .write()
                 .copy_from_slice(&fresh[..written]);
             return Ok(V::Object(self.attach(
                 "Uint8Array",

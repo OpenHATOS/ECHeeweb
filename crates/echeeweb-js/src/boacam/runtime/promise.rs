@@ -93,17 +93,25 @@ enum Job {
 #[derive(Default)]
 pub(super) struct Queue {
     ready: VecDeque<Job>,
+    waiting: Vec<(std::sync::Arc<views::Waiter>, Key)>,
     // Only hold newly rejected promises until the checkpoint. A late
     // handler uses the reported bit, without a permanent rejection root.
     rejected: Vec<Key>,
 }
 impl Queue {
+    #[cfg(any(test, feature = "test262-agents"))]
+    pub(super) fn waiting(&self) -> bool {
+        !self.waiting.is_empty()
+    }
     pub(super) fn len(&self) -> usize {
         self.ready.len()
     }
 }
 impl Trace for Queue {
     fn trace(&self, visit: &mut dyn FnMut(Key)) {
+        for (_, target) in &self.waiting {
+            visit(*target);
+        }
         for job in &self.ready {
             job.trace(visit)
         }
@@ -620,8 +628,40 @@ impl Runtime {
             }
         }
     }
+    pub(super) fn wait_promise(&mut self, waiter: std::sync::Arc<views::Waiter>) -> Js<V> {
+        self.charge_slot("")?;
+        let proto = self.intrinsic("Promise.prototype")?;
+        let key = self.alloc(Cell::Object(JsObject::new(
+            Some(proto),
+            ObjectKind::Promise(Box::default()),
+        )))?;
+        self.jobs.waiting.push((waiter, key));
+        Ok(V::Object(key))
+    }
+
+    pub(super) fn poll_waiters(&mut self) -> Js<()> {
+        let mut ready = Vec::new();
+        self.jobs.waiting.retain(|(waiter, key)| {
+            if let Some((time, status)) = waiter.result() {
+                ready.push((time, status, *key));
+                false
+            } else {
+                true
+            }
+        });
+        ready.sort_by_key(|entry| entry.0);
+        for (_, status, key) in ready {
+            self.settle_promise(key, V::text(status), false)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn drain_jobs(&mut self) -> Js<()> {
-        while !self.jobs.ready.is_empty() {
+        loop {
+            self.poll_waiters()?;
+            if self.jobs.ready.is_empty() {
+                break;
+            }
             self.tick()?;
             if self.limits.stress_gc || self.heap.len() >= self.next_collection {
                 self.collect(&[]);
