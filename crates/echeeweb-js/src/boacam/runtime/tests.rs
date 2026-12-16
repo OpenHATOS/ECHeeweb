@@ -3436,3 +3436,26 @@ fn temporal_instants_and_calendar_fields() {
         }
     }
 }
+
+#[test]
+fn function_instance_hooks_and_caller_boundaries() {
+    for stress in [false, true] {
+        for script in [
+            "let mark={ [Symbol.hasInstance](v){return this===mark && v===42} }; 42 instanceof mark && !(1 instanceof mark)",
+            "function F(){} let B=F.bind(null); Object.defineProperty(F,Symbol.hasInstance,{value:x=>x===1}); 1 instanceof B",
+            "function a(){return b()} function b(){return b.caller} a()===a && b.caller===null",
+            "function a(){'use strict';return b()} function b(){return b.caller} a()===null",
+            "function a(){'use strict';return b()} function b(){return b.caller} Object.defineProperty(a,'caller',Object.getOwnPropertyDescriptor(b,'caller')); a()===null",
+            "function a(){return eval('b()')} function b(){return b.caller} a()===null",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(script)
+                    .unwrap_or_else(|e| panic!("{script}: {e:?}")),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}

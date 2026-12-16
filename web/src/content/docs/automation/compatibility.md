@@ -646,6 +646,11 @@ The prototype of `Object.prototype` stays null.
 The restricted properties `caller` and `arguments` share one frozen function per realm.
 
 The `intrinsics` job saves the object, prototype, function source, `eval`, primitive, date, instant, duration, utility and numeric reports for 30 days.
+
+The `functions.tsv` report checks 416 scripts in 1,414 runs. It excludes 13 scripts that need another realm and 80 source text scripts.
+It covers function creation, calls, construction, bound functions and `Symbol.hasInstance`.
+Only ordinary non-strict functions have the legacy `caller` accessor. It does not expose a strict caller.
+
 The `function-source.tsv` report checks 59 of 80 scripts for `Function.prototype.toString`.
 It runs 236 checks with the Test262 helper `nativeFunctionMatcher.js` where specified.
 The other 21 scripts require asynchronous functions.
@@ -738,6 +743,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_OBJECT_REPORT="$PWD/object.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_object -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PROTOTYPE_REPORT="$PWD/prototypes.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_prototypes -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_FUNCTION_REPORT="$PWD/functions.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_function_objects -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_SOURCE_TEXT_REPORT="$PWD/function-source.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_function_source -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_EVAL_REPORT="$PWD/eval-code.tsv" BOACAM_EVAL_FN_REPORT="$PWD/eval.tsv" \

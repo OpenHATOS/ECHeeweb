@@ -90,6 +90,18 @@ impl Runtime {
         }
         Ok(V::Undefined)
     }
+    // GetFunctionRealm still visits proxies in a single realm. A prototype
+    // getter may revoke a proxy before construction falls back to a default.
+    pub(super) fn check_function_realm(&mut self, mut key: Key) -> Js<()> {
+        loop {
+            self.tick()?;
+            key = match self.object(key)?.kind {
+                Kind::Proxy { pair, .. } => pair.ok_or_else(invalid)?.0,
+                Kind::Bound { target, .. } => target,
+                _ => return Ok(()),
+            };
+        }
+    }
     pub(super) fn is_array(&mut self, v: &V) -> Js<bool> {
         let V::Object(mut k) = *v else {
             return Ok(false);

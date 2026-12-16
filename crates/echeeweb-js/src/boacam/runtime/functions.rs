@@ -308,6 +308,35 @@ impl Runtime {
         Ok(())
     }
 
+    // The legacy accessor is available only on ordinary non-strict functions.
+    // Stop at the immediate caller, including strict and eval boundaries.
+    pub(super) fn legacy_caller(&self, this: V) -> Js<V> {
+        let key = this.key()?;
+        let eligible = |k: Key| {
+            matches!(self.heap.get(k), Some(Cell::Function { properties, .. })
+                if matches!(properties.kind, ObjectKind::SloppyFunction))
+        };
+        if !eligible(key) {
+            return Err(Fault::Native(NativeError::Type, "Restricted caller"));
+        }
+        let mut active = false;
+        for frame in self.frames.iter().rev() {
+            if frame.eval_code || frame.id == 0 {
+                break;
+            }
+            if let Some(callee) = frame.callee {
+                if active {
+                    return Ok(if eligible(callee) {
+                        V::Object(callee)
+                    } else {
+                        V::Null
+                    });
+                }
+                active = callee == key;
+            }
+        }
+        Ok(V::Null)
+    }
     pub(super) fn closure(&mut self, f: &Frame, id: u32, arrow: bool) -> Js<V> {
         self.make_closure(f, id, arrow, None)
     }
@@ -401,6 +430,22 @@ impl Runtime {
             V::text("")
         };
         self.function_metadata(key, length as f64, name)?;
+        if !generator && !asynchronous && !arrow && !method {
+            let body = child(&f.unit, id, arity - 1)?;
+            if !f.unit.metadata().scopes[f.unit.blocks()[body as usize].scope].strict {
+                self.object_mut(key)?.kind = ObjectKind::SloppyFunction;
+                let getter = V::Object(self.intrinsic("Function.legacyCaller")?);
+                self.define_own(
+                    key,
+                    "caller".into(),
+                    Property {
+                        configurable: false,
+                        enumerable: false,
+                        ..Property::accessor(getter, V::Undefined)
+                    },
+                )?;
+            }
+        }
         if generator || (!asynchronous && !arrow && !method) {
             let prototype = if generator {
                 self.ordinary(Some(self.intrinsic("Generator.prototype")?))?
@@ -796,10 +841,7 @@ impl Runtime {
             self.define(env, classes::THIS.into(), V::Uninitialized, true, false)?;
             self.resolve(env, classes::THIS, true)?
         } else if let Some(new) = new_target {
-            let proto = match self.get(new, "prototype")? {
-                V::Object(k) => k,
-                _ => self.intrinsic("Object.prototype")?,
-            };
+            let proto = self.constructor_prototype(new, "Object")?;
             V::Object(self.ordinary(Some(proto))?)
         } else if let Some(v) = receiver {
             v
@@ -886,6 +928,7 @@ impl Runtime {
             self.define(env, "arguments".into(), V::Object(object), !strict, false)?;
         }
         let mut frame = Frame::new(unit.clone(), body, env, var_env, this);
+        frame.callee = Some(key);
         if let Some(new) = new_target {
             frame.new_target = V::Object(new)
         } else if let ObjectKind::Arrow(target) = &self.object(key)?.kind {

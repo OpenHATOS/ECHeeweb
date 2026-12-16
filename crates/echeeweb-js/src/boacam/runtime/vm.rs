@@ -45,6 +45,8 @@ pub(super) struct Frame {
     pub eval_code: bool,
     pub inferred_name: Option<Rc<str>>,
     pub parameter_env: Option<Key>,
+    // Set only on a function body, never on its child expression frames.
+    pub callee: Option<Key>,
     pub receiver: V,
     pub new_target: V,
     pub pc: usize,
@@ -67,6 +69,9 @@ impl Trace for Frame {
         }
         if let Some(pattern) = &self.pattern {
             pattern.trace(visit);
+        }
+        if let Some(key) = self.callee {
+            visit(key);
         }
         visit(self.env);
         visit(self.var_env);
@@ -100,6 +105,7 @@ impl Frame {
             eval_code: false,
             inferred_name: None,
             parameter_env: None,
+            callee: None,
             receiver,
             new_target: V::Undefined,
             pc: 0,

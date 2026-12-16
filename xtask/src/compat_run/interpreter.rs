@@ -3305,6 +3305,35 @@ fn boacam_locale_methods() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_function_objects() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Function",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        // The separate source report checks toString. Thirteen scripts
+        // require the Test262 host to create another realm.
+        .filter(|p| {
+            p.ends_with(".js")
+                && !p.starts_with("Function/prototype/toString/")
+                && !p.contains("-realm")
+        })
+        .collect();
+    assert_eq!(cases.len(), 416);
+    run_suite("built-ins", &cases, "BOACAM_FUNCTION_REPORT", 1414)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_function_source() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(

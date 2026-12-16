@@ -11,6 +11,7 @@ pub(super) enum Kind {
     Method,
     GeneratorFunction,
     AsyncFunction,
+    SloppyFunction,
     Generator(generator::State),
     AutoAccessor {
         token: Key,
@@ -295,7 +296,10 @@ impl Runtime {
     pub(super) fn constructor_prototype(&mut self, new: Key, class: &str) -> Js<Key> {
         match self.get(new, "prototype")? {
             V::Object(k) => Ok(k),
-            _ => self.intrinsic(&format!("{class}.prototype")),
+            _ => {
+                self.check_function_realm(new)?;
+                self.intrinsic(&format!("{class}.prototype"))
+            }
         }
     }
     pub(super) fn plain(&mut self) -> Js<Key> {

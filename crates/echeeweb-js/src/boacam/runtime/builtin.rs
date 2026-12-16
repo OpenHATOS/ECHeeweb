@@ -1323,7 +1323,16 @@ impl Runtime {
             target.insert(field, Property::hidden(V::Object(func)));
         }
         let throw = V::Object(self.install_function("%ThrowTypeError%", "", 0)?);
+        self.install_function("Function.legacyCaller", "get caller", 0)?;
         let functions = self.intrinsic("Function.prototype")?;
+        let method = self.install_function("Function.hasInstance", "[Symbol.hasInstance]", 1)?;
+        let symbol = self.symbols.well_known("hasInstance")?;
+        let field: Rc<str> = symbol.symbol_name().into();
+        self.object_mut(functions)?
+            .symbols
+            .insert(field.clone(), symbol);
+        self.object_mut(functions)?
+            .insert(field, Property::fixed(V::Object(method)));
         for name in ["caller", "arguments"] {
             self.object_mut(functions)?.insert(
                 name.into(),
@@ -1624,6 +1633,8 @@ impl Runtime {
             }
             "Array.of" => self.array_of(args.iter().cloned()),
             "Array.isArray" => Ok(V::Bool(self.is_array(&first)?)),
+            "Function.legacyCaller" => self.legacy_caller(this),
+            "Function.hasInstance" => self.ordinary_has_instance(&this, &arg(args, 0)),
             "Function.prototype.toString" => self.function_source(this),
             "Function.prototype.bind" => self.bind_function(this, args),
             "Function.prototype.call" => {

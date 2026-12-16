@@ -339,6 +339,21 @@ impl Runtime {
         }
         Ok(V::String(result.into()))
     }
+    pub(super) fn ordinary_has_instance(&mut self, constructor: &V, value: &V) -> Js<V> {
+        if !self.callable(constructor) {
+            return Ok(V::Bool(false));
+        }
+        let k = constructor.key()?;
+        if let ObjectKind::Bound { target, .. } = self.object(k)?.kind {
+            // A bound target can define its own @@hasInstance method.
+            return self.binary("instanceof", value, &V::Object(target));
+        }
+        let V::Object(instance) = value else {
+            return Ok(V::Bool(false));
+        };
+        let proto = self.get(k, "prototype")?.key()?;
+        Ok(V::Bool(self.inherits(*instance, proto)?))
+    }
     pub(super) fn binary(&mut self, op: &str, a: &V, b: &V) -> Js<V> {
         if op == "in" {
             let target = b.key()?;
@@ -346,19 +361,19 @@ impl Runtime {
             return Ok(V::Bool(self.has(target, &key)?));
         }
         if op == "instanceof" {
+            let target = b.key()?;
+            let name = self.symbols.well_known("hasInstance")?.symbol_name();
+            let method = self.get(target, &name)?;
+            if !method.nullish() {
+                return Ok(V::Bool(
+                    self.invoke(method, b.clone(), std::slice::from_ref(a), false)?
+                        .truth(),
+                ));
+            }
             if !self.callable(b) {
                 return Err(Fault::Native(NativeError::Type, "Not callable"));
             }
-            let V::Object(k) = a else {
-                return Ok(V::Bool(false));
-            };
-            let mut target = b.key()?;
-            while let ObjectKind::Bound { target: inner, .. } = self.object(target)?.kind {
-                self.tick()?;
-                target = inner;
-            }
-            let proto = self.get(target, "prototype")?.key()?;
-            return Ok(V::Bool(self.inherits(*k, proto)?));
+            return self.ordinary_has_instance(b, a);
         }
         if matches!(op, "===" | "!==") {
             return Ok(V::Bool((a == b) == (op == "===")));
