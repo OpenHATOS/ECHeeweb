@@ -643,7 +643,7 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_REALM_REPORT="$PWD/realms.tsv" \
 The `realms.tsv` report covers 161 built-in scripts in 642 checks.
 The `realms-intl.tsv` report covers 11 locale scripts in 44 checks.
 These reports exclude `ShadowRealm`, promises, asynchronous disposal and `Array.fromAsync`.
-One more script calls `next()` on an async generator. It needs promise jobs.
+The `async-iteration.tsv` report includes the cross-realm script that calls `next()` on an async generator.
 
 ### Check ShadowRealm
 
@@ -659,8 +659,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_SHADOW_REPORT="$PWD/shadow.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_shadow_realm -- --ignored --nocapture
 ```
 
-The intrinsics job checks 58 of 64 scripts in 232 runs.
-Two more scripts call async functions. Four scripts need module imports and promise jobs.
+The intrinsics task checks 60 of 64 scripts in 240 runs.
+Two scripts call async functions through wrappers. The other four scripts need module imports.
 The interpreter checks the receiver and arguments of `importValue()`. It reports a valid import request as unsupported.
 
 ### Check the Boacam built-ins with Test262
@@ -710,10 +710,10 @@ The immutable buffer suite includes nine more Atomics scripts.
 The other 131 scripts need extra agents, asynchronous jobs or waits that block the agent.
 Some scripts use `assert.throws` to check the constructor of the exception.
 
-The `object.tsv` report covers 3,408 of 3,411 `Object` scripts and 17 of 18 `AsyncFunction` scripts in 13,660 checks.
+The `object.tsv` report covers 3,410 of 3,411 `Object` scripts and 17 of 18 `AsyncFunction` scripts in 13,668 checks.
 It checks property descriptors, primitive conversions, array length changes and the effects of resizable buffers on typed arrays.
-The async function checks cover construction, prototypes and function attributes. Async calls need the job queue.
-Two scripts need another realm. Two `Object` scripts need promises.
+The async function checks cover construction, prototypes and function attributes. Async functions use the queue for promise reactions.
+Two scripts need another realm. The report includes the two `Object` scripts that use promises.
 
 The `prototypes.tsv` report covers 49 scripts in 196 checks.
 These include all 15 `Object.prototype.__proto__` scripts, 21 function prototype scripts and 13 of the 14 `ThrowTypeError` scripts.
@@ -735,10 +735,41 @@ For callable proxies and bound functions, it returns native function syntax with
 
 The `async-functions.tsv` report covers 42 scripts in 168 checks.
 In addition to source text, it checks 15 `AsyncGeneratorFunction` scripts, two generator prototype scripts and four `Symbol.asyncIterator` scripts.
-The other eight constructor scripts need promises or a second realm.
+The async iteration report covers seven more constructor scripts. The cross-realm report covers the last script.
 An async generator call initializes the parameters and creates a suspended generator.
 The interpreter keeps its frame alive across collections. Synchronous generator methods reject that receiver.
-The async generator still needs the promise job queue to resume.
+The methods `next`, `return` and `throw` add requests to the queue of that generator.
+The generator processes requests in sequence.
+
+#### Check promises and async iteration
+
+Each agent has one queue for promise jobs. All realms of that agent share the queue.
+At the checkpoint after a script, Boacam runs the jobs in sequence. This includes jobs that other jobs add.
+The monitor counts jobs and rejections without a handler at the checkpoint.
+It also counts these rejections when a script adds the first handler after the checkpoint.
+Use `cargo test --locked -p echeeweb-js --lib async_tests` to check the sequence and the release of references.
+
+The `iterators` CI task saves three reports for the pinned Test262 revision.
+
+| Report | Scripts | Checks | Scope |
+| --- | ---: | ---: | --- |
+| `promise.tsv` | 643 | 2,560 | Promise construction, resolution, thenables, reactions and static methods |
+| `promise-proposals.tsv` | 89 | 356 | The `await-dictionary` proposal only |
+| `async-iteration.tsv` | 100 | 400 | Async generators, synchronous iterator adapters and async iterator disposal |
+
+The default interpreter excludes `Promise.allKeyed` and `Promise.allSettledKeyed`.
+The proposal tests use `Runtime::with_await_dictionary_proposal` to install these methods in each realm of the test agent.
+For a script with the `async` flag, the test requires one success signal from the Test262 `$DONE` function.
+The test fails if the function reports an error or if the number of signals is incorrect.
+
+```sh
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_PROMISE_REPORT="$PWD/promise.tsv" \
+  BOACAM_PROMISE_PROPOSAL_REPORT="$PWD/promise-proposals.tsv" \
+  BOACAM_ASYNC_ITERATION_REPORT="$PWD/async-iteration.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_promise boacam_async_iteration
+```
+
+#### Check eval and primitive values
 
 The `eval.tsv` report covers all 10 scripts for the global `eval` function in 40 checks.
 The `eval-code.tsv` report covers 294 of 347 scripts in 800 checks.
@@ -748,10 +779,10 @@ Strict code keeps its declarations in a separate scope.
 For a runtime syntax error, the outer script must compile first.
 A thrown string does not satisfy the check.
 
-The `primitive.tsv` report covers 858 of 893 scripts in 3,402 checks.
+The `primitive.tsv` report covers 859 of 893 scripts in 3,406 checks.
 It tests `Boolean`, `Number`, `BigInt`, `Symbol`, the global object, global constants, `isFinite` and `isNaN`.
 It also tests the error constructors, `ThrowTypeError` and the `stack` accessor.
-Of the other scripts, 34 need another realm and one needs `Promise`.
+The other 34 scripts need another realm.
 
 The `date.tsv` report covers 607 of 610 scripts for `Date` in 2,428 checks.
 The local time zone in Boacam is UTC.
@@ -1245,7 +1276,7 @@ Boacam records up to 32 source offsets in UTF-16 code units.
 The trace excludes host file paths and local variables.
 The setter accepts only strings. It can create an own property that hides the trace.
 
-Decorators, async calls and modules remain incomplete.
+Boacam does not have full support for decorators, async resource management or modules.
 The interpreter does not send unsupported scripts to Boa.
 
 #### Exact times

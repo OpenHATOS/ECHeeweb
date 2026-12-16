@@ -138,9 +138,16 @@ impl Trace for Kind {
                     v.trace(visit)
                 }
             }
-            Kind::Generator(state) | Kind::AsyncGenerator(state) => state.trace(visit),
+            Kind::AsyncFromSync(iter, next) => {
+                iter.trace(visit);
+                next.trace(visit);
+            }
+            Kind::Generator(state) => state.trace(visit),
+            Kind::AsyncGenerator(state) => state.trace(visit),
+            Kind::Promise(p) => p.trace(visit),
+            Kind::PromiseFunction(f) => f.trace(visit),
             Kind::Class(c) => c.trace(visit),
-            Kind::Arrow(v) => v.trace(visit),
+            Kind::Arrow(v, _) => v.trace(visit),
             Kind::AutoAccessor { token, .. } => visit(*token),
             Kind::Helper(state) => state.trace(visit),
             Kind::WrappedIterator(iter, next) => {

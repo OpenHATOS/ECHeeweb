@@ -59,6 +59,19 @@ impl Runtime {
         Ok(())
     }
 
+    // Promise.any creates the errors list directly, without invoking
+    // user code through AggregateError or Array.prototype[Symbol.iterator].
+    pub(super) fn aggregate_rejection(&mut self, errors: Key) -> Js<V> {
+        let proto = self.intrinsic("AggregateError.prototype")?;
+        let stack = self.error_stack()?;
+        let key = self.alloc(Cell::Object(JsObject::new(
+            Some(proto),
+            ObjectKind::Error(stack),
+        )))?;
+        self.error_property(key, "errors", V::Object(errors))?;
+        Ok(V::Object(key))
+    }
+
     pub(super) fn native_error(&mut self, kind: NativeError, message: &str) -> Js<V> {
         let proto = self.intrinsic(&format!("{}.prototype", kind.name()))?;
         self.charge_text(message.len())?;

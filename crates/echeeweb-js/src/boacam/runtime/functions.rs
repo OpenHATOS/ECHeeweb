@@ -393,7 +393,7 @@ impl Runtime {
                 if generator {
                     ObjectKind::GeneratorFunction { asynchronous }
                 } else if arrow {
-                    ObjectKind::Arrow(f.new_target.clone())
+                    ObjectKind::Arrow(f.new_target.clone(), asynchronous)
                 } else if asynchronous {
                     ObjectKind::AsyncFunction
                 } else if method {
@@ -670,6 +670,7 @@ impl Runtime {
             && self.heap.realm_of(key) == Some(self.heap.realm)
             && matches!(self.heap.get(key), Some(Cell::Function { .. }))
             && !matches!(&self.object(key)?.kind,ObjectKind::Class(c) if c.default)
+            && !self.is_async_callable(key)?
         {
             let (frame, expr) =
                 self.function_frame(key, receiver, args, construct.then_some(key))?;
@@ -686,7 +687,14 @@ impl Runtime {
         f.result(value)
     }
 
-    fn finish_call(
+    fn is_async_callable(&self, key: Key) -> Js<bool> {
+        Ok(matches!(
+            self.object(key)?.kind,
+            ObjectKind::AsyncFunction | ObjectKind::Arrow(_, true)
+        ))
+    }
+
+    pub(super) fn finish_call(
         &mut self,
         completed: Js<V>,
         expression: bool,
@@ -845,6 +853,10 @@ impl Runtime {
                 kind: ObjectKind::Revoker(_),
                 ..
             })) if !construct => self.revoke(key),
+            Some(Cell::Object(JsObject {
+                kind: ObjectKind::PromiseFunction(f),
+                ..
+            })) if !construct => self.promise_call(f.clone(), args),
             Some(Cell::Native(index, _)) if !construct => self.host(args, *index),
             Some(Cell::Object(JsObject {
                 kind: ObjectKind::Builtin(id, _),
@@ -858,6 +870,9 @@ impl Runtime {
                     },
                 ..
             }) if c.default => self.default_constructor(key, c.clone(), args, new_target),
+            Some(Cell::Function { .. }) if !construct && self.is_async_callable(key)? => {
+                self.call_async(key, receiver, args)
+            }
             Some(Cell::Function { .. }) => {
                 let (frame, expr) = self.function_frame(key, receiver, args, new_target)?;
                 if let ObjectKind::GeneratorFunction { asynchronous } = self.object(key)?.kind {
@@ -880,7 +895,7 @@ impl Runtime {
             _ => Err(Fault::Native(NativeError::Type, "Value is not callable")),
         }
     }
-    fn function_frame(
+    pub(super) fn function_frame(
         &mut self,
         key: Key,
         this_arg: V,
@@ -907,24 +922,9 @@ impl Runtime {
             ));
         }
         let (expression, arity) = match action(&unit, id) {
-            Some((
-                Action::Arrow {
-                    expression,
-                    asynchronous: false,
-                },
-                arity,
-            )) => (*expression, arity),
-            Some((
-                Action::Function {
-                    asynchronous: false,
-                    ..
-                }
-                | Action::Function {
-                    generator: true, ..
-                },
-                arity,
-            )) => (false, arity),
-            _ => return Err(Fault::Unsupported("async or generator call")),
+            Some((Action::Arrow { expression, .. }, arity)) => (*expression, arity),
+            Some((Action::Function { .. }, arity)) => (false, arity),
+            _ => return Err(Fault::Internal),
         };
         let ordinary = receiver.is_none();
         let params = child(&unit, id, arity - 2)?;
@@ -1051,7 +1051,7 @@ impl Runtime {
         frame.callee = Some(key);
         if let Some(new) = new_target {
             frame.new_target = V::Object(new)
-        } else if let ObjectKind::Arrow(target) = &self.object(key)?.kind {
+        } else if let ObjectKind::Arrow(target, _) = &self.object(key)?.kind {
             frame.new_target = target.clone()
         }
         for i in 0..count {

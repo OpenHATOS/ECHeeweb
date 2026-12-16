@@ -54,7 +54,7 @@ impl Runtime {
         // Keep the brands separate. Synchronous next, throw and return
         // must never enter a frame that requires promise jobs.
         let kind = if asynchronous {
-            ObjectKind::AsyncGenerator(state)
+            ObjectKind::AsyncGenerator(Box::new(promise::AsyncGenerator::new(state)))
         } else {
             ObjectKind::Generator(state)
         };
@@ -143,12 +143,42 @@ impl Runtime {
             };
             f.phase = 2;
             if !delegate {
+                if self.in_async_generator() {
+                    return self.await_value(value);
+                }
                 return Ok(Move::Suspend(self.iter_result(value, false)?));
             }
-            let (iterator, next) = self.iterator(value)?;
+            let (iterator, next) = if self.in_async_generator() {
+                self.async_iterator(value)?
+            } else {
+                self.iterator(value)?
+            };
             f.stack.push(iterator);
             f.stack.push(next);
             Ok(V::Undefined)
+        } else if !delegate && f.phase == 2 && self.in_async_generator() {
+            f.phase = 3;
+            let value = f.take()?;
+            return Ok(Move::Suspend(self.iter_result(value, false)?));
+        } else if delegate && matches!(f.phase, 4 | 5) {
+            let result = f.take()?.key()?;
+            let done = self.get(result, "done")?.truth();
+            let value = self.get(result, "value")?;
+            if !done {
+                f.phase = 2;
+                return Ok(Move::Suspend(self.iter_result(value, false)?));
+            }
+            return if f.phase == 5 {
+                Err(Fault::Return(value))
+            } else {
+                f.result(value)
+            };
+        } else if delegate && f.phase == 6 {
+            f.take()?.key()?;
+            return Err(Fault::Native(
+                NativeError::Type,
+                "Iterator has no throw method",
+            ));
         } else if delegate {
             f.take()
         } else {
@@ -173,7 +203,16 @@ impl Runtime {
             Err(Fault::Throw(v)) => {
                 let method = self.get(iterator.key()?, "throw")?;
                 if method.nullish() {
-                    self.close_iterator(&(iterator.clone(), next.clone()))?;
+                    if self.in_async_generator() {
+                        let close = self.get(iterator.key()?, "return")?;
+                        if !close.nullish() {
+                            let result = self.invoke(close, iterator.clone(), &[], false)?;
+                            f.phase = 6;
+                            return self.await_value(result);
+                        }
+                    } else {
+                        self.close_iterator(&(iterator.clone(), next.clone()))?;
+                    }
                     return Err(Fault::Native(
                         NativeError::Type,
                         "Iterator has no throw method",
@@ -184,6 +223,10 @@ impl Runtime {
             Err(e) => return Err(e),
         };
         let result = self.invoke(method, iterator.clone(), &[value], false)?;
+        if self.in_async_generator() {
+            f.phase = if returning { 5 } else { 4 };
+            return self.await_value(result);
+        }
         let key = result.key()?;
         if !self.get(key, "done")?.truth() {
             return Ok(Move::Suspend(result));

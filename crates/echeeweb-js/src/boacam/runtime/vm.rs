@@ -11,6 +11,7 @@ pub(super) enum Move {
     Enter(Frame),
     Done(V),
     Suspend(V),
+    Await(Key),
 }
 
 pub(super) fn action(unit: &Bytecode, id: u32) -> Option<(&Action, usize)> {
@@ -302,9 +303,9 @@ impl Runtime {
                 return Err(Fault::Limit("operands"));
             }
             match result {
-                Ok(Move::Suspend(result)) => {
+                Ok(out @ (Move::Suspend(_) | Move::Await(_))) => {
                     self.frames.push(f);
-                    return Ok(Move::Suspend(result));
+                    return Ok(out);
                 }
                 Ok(Move::Next) => self.frames.push(f),
                 Ok(Move::Enter(next)) => {
@@ -386,7 +387,21 @@ impl Runtime {
                 let value = match operation {
                     Operation::Deferred(a) => return self.deferred(f, a, *argc as usize),
                     Operation::This => self.read(f.receiver.clone())?,
-                    Operation::FunctionReturn => return Err(Fault::Return(self.read(f.pop()?)?)),
+                    Operation::FunctionReturn => {
+                        if f.incoming.is_some() {
+                            return Err(Fault::Return(f.take()?));
+                        }
+                        let value = self.read(f.pop()?)?;
+                        if self.in_async_generator()
+                            && matches!(
+                                unit.blocks()[f.id as usize].code.first().map(|i| &i.op),
+                                Some(Op::Eval(_))
+                            )
+                        {
+                            return self.await_value(value);
+                        }
+                        return Err(Fault::Return(value));
+                    }
                     Operation::ReferenceError => {
                         return Err(Fault::Native(
                             NativeError::Reference,

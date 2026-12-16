@@ -60,6 +60,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("AggregateError", "AggregateError.prototype", 2),
     ("SuppressedError", "SuppressedError.prototype", 3),
     ("Symbol", "Symbol.prototype", 0),
+    ("Promise", "Promise.prototype", 1),
     ("Map", "Map.prototype", 0),
     ("Set", "Set.prototype", 0),
     ("WeakMap", "WeakMap.prototype", 0),
@@ -636,6 +637,19 @@ const METHODS: &[(&str, usize)] = &[
     ("Symbol.prototype.toString", 0),
     ("Object.groupBy", 2),
     ("Map.groupBy", 2),
+    ("Promise.all", 1),
+    ("Promise.allSettled", 1),
+    ("Promise.any", 1),
+    ("Promise.race", 1),
+    ("Promise.allKeyed", 1),
+    ("Promise.allSettledKeyed", 1),
+    ("Promise.resolve", 1),
+    ("Promise.reject", 1),
+    ("Promise.try", 1),
+    ("Promise.withResolvers", 0),
+    ("Promise.prototype.then", 2),
+    ("Promise.prototype.catch", 1),
+    ("Promise.prototype.finally", 1),
     ("Map.prototype.getOrInsert", 2),
     ("Map.prototype.getOrInsertComputed", 2),
     ("WeakMap.prototype.getOrInsert", 2),
@@ -647,6 +661,12 @@ const METHODS: &[(&str, usize)] = &[
     ("Set.prototype.isDisjointFrom", 1),
     ("Set.prototype.isSubsetOf", 1),
     ("Set.prototype.isSupersetOf", 1),
+    ("AsyncFromSyncIterator.prototype.next", 1),
+    ("AsyncFromSyncIterator.prototype.return", 1),
+    ("AsyncFromSyncIterator.prototype.throw", 1),
+    ("AsyncGenerator.prototype.next", 1),
+    ("AsyncGenerator.prototype.return", 1),
+    ("AsyncGenerator.prototype.throw", 1),
     ("Generator.prototype.next", 1),
     ("Generator.prototype.return", 1),
     ("Generator.prototype.throw", 1),
@@ -1069,6 +1089,20 @@ impl Runtime {
         let target = self.object_mut(async_iterator)?;
         target.symbols.insert(field.clone(), symbol);
         target.insert(field, Property::hidden(V::Object(identity)));
+        let dispose = self.install_function(
+            "AsyncIterator.prototype.dispose",
+            "[Symbol.asyncDispose]",
+            0,
+        )?;
+        let symbol = self.symbols.well_known("asyncDispose")?;
+        let field: Rc<str> = symbol.symbol_name().into();
+        let target = self.object_mut(async_iterator)?;
+        target.symbols.insert(field.clone(), symbol);
+        target.insert(field, Property::hidden(V::Object(dispose)));
+        self.install_cell(
+            "AsyncFromSyncIterator.prototype",
+            JsObject::new(Some(async_iterator), ObjectKind::Ordinary),
+        )?;
         for (id, label) in [
             ("AsyncGenerator.prototype", "AsyncGenerator"),
             ("RegExpStringIterator.prototype", "RegExp String Iterator"),
@@ -1169,6 +1203,7 @@ impl Runtime {
             "SharedArrayBuffer.prototype",
             "DataView.prototype",
             "Reflect",
+            "Promise.prototype",
             "Map.prototype",
             "Set.prototype",
             "WeakMap.prototype",
@@ -1227,6 +1262,11 @@ impl Runtime {
             );
         }
         for &(id, length) in METHODS {
+            if !self.await_dictionary
+                && matches!(id, "Promise.allKeyed" | "Promise.allSettledKeyed")
+            {
+                continue;
+            }
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
             let getter = (base.starts_with("Temporal.")
@@ -1325,6 +1365,7 @@ impl Runtime {
         let species = self.symbols.well_known("species")?;
         for (class, id) in [
             ("Array", "Array.species"),
+            ("Promise", "Promise.species"),
             ("Map", "Map.species"),
             ("Set", "Set.species"),
             ("RegExp", "RegExp.species"),
@@ -1449,8 +1490,17 @@ impl Runtime {
         {
             return Err(Fault::Native(NativeError::Type, "Not a constructor"));
         }
+        if id == "AsyncIterator.prototype.dispose" {
+            return self.async_iterator_dispose(this);
+        }
+        if let Some(method) = id.strip_prefix("AsyncFromSyncIterator.prototype.") {
+            return self.async_from_sync(this, method, args);
+        }
         if id == "AsyncIterator.prototype.identity" {
             return Ok(this);
+        }
+        if id.starts_with("Promise") {
+            return self.promise_builtin(id, this, args, new_target);
         }
         if id.starts_with("ShadowRealm") {
             return self.shadow_builtin(id, this, args, new_target);
@@ -1552,6 +1602,9 @@ impl Runtime {
         }
         if let Some(method) = id.strip_prefix("Math.") {
             return self.math_builtin(method, args);
+        }
+        if let Some(method) = id.strip_prefix("AsyncGenerator.prototype.") {
+            return self.async_request(this, method, arg(args, 0));
         }
         if let Some(method) = id.strip_prefix("Generator.prototype.") {
             return self.resume_generator(this.key()?, method, arg(args, 0));

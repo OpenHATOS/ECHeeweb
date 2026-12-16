@@ -398,6 +398,19 @@ jobs:
           test -s "$BOACAM_IMMUTABLE_REPORT"
           test -s "$BOACAM_CODEC_REPORT"
 
+      - name: Check promises, async generators and async iterators
+        if: matrix.suite == 'iterators'
+        env:
+          BOACAM_PROMISE_REPORT: ${{ runner.temp }}/boacam-reports/promise.tsv
+          BOACAM_PROMISE_PROPOSAL_REPORT: ${{ runner.temp }}/boacam-reports/promise-proposals.tsv
+          BOACAM_ASYNC_ITERATION_REPORT: ${{ runner.temp }}/boacam-reports/async-iteration.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_promise boacam_async_iteration
+          test -s "$BOACAM_PROMISE_REPORT"
+          test -s "$BOACAM_PROMISE_PROPOSAL_REPORT"
+          test -s "$BOACAM_ASYNC_ITERATION_REPORT"
+
       - name: Check iterator methods and joint iteration
         if: matrix.suite == 'iterators'
         env:
