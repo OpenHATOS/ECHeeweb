@@ -8,7 +8,9 @@ use temporal_rs::{
     options::{RoundingIncrement, RoundingMode, RoundingOptions, ToStringRoundingOptions, Unit},
     parsers::Precision,
 };
+mod conversions;
 mod fields;
+mod plain;
 mod types;
 mod zone;
 
@@ -35,18 +37,7 @@ impl Runtime {
             return Err(incompatible());
         }
         let text = text.display();
-        // A time zone name component cannot start with a digit. Numeric
-        // offsets start with a sign and annotations with "=" are key/value pairs.
-        if let Some((_, rest)) = text.split_once('[')
-            && let Some((annotation, _)) = rest.split_once(']')
-            && !annotation.contains('=')
-            && annotation
-                .trim_start_matches('!')
-                .split('/')
-                .any(|s| s.as_bytes().first().is_some_and(u8::is_ascii_digit))
-        {
-            return Err(range());
-        }
+        validate_annotation(&text)?;
         Instant::from_utf8(text.as_bytes()).map_err(|_| range())
     }
 
@@ -263,6 +254,15 @@ impl Runtime {
         Ok(options)
     }
     fn temporal_string_options(&mut self, options: Option<Key>) -> Js<ToStringRoundingOptions> {
+        self.string_settings(options, false)
+            .map(|(settings, _)| settings)
+    }
+    fn string_settings(
+        &mut self,
+        options: Option<Key>,
+        zoned: bool,
+    ) -> Js<(ToStringRoundingOptions, temporal_rs::options::DisplayOffset)> {
+        let mut offset = temporal_rs::options::DisplayOffset::Auto;
         let mut settings = ToStringRoundingOptions::default();
         if let Some(k) = options {
             settings.precision = match self.get(k, "fractionalSecondDigits")? {
@@ -271,6 +271,12 @@ impl Runtime {
                 v if self.text_value(v.clone())? == V::text("auto") => Precision::Auto,
                 _ => return Err(range()),
             };
+            if zoned {
+                let v = self.get(k, "offset")?;
+                if v != V::Undefined {
+                    offset = self.text_value(v)?.display().parse().map_err(|_| range())?;
+                }
+            }
             settings.rounding_mode = self.instant_mode(k)?;
             let unit = self.get(k, "smallestUnit")?;
             if unit != V::Undefined {
@@ -282,7 +288,7 @@ impl Runtime {
                 );
             }
         }
-        Ok(settings)
+        Ok((settings, offset))
     }
     fn instant_string(&mut self, value: Instant, options: V) -> Js<V> {
         let provider = zone::provider();
@@ -305,4 +311,36 @@ impl Runtime {
         self.charge_text(text.len())?;
         Ok(V::text(&text))
     }
+}
+
+fn validate_annotation(text: &str) -> Js<()> {
+    // A time zone name component cannot start with a digit. Numeric
+    // offsets start with a sign and annotations with "=" are key/value pairs.
+    if let Some((_, rest)) = text.split_once('[')
+        && let Some((annotation, _)) = rest.split_once(']')
+        && !annotation.contains('=')
+        && annotation
+            .trim_start_matches('!')
+            .split('/')
+            .any(|s| s.as_bytes().first().is_some_and(u8::is_ascii_digit))
+    {
+        return Err(range());
+    }
+    Ok(())
+}
+
+// Intl permits an implementation-defined fallback for the generic Hijri
+// identifier. Temporal requires an explicit calendar algorithm.
+fn validate_calendar(text: &str) -> Js<()> {
+    let first = text.split('[').skip(1).find_map(|part| {
+        part.strip_prefix('!')
+            .unwrap_or(part)
+            .strip_prefix("u-ca=")?
+            .split_once(']')
+            .map(|(value, _)| value)
+    });
+    if first.unwrap_or(text).eq_ignore_ascii_case("islamic") {
+        return Err(range());
+    }
+    Ok(())
 }

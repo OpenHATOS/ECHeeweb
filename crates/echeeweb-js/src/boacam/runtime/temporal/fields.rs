@@ -15,12 +15,29 @@ pub(super) fn temporal_error(e: temporal_rs::TemporalError) -> Fault {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DateFields {
+    Date,
+    DateTime,
+    MonthDay,
+    YearMonth,
+    Zoned,
+}
 impl Runtime {
     fn bag_calendar(&mut self, k: Key) -> Js<Calendar> {
         let v = self.get(k, "calendar")?;
+        if v == V::Undefined {
+            return Ok(Calendar::ISO);
+        }
+        self.calendar_argument(v)
+    }
+    pub(super) fn calendar_argument(&mut self, v: V) -> Js<Calendar> {
         match v {
-            V::Undefined => Ok(Calendar::ISO),
-            V::String(_) => v.display().parse().map_err(temporal_error),
+            V::String(_) => {
+                let text = v.display();
+                validate_calendar(&text)?;
+                text.parse().map_err(temporal_error)
+            }
             V::Object(o) => match &self.object(o)?.kind {
                 ObjectKind::PlainMonthDay(d) => Ok(d.calendar().clone()),
                 ObjectKind::PlainYearMonth(d) => Ok(d.calendar().clone()),
@@ -33,13 +50,13 @@ impl Runtime {
         }
     }
 
-    fn bag_number(&mut self, k: Key, name: &str) -> Js<Option<i32>> {
+    pub(super) fn bag_number(&mut self, k: Key, name: &str) -> Js<Option<i32>> {
         let v = self.get(k, name)?;
         if v == V::Undefined {
             return Ok(None);
         }
         let n = self.primitive(v, "number")?.number()?;
-        if n.is_infinite() {
+        if !n.is_finite() {
             return Err(range());
         }
         Ok(Some(n as i32))
@@ -57,11 +74,36 @@ impl Runtime {
             .transpose()
     }
 
-    fn date_fields(&mut self, k: Key, zoned: bool) -> Js<PartialZonedDateTime> {
+    pub(super) fn date_fields(
+        &mut self,
+        k: Key,
+        kind: DateFields,
+        patch: Option<Calendar>,
+    ) -> Js<PartialZonedDateTime> {
         let mut bag = PartialZonedDateTime::new();
-        bag.calendar = self.bag_calendar(k)?;
+        let partial = patch.is_some();
+        bag.calendar = if let Some(calendar) = patch {
+            if matches!(
+                self.object(k)?.kind,
+                ObjectKind::PlainDate(_)
+                    | ObjectKind::PlainDateTime(_)
+                    | ObjectKind::PlainMonthDay(_)
+                    | ObjectKind::PlainTime(_)
+                    | ObjectKind::PlainYearMonth(_)
+                    | ObjectKind::ZonedDateTime(_)
+            ) || self.get(k, "calendar")? != V::Undefined
+                || self.get(k, "timeZone")? != V::Undefined
+            {
+                return Err(wrong_type());
+            }
+            calendar
+        } else {
+            self.bag_calendar(k)?
+        };
         let fields = &mut bag.fields.calendar_fields;
-        fields.day = self.bag_positive(k, "day")?;
+        if kind != DateFields::YearMonth {
+            fields.day = self.bag_positive(k, "day")?;
+        }
         if !matches!(bag.calendar.identifier(), "iso8601" | "chinese" | "dangi") {
             let era = self.get(k, "era")?;
             if era != V::Undefined {
@@ -77,7 +119,7 @@ impl Runtime {
         let time = &mut bag.fields.time;
         let byte = |n: i32| n.clamp(0, 255) as u8;
         let short = |n: i32| n.clamp(0, 65535) as u16;
-        if zoned {
+        if matches!(kind, DateFields::DateTime | DateFields::Zoned) {
             time.hour = self.bag_number(k, "hour")?.map(byte);
             time.microsecond = self.bag_number(k, "microsecond")?.map(short);
             time.millisecond = self.bag_number(k, "millisecond")?.map(short);
@@ -86,33 +128,42 @@ impl Runtime {
         fields.month = self.bag_positive(k, "month")?;
         let code = self.get(k, "monthCode")?;
         if code != V::Undefined {
-            fields.month_code = Some(
-                self.text_value(code)?
-                    .display()
-                    .parse()
-                    .map_err(temporal_error)?,
-            );
+            let code = self.primitive(code, "string")?;
+            if !matches!(code, V::String(_)) {
+                return Err(wrong_type());
+            }
+            fields.month_code = Some(code.display().parse().map_err(temporal_error)?);
         }
-        if zoned {
+        if matches!(kind, DateFields::DateTime | DateFields::Zoned) {
             time.nanosecond = self.bag_number(k, "nanosecond")?.map(short);
-            let offset = self.get(k, "offset")?;
-            if offset != V::Undefined {
-                let offset = self.primitive(offset, "string")?;
-                if !matches!(offset, V::String(_)) {
-                    return Err(wrong_type());
+            if kind == DateFields::Zoned {
+                let offset = self.get(k, "offset")?;
+                if offset != V::Undefined {
+                    let offset = self.primitive(offset, "string")?;
+                    if !matches!(offset, V::String(_)) {
+                        return Err(wrong_type());
+                    }
+                    bag.fields.offset = Some(offset.display().parse().map_err(temporal_error)?);
                 }
-                bag.fields.offset = Some(offset.display().parse().map_err(temporal_error)?);
             }
             time.second = self.bag_number(k, "second")?.map(byte);
-            let tz = self.get(k, "timeZone")?;
-            if tz != V::Undefined {
-                bag.timezone = Some(self.temporal_zone(tz)?);
+            if kind == DateFields::Zoned {
+                let tz = self.get(k, "timeZone")?;
+                if tz != V::Undefined {
+                    bag.timezone = Some(self.temporal_zone(tz)?);
+                }
             }
         }
         fields.year = self.bag_number(k, "year")?;
-        if fields.day.is_none()
+        if partial {
+            if fields.is_empty() {
+                return Err(wrong_type());
+            }
+            return Ok(bag);
+        }
+        if (kind != DateFields::YearMonth && fields.day.is_none())
             || (fields.month.is_none() && fields.month_code.is_none())
-            || (fields.year.is_none() && fields.era_year.is_none())
+            || (kind != DateFields::MonthDay && fields.year.is_none() && fields.era_year.is_none())
         {
             return Err(wrong_type());
         }
@@ -120,7 +171,7 @@ impl Runtime {
     }
 
     pub(super) fn relative_bag(&mut self, k: Key) -> Js<RelativeTo> {
-        let bag = self.date_fields(k, true)?;
+        let bag = self.date_fields(k, DateFields::Zoned, None)?;
         if bag.timezone.is_some() {
             ZonedDateTime::from_partial_with_provider(bag, None, None, None, &zone::provider())
                 .map(RelativeTo::ZonedDateTime)
@@ -171,7 +222,7 @@ impl Runtime {
                     read_options(self)?;
                     return Ok(result);
                 }
-                let bag = self.date_fields(k, true)?;
+                let bag = self.date_fields(k, DateFields::Zoned, None)?;
                 if bag.timezone.is_none() {
                     return Err(wrong_type());
                 }
@@ -186,8 +237,10 @@ impl Runtime {
                 .map_err(temporal_error)
             }
             V::String(_) => {
+                let text = v.display();
+                validate_calendar(&text)?;
                 let parsed =
-                    ParsedZonedDateTime::from_utf8_with_provider(v.display().as_bytes(), &provider)
+                    ParsedZonedDateTime::from_utf8_with_provider(text.as_bytes(), &provider)
                         .map_err(temporal_error)?;
                 let (dis, offset, _) = read_options(self)?;
                 ZonedDateTime::from_parsed_with_provider(parsed, dis, offset, &provider)
@@ -197,7 +250,7 @@ impl Runtime {
         }
     }
 
-    fn overflow_option(&mut self, options: V) -> Js<Option<Overflow>> {
+    pub(super) fn overflow_option(&mut self, options: V) -> Js<Option<Overflow>> {
         if options == V::Undefined {
             return Ok(None);
         }
@@ -219,11 +272,16 @@ impl Runtime {
                 ObjectKind::PlainDateTime(t) => t.to_plain_date(),
                 ObjectKind::ZonedDateTime(t) => t.to_plain_date(),
                 _ => {
-                    let bag = self.date_fields(k, false)?;
+                    let bag = self.date_fields(k, DateFields::Date, None)?;
                     return plain(bag, self.overflow_option(options)?);
                 }
             },
-            V::String(_) => PlainDate::from_utf8(v.display().as_bytes()).map_err(temporal_error)?,
+            V::String(_) => {
+                let text = v.display();
+                validate_annotation(&text)?;
+                validate_calendar(&text)?;
+                PlainDate::from_utf8(text.as_bytes()).map_err(temporal_error)?
+            }
             _ => return Err(wrong_type()),
         };
         self.overflow_option(options)?;

@@ -232,6 +232,37 @@ const METHODS: &[(&str, usize)] = &[
     ("Temporal.PlainYearMonth.prototype.daysInYear", 0),
     ("Temporal.PlainYearMonth.prototype.monthsInYear", 0),
     ("Temporal.PlainYearMonth.prototype.inLeapYear", 0),
+    ("Temporal.PlainYearMonth.from", 1),
+    ("Temporal.PlainMonthDay.from", 1),
+    ("Temporal.PlainTime.from", 1),
+    ("Temporal.PlainDateTime.from", 1),
+    ("Temporal.ZonedDateTime.prototype.equals", 1),
+    ("Temporal.PlainDateTime.prototype.equals", 1),
+    ("Temporal.PlainDateTime.prototype.toZonedDateTime", 1),
+    ("Temporal.ZonedDateTime.prototype.toString", 0),
+    ("Temporal.ZonedDateTime.prototype.toJSON", 0),
+    ("Temporal.PlainDateTime.prototype.toString", 0),
+    ("Temporal.PlainDateTime.prototype.toJSON", 0),
+    ("Temporal.PlainMonthDay.prototype.toString", 0),
+    ("Temporal.PlainMonthDay.prototype.toJSON", 0),
+    ("Temporal.PlainYearMonth.prototype.toString", 0),
+    ("Temporal.PlainYearMonth.prototype.toJSON", 0),
+    ("Temporal.PlainDate.compare", 2),
+    ("Temporal.PlainDate.prototype.add", 1),
+    ("Temporal.PlainDate.prototype.subtract", 1),
+    ("Temporal.PlainDate.prototype.equals", 1),
+    ("Temporal.PlainDate.prototype.since", 1),
+    ("Temporal.PlainDate.prototype.until", 1),
+    ("Temporal.PlainDate.prototype.with", 1),
+    ("Temporal.PlainDate.prototype.withCalendar", 1),
+    ("Temporal.PlainDate.prototype.toZonedDateTime", 1),
+    ("Temporal.PlainDate.prototype.toJSON", 0),
+    ("Temporal.PlainDate.prototype.toString", 0),
+    ("Temporal.PlainDate.prototype.toLocaleString", 0),
+    ("Temporal.PlainDate.prototype.valueOf", 0),
+    ("Temporal.PlainDate.prototype.toPlainDateTime", 0),
+    ("Temporal.PlainDate.prototype.toPlainMonthDay", 0),
+    ("Temporal.PlainDate.prototype.toPlainYearMonth", 0),
     ("Temporal.PlainDate.from", 1),
     ("Temporal.Duration.from", 1),
     ("Temporal.Duration.compare", 2),
@@ -1295,7 +1326,11 @@ impl Runtime {
         if id == "Temporal.Duration.prototype.toLocaleString" {
             return self.duration_builtin(id, this, args, new_target);
         }
-        if id == "Temporal.Instant.prototype.toLocaleString" {
+        if matches!(
+            id,
+            "Temporal.Instant.prototype.toLocaleString"
+                | "Temporal.PlainDate.prototype.toLocaleString"
+        ) {
             return self.datetime_builtin(id, this, args, new_target);
         }
         if id.starts_with("Temporal.") || id == "Date.prototype.toTemporalInstant" {

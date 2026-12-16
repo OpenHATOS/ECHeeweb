@@ -2940,25 +2940,32 @@ fn boacam_duration() -> Result<(), String> {
     temporal_suite("Duration", "BOACAM_DURATION_REPORT", 545)
 }
 
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_plain_date() -> Result<(), String> {
+    temporal_suite("PlainDate", "BOACAM_PLAIN_DATE_REPORT", 656)
+}
+
 fn temporal_suite(name: &str, report: &str, count: usize) -> Result<(), String> {
+    temporal_cases("built-ins", &[name], report, count)
+}
+fn temporal_cases(root: &str, types: &[&str], report: &str, count: usize) -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
-    let names = git(
-        &repo,
-        &[
-            "ls-tree",
-            "-rz",
-            "--name-only",
-            "HEAD",
-            &format!("test/built-ins/Temporal/{name}"),
-        ],
-    )?;
+    let prefix = format!("test/{root}/");
+    let paths: Vec<_> = types
+        .iter()
+        .map(|name| format!("{prefix}Temporal/{name}"))
+        .collect();
+    let mut args = vec!["ls-tree", "-rz", "--name-only", "HEAD"];
+    args.extend(paths.iter().map(String::as_str));
+    let names = git(&repo, &args)?;
     let cases: Vec<_> = names
-        .split_terminator('\0')
-        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .split('\0')
+        .filter_map(|p| p.strip_prefix(&prefix))
         .filter(|p| p.ends_with(".js"))
         .collect();
     assert_eq!(cases.len(), count);
-    run_suite("built-ins", &cases, report, count * 4)
+    run_suite(root, &cases, report, count * 4)
 }
 
 #[test]
@@ -3766,6 +3773,17 @@ fn run_suite(
                     limits.entries = 2_000_000;
                     limits.text_units = 32 * 1024 * 1024;
                     limits.timeout = std::time::Duration::from_secs(240);
+                }
+                // The date arithmetic tables trigger over 300,000 collections
+                // per stress run. Keep the normal instruction and heap limits.
+                if stress_gc
+                    && matches!(
+                        *path,
+                        "Temporal/PlainDate/prototype/since/basic-arithmetic.js"
+                            | "Temporal/PlainDate/prototype/until/basic-arithmetic.js"
+                    )
+                {
+                    limits.timeout = std::time::Duration::from_secs(90);
                 }
                 // Concurrent stress runs share CPU time. Keep the same
                 // instruction budget for the immutable buffer checks.

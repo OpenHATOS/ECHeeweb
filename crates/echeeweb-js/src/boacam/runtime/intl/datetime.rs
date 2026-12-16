@@ -64,6 +64,19 @@ impl Runtime {
         args: &[V],
         new: Option<Key>,
     ) -> Js<V> {
+        if id == "Temporal.PlainDate.prototype.toLocaleString" {
+            let ObjectKind::PlainDate(date) = &self.object(this.key()?)?.kind else {
+                return Err(incompatible_date());
+            };
+            let ms = (date.epoch_ns_for_utc().as_i128() / 1_000_000) as i64;
+            let calendar = date.calendar().identifier();
+            let mut state = self.date_options(args, Mode::Date)?;
+            if calendar != "iso8601" && calendar != state.calendar {
+                return Err(invalid());
+            }
+            state.zone = Zone::parse("UTC")?;
+            return self.date_output(state.render(ms, None)?, false, false);
+        }
         if id == "Temporal.Instant.prototype.toLocaleString" {
             let ObjectKind::Instant(instant) = self.object(this.key()?)?.kind else {
                 return Err(incompatible_date());

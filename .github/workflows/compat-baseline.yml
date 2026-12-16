@@ -161,6 +161,8 @@ jobs:
         include:
           - suite: intrinsics
             minutes: 120
+          - suite: temporal
+            minutes: 120
           - suite: buffers
             minutes: 120
           - suite: iterators
@@ -217,6 +219,15 @@ jobs:
           mkdir -p "$RUNNER_TEMP/boacam-reports"
           cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
           test -s "$BOACAM_PRIMITIVE_REPORT"
+
+      - name: Check Temporal.PlainDate
+        if: matrix.suite == 'temporal'
+        env:
+          BOACAM_PLAIN_DATE_REPORT: ${{ runner.temp }}/boacam-reports/plain-date.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_date -- --ignored --nocapture
+          test -s "$BOACAM_PLAIN_DATE_REPORT"
 
       - name: Check Date, Temporal.Instant and Temporal.Duration
         if: matrix.suite == 'intrinsics'

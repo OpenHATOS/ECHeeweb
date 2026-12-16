@@ -9,7 +9,11 @@ pub(super) fn wrong_type() -> Fault {
 fn calendar(input: V) -> Js<Calendar> {
     match input {
         V::Undefined => Ok(Calendar::ISO),
-        V::String(_) => Calendar::try_from_utf8(input.display().as_bytes()).map_err(|_| range()),
+        V::String(_) => {
+            let text = input.display();
+            validate_calendar(&text)?;
+            Calendar::try_from_utf8(text.as_bytes()).map_err(|_| range())
+        }
         _ => Err(wrong_type()),
     }
 }
@@ -73,6 +77,15 @@ impl Runtime {
         args: &[V],
         target: Option<Key>,
     ) -> Js<V> {
+        if matches!(
+            id,
+            "Temporal.PlainDateTime.from"
+                | "Temporal.PlainTime.from"
+                | "Temporal.PlainYearMonth.from"
+                | "Temporal.PlainMonthDay.from"
+        ) {
+            return self.temporal_from(id, args);
+        }
         if id == "Temporal.ZonedDateTime.from" {
             let date = self.zoned_argument(arg(args, 0), arg(args, 1))?;
             return self.temporal_object(
@@ -80,6 +93,14 @@ impl Runtime {
                 None,
                 ObjectKind::ZonedDateTime(Rc::new(date)),
             );
+        }
+        if id == "Temporal.PlainDate.compare" {
+            let a = self.plain_date_argument(arg(args, 0), V::Undefined)?;
+            let b = self.plain_date_argument(arg(args, 1), V::Undefined)?;
+            return Ok(V::Number(a.compare_iso(&b) as i8 as f64));
+        }
+        if let Some(field) = id.strip_prefix("Temporal.PlainDate.prototype.") {
+            return self.plain_date_method(this.key()?, field, args);
         }
         if id == "Temporal.PlainDate.from" {
             let date = self.plain_date_argument(arg(args, 0), arg(args, 1))?;
@@ -106,6 +127,11 @@ impl Runtime {
             );
         }
         if let Some((class, field)) = id.split_once(".prototype.") {
+            if class != "Temporal.Duration"
+                && matches!(field, "toString" | "toJSON" | "equals" | "toZonedDateTime")
+            {
+                return self.temporal_conversion(class, field, this.key()?, args);
+            }
             if class == "Temporal.Duration"
                 && matches!(
                     field,
@@ -149,7 +175,7 @@ impl Runtime {
             "Temporal.PlainMonthDay" | "Temporal.PlainYearMonth" => {
                 let mut integer = |index| -> Js<i32> {
                     let n = self.primitive(arg(args, index), "number")?.number()?;
-                    if n.is_infinite() {
+                    if !n.is_finite() {
                         return Err(range());
                     }
                     Ok(n as i32)
@@ -218,7 +244,7 @@ impl Runtime {
                     let v = arg(args, i - start);
                     if i < 3 || v != V::Undefined {
                         let n = self.primitive(v, "number")?.number()?;
-                        if n.is_infinite() {
+                        if !n.is_finite() {
                             return Err(range());
                         }
                         *slot = n as i32;
@@ -266,7 +292,7 @@ impl Runtime {
         self.temporal_object(id, target, kind)
     }
 
-    fn temporal_field(&mut self, class: &str, field: &str, k: Key) -> Js<V> {
+    pub(super) fn temporal_field(&mut self, class: &str, field: &str, k: Key) -> Js<V> {
         macro_rules! clock {
             ($v:expr) => {
                 match field {
@@ -389,7 +415,9 @@ impl Runtime {
         match relative {
             V::Undefined => Ok(None),
             V::String(_) => {
-                RelativeTo::try_from_str_with_provider(&relative.display(), &zone::provider())
+                let text = relative.display();
+                validate_calendar(&text)?;
+                RelativeTo::try_from_str_with_provider(&text, &zone::provider())
                     .map(Some)
                     .map_err(|_| range())
             }

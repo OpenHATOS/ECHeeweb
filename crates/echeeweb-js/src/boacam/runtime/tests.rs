@@ -3398,6 +3398,10 @@ fn temporal_instants_and_calendar_fields() {
     for stress in [false, true] {
         for script in [
             "let v=new Date(-1).toTemporalInstant();v.epochNanoseconds===-1000000n&&v.toString()==='1969-12-31T23:59:59.999Z'",
+            "let d=Temporal.PlainDate.from('2024-01-31');let e=d.add({months:1});e.toString()==='2024-02-29'&&d.until(e).days===29&&d.day===31",
+            "let d=Temporal.PlainDate.from({year:2024,monthCode:'M03',day:10});let z=d.toZonedDateTime({timeZone:'America/New_York',plainTime:'02:30'});z.hour===3&&z.minute===30&&z.offset==='-04:00'",
+            "let d=new Temporal.PlainDate(2024,2,29);d.with({year:2023}).equals('2023-02-28')&&d.toPlainMonthDay().day===29&&d.toPlainYearMonth().daysInMonth===29",
+            "let d=new Temporal.PlainDate(2024,2,29);d.toLocaleString('en-US',{timeZone:'Pacific/Kiritimati'})==='2/29/2024'",
             "let d=new Temporal.PlainDateTime(2024,2,29,13);d.monthCode==='M02'&&d.daysInMonth===29&&d.inLeapYear&&d.hour===13",
             "let t=new Temporal.PlainTime(23,59,58,999,998,997);t.minute===59&&t.nanosecond===997",
             "let i=new Temporal.Instant(0n);let d=i.until(i.add({seconds:1,milliseconds:500}));d.toString()==='PT1.5S'&&d.total('milliseconds')===1500",

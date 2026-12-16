@@ -671,6 +671,10 @@ It also checks `add`, `subtract`, `since`, `until` and `toLocaleString`. The sep
 The `duration.tsv` report covers all 545 scripts under `test/built-ins/Temporal/Duration` in 2,180 checks.
 It tests property access order, calendar arithmetic, time zone transitions, totals and rounding.
 
+The `temporal` job saves the `plain-date.tsv` report. It covers 656 scripts under `test/built-ins/Temporal/PlainDate` in 2,624 checks.
+The large arithmetic tests for `since` and `until` allow 90 seconds each when the collector runs at each allocation.
+The interpreter keeps its usual instruction and heap limits.
+
 The `utility.tsv` report covers 917 of 957 scripts in 3,642 checks.
 It includes all 327 scripts for `Math` and all 153 for `Reflect`.
 It also covers 164 of 166 scripts for `JSON` and 273 of 311 for `Proxy`.
@@ -725,6 +729,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INSTANT_REPORT="$PWD/instant.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_instant -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_DURATION_REPORT="$PWD/duration.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_duration -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_PLAIN_DATE_REPORT="$PWD/plain-date.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_plain_date -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_UTILITY_REPORT="$PWD/utility.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_utility -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
@@ -1020,6 +1026,13 @@ For example, `Temporal.Duration.from("P1M").total({unit: "days", relativeTo: "20
 A time zone can change the length of a day.
 For example, `Temporal.Duration.from("P1D").total({unit: "hours", relativeTo: "2024-03-10[America/New_York]"})` returns 23.
 
+Use `Temporal.PlainDate` for a date without a time or time zone.
+For example, `Temporal.PlainDate.from("2024-01-31").add({months: 1}).toString()` returns `2024-02-29`.
+The default overflow rule limits the day to the last day of February.
+Pass `{overflow: "reject"}` as the second argument to `add` to get a `RangeError` instead.
+Use `date.toZonedDateTime({timeZone: "America/New_York", plainTime: "02:30"})` to apply a time zone.
+On March 10, 2024, this returns 03:30 because the clock skips one hour.
+
 The other Temporal types have partial support. The interpreter does not yet support all calendar operations.
 
 #### Iterator methods and patterns
@@ -1162,6 +1175,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Math` | `math_numbers_and_conversions`, `utility.tsv` | Signed zero, powers, rounding, integer multiplication and conversion order |
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
+| `Temporal.PlainDate` | `temporal_instants_and_calendar_fields`, `plain-date.tsv` | Date arithmetic, calendars, format and conversion to a zoned time |
 | `Temporal.Duration` | `temporal_instants_and_calendar_fields`, `duration.tsv` | Field changes, calendar units, time zones and rounding |
 | `Date`, `Temporal.Instant` | `temporal_instants_and_calendar_fields`, `date.tsv`, `instant.tsv` | Time limits, epoch conversion, rounding and time zones |
 | `Error` and native error types | `javascript_error_objects`, `primitive.tsv` | Constructor identity, messages, causes, aggregate errors and explicit throw values |
