@@ -550,3 +550,59 @@ fn keyed_methods_are_opt_in_per_agent() {
     );
     assert_eq!(run(&mut r, "result"), Number(42.));
 }
+
+#[test]
+fn asynchronous_disposal_is_sequential_and_keeps_both_errors() {
+    each_mode(|r| {
+        run(
+            r,
+            r#"
+            let log = [];
+            async function test() {
+                await using a = { [Symbol.dispose]() { log.push('sync'); throw 'last' } };
+                await using b = { async [Symbol.asyncDispose]() { await 0; log.push('async'); throw 'first' } };
+                throw 'body';
+            }
+            test().catch(e => log.push(e.error, e.suppressed.error, e.suppressed.suppressed));
+        "#,
+        );
+        assert_eq!(text(r, "log.join()"), "async,sync,last,first,body");
+    });
+}
+
+#[test]
+fn async_disposal_precedes_the_next_loop_iteration() {
+    each_mode(|r| {
+        run(
+            r,
+            r#"
+            let log=[];
+            const item = n => ({n, async [Symbol.asyncDispose]() { await null; log.push(-n) }});
+            (async () => {
+                for (await using x of [item(1),item(2)]) { log.push(x.n); }
+                log.push(3);
+            })();
+        "#,
+        );
+        assert_eq!(text(r, "log.join()"), "1,-1,2,-2,3");
+    });
+}
+
+#[test]
+fn from_async_closes_an_iterator_after_a_rejected_mapper() {
+    each_mode(|r| {
+        run(
+            r,
+            r#"
+            let log = [];
+            const it = {
+                [Symbol.asyncIterator]() { return this },
+                next() {return {value: 1}},
+                async return() {await 0; log.push('close'); throw 'secondary'}
+            };
+            Array.fromAsync(it, async () => {throw 'original'}).catch(e=>log.push(e));
+        "#,
+        );
+        assert_eq!(text(r, "log.join()"), "close,original");
+    });
+}

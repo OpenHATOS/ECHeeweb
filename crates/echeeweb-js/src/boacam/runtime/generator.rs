@@ -173,6 +173,8 @@ impl Runtime {
             } else {
                 f.result(value)
             };
+        } else if delegate && f.phase == 7 {
+            return Err(Fault::Return(f.take()?));
         } else if delegate && f.phase == 6 {
             f.take()?.key()?;
             return Err(Fault::Native(
@@ -196,6 +198,12 @@ impl Runtime {
             Err(Fault::Return(v)) => {
                 let method = self.get(iterator.key()?, "return")?;
                 if method.nullish() {
+                    // An async yield* with no return method awaits the
+                    // received value again after the return lookup.
+                    if self.in_async_generator() {
+                        f.phase = 7;
+                        return self.await_value(v);
+                    }
                     return Err(Fault::Return(v));
                 }
                 (method, v)

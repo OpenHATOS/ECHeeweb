@@ -26,6 +26,7 @@ pub(super) enum Kind {
     Arrow(V, bool),
     Error(Rc<[u16]>),
     DisposableStack(Option<disposable::Resources>),
+    AsyncDisposableStack(Option<disposable::Resources>),
     Date(f64),
     Instant(temporal_rs::Instant),
     Duration(Rc<temporal_rs::Duration>),

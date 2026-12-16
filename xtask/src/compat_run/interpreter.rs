@@ -708,7 +708,7 @@ fn boacam_builtins() -> Result<(), String> {
         "Date/UTC/return-value.js",
         "Date/UTC/time-clip.js",
         "Date/UTC/year-offset.js",
-        // Five brand checks construct AsyncDisposableStack (#90). One script needs a second realm.
+        // The async disposal suite checks five receivers. One script needs a second realm.
         "DisposableStack/prototype/dispose/throws-error-as-is-if-only-one-error-during-disposal.js",
         "DisposableStack/prototype/dispose/throws-suppressederror-if-multiple-errors-during-disposal.js",
         "DisposableStack/prototype/move/still-returns-new-disposablestack-when-subclassed.js",
@@ -3679,6 +3679,106 @@ fn boacam_async_function_objects() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_async_language() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            revision.as_str(),
+            "test/language/statements/async-function",
+            "test/language/statements/async-generator",
+            "test/language/statements/await-using",
+            "test/language/statements/for-await-of",
+            "test/language/expressions/async-function",
+            "test/language/expressions/async-generator",
+            "test/language/expressions/async-arrow-function",
+        ],
+    )?;
+    let mut cases = Vec::new();
+    let mut modules = 0;
+    for path in names
+        .split_terminator('\0')
+        .filter(|p| p.ends_with(".js") && !p.ends_with("_FIXTURE.js"))
+    {
+        let name = path
+            .strip_prefix("test/language/")
+            .ok_or("invalid language path")?;
+        // The module loader and top-level await belong to #91.
+        if name.starts_with("statements/await-using/")
+            && metadata(&pinned_input(&repo, &revision, path)?)?
+                .flags
+                .iter()
+                .any(|f| f == "module")
+        {
+            modules += 1;
+        } else {
+            cases.push(name);
+        }
+    }
+    assert_eq!(modules, 6);
+    assert_eq!(cases.len(), 2505);
+    run_suite("language", &cases, "BOACAM_ASYNC_LANGUAGE_REPORT", 9065)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_async_disposal() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            revision.as_str(),
+            "test/built-ins/AsyncDisposableStack",
+            "test/built-ins/DisposableStack",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| {
+            p.ends_with(".js")
+                && (p.starts_with("AsyncDisposableStack/")
+                    || p.ends_with("this-does-not-have-internal-disposablestate-throws.js"))
+        })
+        .collect();
+    assert_eq!(cases.len(), 109);
+    run_suite("built-ins", &cases, "BOACAM_ASYNC_DISPOSAL_REPORT", 436)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_from_async() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            revision.as_str(),
+            "test/built-ins/Array/fromAsync",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .collect();
+    assert_eq!(cases.len(), 95);
+    run_suite("built-ins", &cases, "BOACAM_FROM_ASYNC_REPORT", 372)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_async_iteration() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let revision = baseline_revision()?;
@@ -4277,6 +4377,9 @@ fn run_suite(
         "BOACAM_PROMISE_REPORT"
             | "BOACAM_PROMISE_PROPOSAL_REPORT"
             | "BOACAM_ASYNC_ITERATION_REPORT"
+            | "BOACAM_FROM_ASYNC_REPORT"
+            | "BOACAM_ASYNC_DISPOSAL_REPORT"
+            | "BOACAM_ASYNC_LANGUAGE_REPORT"
     );
     let cross_realm = async_suite
         || matches!(

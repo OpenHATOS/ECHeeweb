@@ -36,7 +36,7 @@ impl Runtime {
         }
         Ok(len)
     }
-    fn write_field(&mut self, k: Key, name: Rc<str>, value: V) -> Js<()> {
+    pub(super) fn write_field(&mut self, k: Key, name: Rc<str>, value: V) -> Js<()> {
         if !self.set(k, name, value)? {
             return Err(error());
         }
@@ -111,7 +111,7 @@ impl Runtime {
         Ok(out)
     }
 
-    fn array_target(&mut self, receiver: V, length: Option<usize>) -> Js<Key> {
+    pub(super) fn array_target(&mut self, receiver: V, length: Option<usize>) -> Js<Key> {
         if matches!(&receiver,V::Object(k) if self.constructor(*k)) {
             let args = length.map(index);
             return self

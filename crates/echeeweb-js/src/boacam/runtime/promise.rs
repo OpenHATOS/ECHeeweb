@@ -2,6 +2,8 @@
 //! callable, arguments and result capability even if the script drops them.
 use super::*;
 mod combine;
+mod disposal;
+mod from_async;
 mod iteration;
 mod requests;
 use builtin::arg;
@@ -36,6 +38,8 @@ struct Capability {
 }
 #[derive(Debug)]
 enum Reaction {
+    Dispose(Box<disposal::Pending>),
+    Array(Box<from_async::CopyState>),
     Generator(Key, bool),
     Resume(Box<Continuation>),
     Then {
@@ -130,6 +134,8 @@ impl Trace for Reaction {
                 rejected.trace(visit);
                 cap.trace(visit);
             }
+            Self::Dispose(pending) => pending.trace(visit),
+            Self::Array(copy) => copy.trace(visit),
             Self::Generator(key, _) => visit(*key),
             Self::Resume(c) => {
                 c.cap.trace(visit);
@@ -354,7 +360,7 @@ impl Runtime {
         self.temporary.push(k);
         Ok(k)
     }
-    fn promise_resolve(&mut self, ctor: Key, value: V) -> Js<V> {
+    pub(super) fn promise_resolve(&mut self, ctor: Key, value: V) -> Js<V> {
         if let V::Object(p) = value
             && self.is_promise(p)
             && self.get(p, "constructor")? == V::Object(ctor)
@@ -562,6 +568,13 @@ impl Runtime {
                     Err(e) => return Err(e),
                 };
                 self.in_realm(realm, |rt| rt.run_executor(target, then, V::Object(object)))
+            }
+            Job::Reaction(Reaction::Dispose(pending), outcome) => self
+                .in_realm(pending.realm, |rt| {
+                    rt.resume_disposal(*pending, Some(outcome))
+                }),
+            Job::Reaction(Reaction::Array(copy), outcome) => {
+                self.in_realm(copy.realm, |rt| rt.resume_copy(*copy, Some(outcome)))
             }
             Job::Reaction(Reaction::Generator(key, returning), outcome) => {
                 let input = if outcome.rejected {

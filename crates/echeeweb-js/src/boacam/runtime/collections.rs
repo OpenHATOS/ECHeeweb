@@ -124,7 +124,8 @@ impl Trace for Kind {
             | Kind::NumberFormat(_, Some(compare))
             | Kind::DateTimeFormat(_, Some(compare)) => visit(*compare),
             Kind::ShadowRealm { lexical, .. } => visit(*lexical),
-            Kind::DisposableStack(Some(resources)) => resources.trace(visit),
+            Kind::DisposableStack(Some(resources))
+            | Kind::AsyncDisposableStack(Some(resources)) => resources.trace(visit),
             Kind::Matches(Some(iter)) => visit(iter.matcher),
             Kind::Bound {
                 target,

@@ -293,9 +293,6 @@ impl Runtime {
     }
 
     fn declare(&mut self, f: &mut Frame, kind: Kind, n: usize) -> Js<Move> {
-        if kind.is_await_using() {
-            return Err(Fault::Unsupported("resource declaration"));
-        }
         let env = if kind.is_var() { f.var_env } else { f.env };
         while f.index < n {
             self.tick()?;
@@ -334,12 +331,12 @@ impl Runtime {
                 if init && matches!(action(&f.unit, pattern), Some((Action::Bind(_), _))) {
                     self.name_initializer(&f.unit, child(&f.unit, decl, 1)?, pattern, &value)?;
                 }
-                if kind == Kind::Using {
+                if kind.is_using() {
                     // Direct declarations are children of the lexical scope
                     // (block, function body or for initializer).
                     let owner = self.frames.last_mut().ok_or(Fault::Internal)?;
                     let resources = owner.resources.get_or_insert_default().clone();
-                    self.register_resource(&resources, value.clone())?;
+                    self.register_resource(&resources, value.clone(), kind.is_await_using())?;
                 }
                 let mode = if kind.is_var() {
                     Mode::Var
@@ -506,7 +503,10 @@ impl Runtime {
         let lexical = init
             && matches!(
                 action(&f.unit, f.arg(0)?),
-                Some((Action::Declare(Kind::Let | Kind::Const | Kind::Using), _))
+                Some((
+                    Action::Declare(Kind::Let | Kind::Const | Kind::Using | Kind::AwaitUsing),
+                    _
+                ))
             );
         let per_iteration = lexical
             && matches!(
@@ -792,9 +792,6 @@ impl Runtime {
         let left = f.arg(0)?;
         let declaration = if let Some((Action::Declare(kind), 1)) = action(&f.unit, left) {
             let decl = child(&f.unit, left, 0)?;
-            if kind.is_await_using() {
-                return Err(Fault::Unsupported("async resource declaration"));
-            }
             Some((*kind, child(&f.unit, decl, 0)?))
         } else {
             None
@@ -883,7 +880,13 @@ impl Runtime {
         } else if f.phase != 6 {
             let completion = f.take();
             let completion = if let Some(resources) = f.resources.take() {
-                self.dispose_resources(resources, completion)
+                let mut disposal = disposable::Disposal::new(resources, completion);
+                if let Some(p) = self.advance_disposal(&mut disposal, None)? {
+                    f.phase = 8;
+                    f.disposal = Some(Box::new(disposal));
+                    return Ok(Move::Await(p));
+                }
+                disposal.result
             } else {
                 completion
             };
@@ -933,9 +936,9 @@ impl Runtime {
                     )?;
                 }
             }
-            if kind == Kind::Using {
+            if kind.is_using() {
                 let list = disposable::Resources::default();
-                if let Err(e) = self.register_resource(&list, v.clone()) {
+                if let Err(e) = self.register_resource(&list, v.clone(), kind.is_await_using()) {
                     return self.exit_iteration(f, of, e);
                 }
                 f.resources = Some(list);

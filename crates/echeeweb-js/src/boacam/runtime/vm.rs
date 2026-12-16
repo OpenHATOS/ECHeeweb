@@ -61,6 +61,7 @@ pub(super) struct Frame {
     pub last: V,
     pub labels: Vec<Rc<str>>,
     pub resources: Option<disposable::Resources>,
+    pub disposal: Option<Box<disposable::Disposal>>,
     pub class: Option<Box<classes::State>>,
     pub pattern: Option<Box<patterns::State>>,
     pub enumeration: Option<Box<control::Enumeration>>,
@@ -75,6 +76,9 @@ impl Trace for Frame {
 }
 impl Frame {
     fn trace_context(&self, visit: &mut dyn FnMut(Key)) {
+        if let Some(d) = &self.disposal {
+            d.trace(visit);
+        }
         if let Some(resources) = &self.resources {
             resources.trace(visit);
         }
@@ -131,6 +135,7 @@ impl Frame {
             last: V::Empty,
             labels: Vec::new(),
             resources: None,
+            disposal: None,
             class: None,
             pattern: None,
             enumeration: None,
@@ -273,7 +278,27 @@ impl Runtime {
                 f.trace(&mut |key| self.temporary.push(key));
             }
             self.active_operands = operands + previous;
-            let mut result = self.step(&mut f);
+            let mut result = if let Some(mut disposal) = f.disposal.take() {
+                let incoming = f.incoming.take().ok_or(Fault::Internal)?;
+                match self.advance_disposal(&mut disposal, Some(incoming))? {
+                    Some(p) => {
+                        f.disposal = Some(disposal);
+                        Ok(Move::Await(p))
+                    }
+                    None if f.phase == 8
+                        && matches!(
+                            action(&f.unit, f.id),
+                            Some((Action::ForOf { .. } | Action::ForIn, _))
+                        ) =>
+                    {
+                        f.incoming = Some(disposal.result);
+                        self.step(&mut f)
+                    }
+                    None => disposal.result.map(Move::Done),
+                }
+            } else {
+                self.step(&mut f)
+            };
             if building_args {
                 let mut keys = self.active_arguments.pop().ok_or(Fault::Internal)?;
                 if matches!(result, Ok(Move::Enter(_))) && matches!(f.phase, 2 | 4) {
@@ -293,9 +318,14 @@ impl Runtime {
                     Err(error) => Err(error),
                     _ => return Err(Fault::Internal),
                 };
-                result = self
-                    .dispose_resources(resources, completion)
-                    .map(Move::Done);
+                let mut disposal = disposable::Disposal::new(resources, completion);
+                result = match self.advance_disposal(&mut disposal, None)? {
+                    Some(p) => {
+                        f.disposal = Some(Box::new(disposal));
+                        Ok(Move::Await(p))
+                    }
+                    None => disposal.result.map(Move::Done),
+                };
             }
             self.temporary.truncate(start);
             operands += f.stack.len();

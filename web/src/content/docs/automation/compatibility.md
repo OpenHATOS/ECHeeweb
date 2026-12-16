@@ -702,7 +702,7 @@ It includes 64 of 65 scripts for `ArrayBuffer.prototype.slice` and `SharedArrayB
 The immutable buffer suite includes the other script.
 
 The suite includes 87 of 93 `DisposableStack` scripts and all six `Iterator.prototype[Symbol.dispose]` scripts.
-Five stack scripts require `AsyncDisposableStack` and one needs a second realm.
+The async disposal report includes five more stack scripts. One script needs a second realm.
 The Rust tests check invalid receivers, error identity and nested errors directly.
 
 The suite includes 249 of the 389 pinned Atomics scripts.
@@ -749,14 +749,18 @@ The monitor counts jobs and rejections without a handler at the checkpoint.
 It also counts these rejections when a script adds the first handler after the checkpoint.
 Use `cargo test --locked -p echeeweb-js --lib async_tests` to check the sequence and the release of references.
 
-The `iterators` CI task saves three reports for the pinned Test262 revision.
+The `iterators` CI task saves these reports for the pinned Test262 revision.
 
 | Report | Scripts | Checks | Scope |
 | --- | ---: | ---: | --- |
 | `promise.tsv` | 643 | 2,560 | Promise construction, resolution, thenables, reactions and static methods |
 | `promise-proposals.tsv` | 89 | 356 | The `await-dictionary` proposal only |
 | `async-iteration.tsv` | 100 | 400 | Async generators, synchronous iterator adapters and async iterator disposal |
+| `from-async.tsv` | 95 | 372 | `Array.fromAsync` with iterators, array-like objects and mapper functions |
+| `async-disposal.tsv` | 109 | 436 | All 104 `AsyncDisposableStack` scripts and five `DisposableStack` receiver checks |
+| `async-language.tsv` | 2,505 | 9,065 | Async functions, arrows, generators, `for await` and `await using` |
 
+The language report excludes six module scripts and their two fixture files.
 The default interpreter excludes `Promise.allKeyed` and `Promise.allSettledKeyed`.
 The proposal tests use `Runtime::with_await_dictionary_proposal` to install these methods in each realm of the test agent.
 For a script with the `async` flag, the test requires one success signal from the Test262 `$DONE` function.
@@ -765,8 +769,11 @@ The test fails if the function reports an error or if the number of signals is i
 ```sh
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PROMISE_REPORT="$PWD/promise.tsv" \
   BOACAM_PROMISE_PROPOSAL_REPORT="$PWD/promise-proposals.tsv" \
+  BOACAM_FROM_ASYNC_REPORT="$PWD/from-async.tsv" \
+  BOACAM_ASYNC_LANGUAGE_REPORT="$PWD/async-language.tsv" \
+  BOACAM_ASYNC_DISPOSAL_REPORT="$PWD/async-disposal.tsv" \
   BOACAM_ASYNC_ITERATION_REPORT="$PWD/async-iteration.tsv" \
-  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_promise boacam_async_iteration
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_promise boacam_async_iteration boacam_from_async boacam_async_disposal boacam_async_language
 ```
 
 #### Check eval and primitive values
@@ -1398,7 +1405,11 @@ The interpreter saves the method when it initializes the binding.
 A return or an exception also causes disposal. A host interruption stops script execution immediately.
 In `for (using x of items)`, each iteration disposes its own resource before the next iteration.
 A resource in the initializer of a three-part `for` statement lasts until the loop ends.
-The interpreter does not yet support `await using` or `AsyncDisposableStack`.
+In an async function, use `await using` for a resource with a `Symbol.asyncDispose` method.
+If this method is absent, Boacam uses `Symbol.dispose`.
+For explicit disposal, use `new AsyncDisposableStack()` and `await stack.disposeAsync()`.
+Boacam waits for each async method before it disposes the preceding resource.
+If two methods throw errors, a `SuppressedError` retains both errors.
 
 #### JSON
 
