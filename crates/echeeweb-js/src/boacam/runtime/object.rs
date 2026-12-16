@@ -37,6 +37,7 @@ pub(super) enum Kind {
     Array,
     Collection(collections::Table),
     Cursor(collections::Cursor),
+    Helper(iterator::HelperState),
     WrappedIterator(V, V),
     WeakRef(Option<Key>),
     Registry(collections::Registry),

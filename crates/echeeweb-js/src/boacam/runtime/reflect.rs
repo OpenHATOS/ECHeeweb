@@ -187,9 +187,37 @@ impl Runtime {
         self.object_mut(k)?.proto = proto;
         Ok(true)
     }
+    fn object_from_entries(&mut self, input: V) -> Js<V> {
+        let obj = self.plain()?;
+        let iter = self.iterator(input)?;
+        iter.1.trace(&mut |k| self.temporary.push(k));
+        let roots = self.temporary.len();
+        loop {
+            self.temporary.truncate(roots);
+            let Some(entry) = self.advance(&iter)? else {
+                return Ok(V::Object(obj));
+            };
+            // AddEntriesFromIterable reads both fields before key conversion.
+            // Only errors after a successful step close the iterator.
+            let add = (|| {
+                let pair = entry.key()?;
+                self.temporary.push(pair);
+                let key = self.get(pair, "0")?;
+                key.trace(&mut |k| self.temporary.push(k));
+                let value = self.get(pair, "1")?;
+                value.trace(&mut |k| self.temporary.push(k));
+                let name = self.primitive(key, "string")?.property_key()?;
+                self.property(obj, name.into(), value)
+            })();
+            add.map_err(|e| self.close_throw(&iter, e))?;
+        }
+    }
     pub(super) fn object_builtin(&mut self, id: &str, this: V, args: &[V]) -> Js<V> {
         let target = arg(args, 0);
         let second = arg(args, 1);
+        if id == "Object.fromEntries" {
+            return self.object_from_entries(target);
+        }
         if id == "Object.is" {
             return Ok(V::Bool(object::same(&target, &second)));
         }

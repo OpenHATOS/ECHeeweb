@@ -136,6 +136,7 @@ impl Trace for Kind {
                     v.trace(visit)
                 }
             }
+            Kind::Helper(state) => state.trace(visit),
             Kind::WrappedIterator(iter, next) => {
                 iter.trace(visit);
                 next.trace(visit);

@@ -2893,3 +2893,35 @@ fn assignment_pattern_references_and_object_rest() {
         }
     }
 }
+
+#[test]
+fn lazy_iterator_state_and_close_order() {
+    for stress in [false, true] {
+        for source in [
+            "let n=0,i=[2,3,5,7].values().map((x,j)=>{n++;return x+j}).filter(x=>x>3).take(1);n===0&&i.next().value===4&&n===2&&i.next().done&&n===2",
+            "let i=[1].values().map(x=>{try{i.return()}catch(e){return e instanceof TypeError}});i.next().value&&i.next().done",
+            "let i=[1].values().map(x=>i.next()),ok=false;try{i.next()}catch(e){ok=e instanceof TypeError}ok&&i.next().done",
+            "let n=0,i=Iterator.from({next(){return ++n===1?{get value(){throw 1}}:{value:n}}}).drop(1);i.next().value===2",
+            "let a=[],it=n=>({next(){return {value:1}},return(){a.push(n);throw n}});let i=Iterator.from(it(1)).flatMap(()=>it(2));i.next();try{i.return()}catch(e){e===2&&a.join()==='2,1'&&i.next().done}",
+            "let x=[1,2].values().flatMap(x=>[{x},{x:x+2}]);x.map(v=>v.x).join()==='1,3,2,4'",
+            "let w=[{x:1},{x:2},{x:3}].values().windows(2,'allow-partial').toArray();w.length===2&&w[0]!==w[1]&&w[0][1]===w[1][0]&&w[1][1].x===3",
+            "let i=[1,2].values().windows(4294967295,'allow-partial');i.next().value.join()==='1,2'&&i.next().done",
+            "let n=0,i=Iterator.from({next(){return ++n===2?{done:true}:{value:n}}}).chunks(3);i.next().value.join()==='1'&&i.next().done&&n===2",
+            "let a=[],o={get [Symbol.iterator](){a.push(1);return ()=>{a.push(2);return [3].values()}}};let i=Iterator.concat([0],o);i.next().value===0&&a.join()==='1'&&i.next().value===3&&a.join()==='1,2'",
+            "let a=[],o=n=>({next(){return {value:n}},return(){a.push(n);return {}}});let i=Iterator.zip([o(1),[],o(2)]);i.next().done&&a.join()==='2,1'",
+            "let i=Iterator.zip([[1,2],[3]],{mode:'longest',padding:[0,{x:5}]});i.next().value.join()==='1,3'&&i.next().value[1].x===5&&i.next().done",
+            "let k=Symbol(),i=Iterator.zipKeyed({[k]:[1],a:[2,3],b:undefined},{mode:'longest',padding:{[k]:4}});let x=i.next().value,y=i.next().value;Object.getPrototypeOf(x)===null&&x[k]===1&&y[k]===4&&y.a===3&&!('b' in y)&&i.next().done",
+            "let i=Iterator.zip([[],{next(){return {get value(){throw 3}}}}],{mode:'strict'});try{i.next()}catch(e){e instanceof TypeError&&i.next().done}",
+            "let i=Iterator.zipKeyed({a:[1],b:[2]},{mode:'strict'});i.next().value.b===2&&i.next().done",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

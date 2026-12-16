@@ -2,6 +2,9 @@
 use super::*;
 use builtin::arg;
 
+mod lazy;
+pub(super) use lazy::HelperState;
+
 fn invalid() -> Fault {
     Fault::Native(NativeError::Type, "Invalid iterator receiver or argument")
 }
@@ -73,6 +76,20 @@ impl Runtime {
                 }
                 Ok(V::Undefined)
             }
+            "Iterator.concat" => self.concat_helper(args),
+            "Iterator.zip" | "Iterator.zipKeyed" => {
+                self.zip_helper(id == "Iterator.zipKeyed", args)
+            }
+            "IteratorHelper.prototype.next" | "IteratorHelper.prototype.return" => {
+                self.helper_step(this.key()?, id.ends_with(".return"))
+            }
+            "Iterator.prototype.map"
+            | "Iterator.prototype.filter"
+            | "Iterator.prototype.flatMap"
+            | "Iterator.prototype.take"
+            | "Iterator.prototype.drop"
+            | "Iterator.prototype.chunks"
+            | "Iterator.prototype.windows" => self.lazy_helper(id, this, args),
             "Iterator.from" => {
                 let (iter, next) = self.flattenable(arg(args, 0), true)?;
                 // A proxy prototype trap can replace next and trigger GC.
@@ -121,7 +138,7 @@ impl Runtime {
 
     // IteratorClose preserves a pending JS throw even if return also throws.
     // Host limits and cancellation always take priority.
-    fn close_throw(&mut self, iter: &(V, V), error: Fault) -> Fault {
+    pub(super) fn close_throw(&mut self, iter: &(V, V), error: Fault) -> Fault {
         if !error.fatal()
             && let Err(close) = self.close_iterator(iter)
             && close.fatal()

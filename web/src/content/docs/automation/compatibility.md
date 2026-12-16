@@ -608,7 +608,7 @@ It uses strict and non-strict mode unless the script specifies one mode.
 Two replacement scripts, eight iterator scripts and nine function scripts each specify one mode.
 The synchronous harness provides a silent `print` function. This function is only available in the test runner.
 The runner loads the original Test262 helpers that each script specifies.
-It accepts `compareArray.js`, `compareIterator.js`, `deepEqual.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
+The runner accepts `wellKnownIntrinsicObjects.js`, `compareArray.js`, `compareIterator.js`, `deepEqual.js`, `regExpUtils.js`, `proxyTrapsHelper.js`, `isConstructor.js`, `propertyHelper.js`, `testAtomics.js`, `testTypedArray.js` and `nans.js`.
 The main agent cannot block. The runner accepts the Test262 flag `CanBlockIsFalse`.
 The 4,538 runs cover selected JSON, date, Math, function, string, regular expression and array operations.
 They also check collections, symbols, objects, proxies, errors, BigInt and buffers.
@@ -641,9 +641,10 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_PATTERN_REPORT="$PWD/patterns.tsv" \
 ```
 
 The baseline workflow saves both files.
-The iterator report covers 143 scripts under `test/built-ins/Iterator` with 572 runtime checks.
-It checks the constructor, prototype, `from` and methods that consume an iterator.
-Some scripts need classes, generators, a second realm or helpers for Temporal.
+The iterator report covers 324 scripts under `test/built-ins/Iterator` and all 25 scripts under `test/built-ins/Object/fromEntries`.
+The 1,396 runtime checks use both strictness modes with normal and stress collection.
+They check the constructor, prototype, lazy helpers, joint iteration, consumers and property creation.
+The report excludes 354 iterator scripts that need classes, generators, a second realm or helpers for Temporal.
 The separate built-in report covers iterator disposal.
 
 The pattern report covers 1,368 of 1,606 scripts in eight directories under `test/language`.
@@ -821,6 +822,17 @@ A wrapper saves the original `next` method. It looks up `return` when you close 
 Use `every`, `some`, `find`, `forEach`, `reduce`, `includes`, `join` or `toArray` on the iterator.
 An early result or a callback exception closes the iterator. A failed iterator step does not call `return`.
 
+Use `map`, `filter`, `flatMap`, `take` and `drop` to process values on demand.
+For example, `Iterator.from([1, 2, 3]).drop(1).map(x => x * 2).toArray()` returns `[4, 6]`.
+Use `chunks(2)` for separate groups and `windows(2)` for pairs that overlap.
+Use `windows(2, "allow-partial")` to get a single group if the source has only one value.
+
+`Iterator.concat(a, b)` reads each source in sequence.
+`Iterator.zip([a, b])` returns a pair at each step until one source ends.
+Use `{ mode: "strict" }` to reject unequal lengths or `{ mode: "longest", padding: [0, 0] }` to fill absent values.
+`Iterator.zipKeyed({ a, b })` returns objects with a null prototype. Its padding uses the same property keys.
+`Object.fromEntries(pairs)` creates an ordinary object from key and value pairs. Each pair can specify a string or symbol key.
+
 Array and object patterns support nested assignments, computed property names, default values and rest elements.
 For example, `let x, rest; ({a:x, ...rest} = {a:1, b:2})` sets `x` to 1 and `rest` to `{b:2}`.
 Object rest copies enumerable own properties, including symbol keys.
@@ -924,6 +936,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `using` declarations | `using_declarations_unwind_on_scope_exit` | Block and function exits, loop order, exceptions and read-only bindings |
 | `DisposableStack` and iterator disposal | `disposable_stack_roots_reentry_and_suppression` | Callback order, nested disposal, moves, receivers and errors |
 | `Intl.DateTimeFormat` and `Date` locale methods | `localized_dates_preserve_offsets_fields_and_range_sources`, `timezone_identifiers_and_transitions` | Zone names, offsets, clock changes, field widths and range sources |
+| Lazy iterator helpers | `lazy_iterator_state_and_close_order` | Callback reentry, nested cleanup, joint iteration, padding, partial groups and symbol keys |
 | Iterator methods | `iterator_consumers_cache_next_and_close_on_early_exit` | Wrapper identity, lookup order, callbacks, reductions and early exits |
 | Assignment patterns | `assignment_pattern_references_and_object_rest` | Target evaluation, symbol keys, default names, nested assignments and exceptions |
 | Iterator prototypes | `iterator_prototype_identity`, `array_iterator_reentrant_getters` | Shared parent, receiver checks, nested calls, exceptions and buffer size changes |
