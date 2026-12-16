@@ -56,7 +56,10 @@ pub(super) enum Kind {
         callable: bool,
         constructor: bool,
     },
-    ShadowRealm(usize),
+    ShadowRealm {
+        id: usize,
+        lexical: Key,
+    },
     WrappedFunction(Key),
     Revoker(Option<Key>),
     Array,

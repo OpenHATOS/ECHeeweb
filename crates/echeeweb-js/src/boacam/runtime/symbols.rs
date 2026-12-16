@@ -110,6 +110,9 @@ impl Runtime {
                 },
             );
             let key = self.alloc(Cell::Object(obj))?;
+            // Symbols do not capture an environment. The shared registry
+            // must not keep a discarded realm alive.
+            self.heap.set_realm(key, 0);
             self.symbols.names.insert(key.symbol_name().into(), key);
             if registered && let V::String(s) = description {
                 self.symbols.registry.insert(s, key);

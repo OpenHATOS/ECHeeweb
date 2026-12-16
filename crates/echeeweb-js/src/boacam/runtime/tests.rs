@@ -4028,3 +4028,49 @@ fn computed_references_coerce_at_each_read_and_write() {
         }
     }
 }
+
+#[test]
+fn discarded_realms_release_cells_and_retained_wrappers_keep_intrinsics() {
+    let rt = runtime(false);
+    let monitor = rt.monitor();
+    let initial = monitor.stats().live_cells;
+    let mut r = rt.into_realm();
+    r.evaluate_script(r#"let keep = new ShadowRealm().evaluate("let n = 39; globalThis.Array = null; () => { n++; return [n].map(x=>x+1)[0] }")"#).unwrap();
+    for _ in 0..24 {
+        r.evaluate_script(r#"new ShadowRealm().evaluate("Symbol.for('shared')");"#)
+            .unwrap();
+    }
+    assert_eq!(r.evaluate_script("keep()").unwrap(), Number(41.));
+    assert_eq!(r.evaluate_script("keep()").unwrap(), Number(42.));
+    r.evaluate_script("keep = null").unwrap();
+    assert!(
+        monitor.stats().live_cells <= initial + 3,
+        "{:?}",
+        monitor.stats()
+    );
+}
+
+#[test]
+fn failed_realm_setup_releases_unpublished_intrinsics() {
+    for host in [false, true] {
+        let mut rt = runtime(false);
+        let before = rt.heap.len();
+        rt.limits.entries = rt.stats.entries + if host { 4 } else { 1 };
+        let result = if host {
+            rt.create_test_realm()
+        } else {
+            rt.shadow_builtin(
+                "ShadowRealm",
+                V::Undefined,
+                &[],
+                Some(rt.intrinsic("ShadowRealm").unwrap()),
+            )
+        };
+        assert!(matches!(result, Err(Fault::Limit(_))));
+        rt.temporary.clear();
+        assert_eq!(rt.heap.realm, 0);
+        assert!(rt.realms.iter().all(Option::is_none));
+        rt.collect(&[]);
+        assert_eq!(rt.heap.len(), before);
+    }
+}

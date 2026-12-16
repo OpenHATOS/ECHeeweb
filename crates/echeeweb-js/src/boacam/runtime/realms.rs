@@ -1,5 +1,5 @@
 //! An agent shares its heap, quotas and symbol registry across realms.
-//! Keep inactive globals rooted until agent teardown. Only the host can
+//! A reachable object retains its realm. Only the host can
 //! opt in to the Test262 realm creation hooks.
 use super::*;
 
@@ -46,6 +46,7 @@ impl Runtime {
         }
         // The caller remains live for GC but its frames are private to it.
         let previous = std::mem::replace(&mut self.visible_from, self.frames.len());
+        self.realm_callers.push(self.lexical);
         self.switch_realm(id);
         // Materialize errors before restoring the caller's error constructors.
         let result = match call(self) {
@@ -56,6 +57,7 @@ impl Runtime {
             result => result,
         };
         self.switch_realm(caller);
+        self.realm_callers.pop();
         self.visible_from = previous;
         result
     }
@@ -72,10 +74,25 @@ impl Runtime {
             .ok_or(Fault::Internal)
     }
 
-    fn new_realm(&mut self, host_cells: usize) -> Js<usize> {
-        // Check capacity before adding any permanent intrinsic roots.
-        if self.heap.capacity() - self.heap.len() < self.realm_cells + host_cells {
-            return Err(Fault::Limit("live cells"));
+    pub(super) fn prune_realms(&mut self) {
+        for entry in self.realms.iter_mut().skip(1) {
+            if entry
+                .as_ref()
+                .is_some_and(|r| self.heap.get(r.lexical).is_none())
+            {
+                *entry = None;
+            }
+        }
+    }
+
+    fn new_realm(&mut self, test_host: bool) -> Js<(usize, Key, V)> {
+        // Reserve either the wrapper or the host object and its two methods.
+        let required = self.realm_cells + if test_host { 3 } else { 1 };
+        if self.heap.capacity() - self.heap.len() < required {
+            self.collect(&[]);
+            if self.heap.capacity() - self.heap.len() < required {
+                return Err(Fault::Limit("live cells"));
+            }
         }
         let before = self.heap.len();
         let global = self.alloc(Cell::Object(JsObject::new(None, ObjectKind::Ordinary)))?;
@@ -85,16 +102,43 @@ impl Runtime {
             outer: Some(global),
             slots: HashMap::new(),
         }))?;
-        let id = self.realms.len();
-        self.realms.push(Some(Context {
+        let id = self
+            .realms
+            .iter()
+            .enumerate()
+            .skip(1)
+            .find(|(i, slot)| *i != self.heap.realm && slot.is_none())
+            .map_or(self.realms.len(), |(i, _)| i);
+        if id == self.realms.len() {
+            self.realms.push(None);
+        }
+        self.heap.set_realm(global, id);
+        self.heap.set_realm(lexical, id);
+        self.heap.install_realm(id, Vec::new());
+        self.realms[id] = Some(Context {
             global,
             lexical,
             intrinsics: HashMap::new(),
-        }));
-        self.in_realm(id, |rt| rt.initialize_realm())?;
-        debug_assert_eq!(self.heap.len() - before, self.realm_cells);
-        self.heap.finish_install();
-        Ok(id)
+        });
+        let result = self.in_realm(id, |rt| {
+            rt.initialize_realm()?;
+            debug_assert_eq!(rt.heap.len() - before, rt.realm_cells);
+            let host = if test_host {
+                rt.test_host()?
+            } else {
+                V::Undefined
+            };
+            let mut roots = vec![lexical];
+            roots.extend(rt.intrinsics.values().copied());
+            rt.heap.install_realm(id, roots);
+            Ok((id, lexical, host))
+        });
+        if result.is_err() {
+            // An unpublished context has no external references. Its cells
+            // are ordinary allocations and the next collection reclaims them.
+            self.realms[id] = None;
+        }
+        result
     }
 
     /// Expose the Test262 host object in this experimental runtime.
@@ -125,8 +169,7 @@ impl Runtime {
     }
 
     pub(super) fn create_test_realm(&mut self) -> Js<V> {
-        let id = self.new_realm(3)?; // Host object and two methods.
-        self.in_realm(id, |rt| rt.test_host())
+        self.new_realm(true).map(|(_, _, host)| host)
     }
 
     pub(super) fn realm_script(&mut self, source: V) -> Js<V> {
@@ -169,11 +212,11 @@ impl Runtime {
         if id == "ShadowRealm" {
             let proto = self.constructor_prototype(new.ok_or_else(invalid)?, id)?;
             self.temporary.push(proto);
-            let inner = self.new_realm(1)?;
-            let obj = JsObject::new(Some(proto), ObjectKind::ShadowRealm(inner));
+            let (id, lexical, _) = self.new_realm(false)?;
+            let obj = JsObject::new(Some(proto), ObjectKind::ShadowRealm { id, lexical });
             return self.alloc(Cell::Object(obj)).map(V::Object);
         }
-        let ObjectKind::ShadowRealm(inner) = self.object(this.key()?)?.kind else {
+        let ObjectKind::ShadowRealm { id: inner, .. } = self.object(this.key()?)?.kind else {
             return Err(invalid());
         };
         let input = builtin::arg(args, 0);

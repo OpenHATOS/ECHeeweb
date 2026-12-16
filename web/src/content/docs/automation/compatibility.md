@@ -618,7 +618,8 @@ A missing script can require an unavailable host feature. The audit gives no app
 
 Each realm has a separate global object, lexical environment and set of built-in objects.
 Realms in one runtime share the heap, resource limits, well-known symbols and symbol registry.
-The runtime keeps each realm until the runtime stops.
+The collector keeps active realms and realms that live objects still reference.
+It can reclaim an unused realm and its built-in objects.
 The initial set of built-in objects has a separate allocation allowance.
 Each additional realm uses the live cell budget.
 
@@ -1642,7 +1643,7 @@ A subclass can override this constructor. The interpreter checks the source and 
 The collector keeps the buffer alive while a live view refers to it.
 The byte limit counts new allocations and growth. A shrink does not restore this budget.
 The monitor includes the fixed built-in objects in its live cell count.
-A limit error can occur after a script changes state. Use a new realm before a retry.
+A limit error can occur after a script changes state. Use a new runtime before a retry.
 
 ### Check a local d8 build
 

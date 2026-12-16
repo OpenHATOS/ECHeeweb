@@ -236,6 +236,7 @@ pub struct Runtime {
     heap: Arena<Cell>,
     realms: Vec<Option<realms::Context>>,
     realm_cells: usize,
+    realm_callers: Vec<Key>,
     roots: Slots<V>,
     global: Key,
     lexical: Key,
@@ -283,6 +284,7 @@ impl Runtime {
             heap,
             realms: vec![None],
             realm_cells: 0,
+            realm_callers: Vec::new(),
             roots: Slots::new(),
             cancellation: Cancellation::default(),
             monitor: Monitor::default(),
@@ -405,7 +407,8 @@ impl Runtime {
     }
     fn root_set(&self, frames: &[Frame]) -> Vec<Key> {
         let mut keys = vec![self.lexical];
-        keys.extend(self.realms.iter().flatten().map(|r| r.lexical));
+        // Inactive contexts are traced through their live objects.
+        keys.extend(self.realm_callers.iter().copied());
         keys.extend(self.temporary.iter().copied());
         keys.extend(self.kept.iter().copied());
         keys.extend(self.templates.values().map(|(_, key)| *key));
@@ -435,6 +438,7 @@ impl Runtime {
             .retain(|_, (unit, _)| unit.strong_count() != 0);
         let roots = self.root_set(frames);
         self.stats.reclaimed += self.heap.collect(roots);
+        self.prune_realms();
         self.stats.collections += 1;
         // A full live heap needs another trace only when roots change.
         self.next_collection = if self.heap.len() == self.heap.capacity() {

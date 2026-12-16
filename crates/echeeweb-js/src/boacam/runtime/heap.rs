@@ -69,6 +69,9 @@ struct Slot<T> {
 /// A bounded arena of `T` objects. The bound counts live objects, not slots.
 pub(super) struct Arena<T: Trace> {
     pub(super) realm: usize,
+    // Conditional edges. Reaching a child realm's first object keeps its
+    // environment and intrinsic table alive, even after global mutations.
+    realm_roots: Vec<Vec<Key>>,
     id: u64,
     limit: usize,
     live: usize,
@@ -95,7 +98,7 @@ impl<T: Trace> Arena<T> {
             self.limit = self.limit.saturating_add(1);
         }
         let key = self.alloc(value)?;
-        self.slots[key.index].permanent = true;
+        self.slots[key.index].permanent = self.realm == 0;
         Some(key)
     }
 
@@ -122,6 +125,7 @@ impl<T: Trace> Arena<T> {
         let id = NEXT_ARENA.fetch_add(1, Ordering::Relaxed);
         Self {
             realm: 0,
+            realm_roots: Vec::new(),
             id,
             limit,
             live: 0,
@@ -162,6 +166,18 @@ impl<T: Trace> Arena<T> {
             index,
             generation: slot.generation,
         })
+    }
+
+    pub(super) fn set_realm(&mut self, key: Key, id: usize) {
+        debug_assert!(self.index_of(key).is_some());
+        self.slots[key.index].realm = id;
+    }
+
+    pub(super) fn install_realm(&mut self, id: usize, roots: Vec<Key>) {
+        if self.realm_roots.len() <= id {
+            self.realm_roots.resize_with(id + 1, Vec::new);
+        }
+        self.realm_roots[id] = roots;
     }
 
     pub(super) fn realm_of(&self, key: Key) -> Option<usize> {
@@ -235,8 +251,14 @@ impl<T: Trace> Arena<T> {
                 self.mark_slot(index, &mut worklist);
             }
         }
+        let mut reached = vec![false; self.realm_roots.len()];
         while let Some(index) = worklist.pop() {
             children.clear();
+            let realm = self.slots[index].realm;
+            if realm != 0 && !reached[realm] {
+                reached[realm] = true;
+                children.extend_from_slice(&self.realm_roots[realm]);
+            }
             if let Some(value) = &self.slots[index].value {
                 value.trace(&mut |key: Key| children.push(key));
                 if value.has_weak_edges() {
@@ -259,6 +281,11 @@ impl<T: Trace> Arena<T> {
                 if let Some(child) = self.index_of(key) {
                     self.mark_slot(child, &mut worklist);
                 }
+            }
+        }
+        for (roots, live) in self.realm_roots.iter_mut().zip(reached) {
+            if !live {
+                *roots = Vec::new();
             }
         }
         if !weak.is_empty() {
