@@ -22,6 +22,7 @@ mod symbols;
 mod unicode;
 use object::{Kind as ObjectKind, Object as JsObject, Property};
 mod functions;
+mod generator;
 mod heap;
 mod intl;
 mod iterator;

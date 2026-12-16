@@ -1,5 +1,6 @@
 use super::*;
 use oxc_ast::ast::VariableDeclarationKind as Kind;
+use patterns::Mode;
 use vm::{action, child};
 
 impl Runtime {
@@ -31,6 +32,7 @@ impl Runtime {
                     f.result(f.last.clone())
                 }
             }
+            Yield { delegate } => self.yield_expression(f, *delegate, n),
             With => match f.phase {
                 0 => f.eval(0, 1),
                 1 => {
@@ -290,7 +292,9 @@ impl Runtime {
                     pattern,
                 )?));
             }
-            if init || !kind.is_var() {
+            if f.phase == 2 {
+                f.take()?;
+            } else if init || !kind.is_var() {
                 let value = if init {
                     self.read(f.take()?)?
                 } else {
@@ -306,23 +310,17 @@ impl Runtime {
                     let resources = owner.resources.get_or_insert_default().clone();
                     self.register_resource(&resources, value.clone())?;
                 }
-                let initialize = |rt: &mut Self, name: Rc<str>, value: V| {
-                    if kind.is_var() {
-                        let reference = rt.resolve(f.env, &name, f.strict())?;
-                        return rt.write(&reference, value);
-                    }
-                    let slot = rt
-                        .env_mut(env)?
-                        .slots
-                        .get_mut(&name)
-                        .ok_or(Fault::Internal)?;
-                    if !slot.mutable && slot.value != V::Uninitialized {
-                        return Err(Fault::Native(NativeError::Type, "Read-only binding"));
-                    }
-                    slot.value = value;
-                    Ok(())
+                let mode = if kind.is_var() {
+                    Mode::Var
+                } else {
+                    Mode::Lexical
                 };
-                self.bind_pattern(f, pattern, value, initialize)?;
+                if matches!(action(&f.unit, pattern), Some((Action::Bind(_), _))) {
+                    self.initialize_name(f, pattern, value, &mode)?;
+                } else {
+                    f.phase = 2;
+                    return Ok(Move::Enter(f.pattern_frame(pattern, value, mode)));
+                }
             }
             f.index += 1;
             f.phase = 0;
@@ -339,9 +337,13 @@ impl Runtime {
             if f.phase == 0 {
                 return f.eval(1, 1);
             }
+            if f.phase == 2 {
+                let result = f.take()?;
+                return f.result(result);
+            }
             let value = self.read(f.take()?)?;
-            self.assign_pattern(f, left, value.clone())?;
-            return f.result(value);
+            f.phase = 2;
+            return Ok(Move::Enter(f.pattern_frame(left, value, Mode::Assign)));
         }
         match f.phase {
             0 => f.eval(0, 1),
@@ -406,20 +408,32 @@ impl Runtime {
                     Fault::Native(kind, message) => self.native_error(*kind, message)?,
                     _ => return Err(Fault::Internal),
                 };
-                let env = body.env;
-                if let Err(fault) = self.bind_pattern(&body, pattern, value, |rt, name, v| {
-                    rt.define(env, name, v, true, true)
-                }) {
-                    // A failed catch parameter skips its body but still runs finally.
-                    if finally && !fault.fatal() {
-                        f.pending = Some(Err(fault));
-                        return f.eval(2, 3);
-                    }
-                    return Err(fault);
-                }
+                f.phase = 4;
+                f.stack.push(V::Object(body.env));
+                return Ok(Move::Enter(body.pattern_frame(
+                    pattern,
+                    value,
+                    Mode::Lexical,
+                )));
             }
             f.phase = 2;
             return Ok(Move::Enter(body));
+        }
+        if f.phase == 4 {
+            let env = f.pop()?.key()?;
+            match result {
+                Ok(_) => {
+                    let mut body = f.frame(child(&f.unit, f.arg(1)?, 1)?);
+                    body.env = env;
+                    f.phase = 2;
+                    return Ok(Move::Enter(body));
+                }
+                Err(fault) if finally && !fault.fatal() => {
+                    f.pending = Some(Err(fault));
+                    return f.eval(2, 3);
+                }
+                Err(fault) => return Err(fault),
+            }
         }
         let value = if f.phase == 3 {
             result?;
@@ -748,6 +762,11 @@ impl Runtime {
                     ..Default::default()
                 }));
             }
+        } else if f.phase == 4 {
+            if let Err(e) = f.take() {
+                return self.exit_iteration(f, of, e);
+            }
+            return self.loop_body(f, 2);
         } else if f.phase == 2 {
             let target = f.take();
             let v = f.pop()?;
@@ -803,32 +822,22 @@ impl Runtime {
                 }
                 f.resources = Some(list);
             }
-            let result = self.bind_pattern(f, pattern, v, |rt, name, value| {
+            f.phase = 4;
+            Ok(Move::Enter(f.pattern_frame(
+                pattern,
+                v,
                 if kind.is_var() {
-                    let reference = rt.resolve(f.env, &name, f.strict())?;
-                    rt.write(&reference, value)
+                    Mode::Var
                 } else {
-                    rt.define(
-                        f.env,
-                        name,
-                        value,
-                        !kind.is_const() && !kind.is_using(),
-                        true,
-                    )
-                }
-            });
-            if let Err(e) = result {
-                return self.exit_iteration(f, of, e);
-            }
-            self.loop_body(f, 2)
+                    Mode::Lexical
+                },
+            )))
         } else if matches!(
             action(&f.unit, left),
             Some((Action::ObjectTarget | Action::ArrayTarget, _))
         ) {
-            if let Err(e) = self.assign_pattern(f, left, v) {
-                return self.exit_iteration(f, of, e);
-            }
-            self.loop_body(f, 2)
+            f.phase = 4;
+            Ok(Move::Enter(f.pattern_frame(left, v, Mode::Assign)))
         } else {
             f.stack.push(v);
             f.eval(0, 2)

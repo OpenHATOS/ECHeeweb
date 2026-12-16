@@ -91,7 +91,21 @@ jobs:
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_builtins -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/builtins.tsv"
 
-      - name: Check Boacam classes, iterators and destructuring
+      - name: Check keyed collections and synchronous generators
+        env:
+          ECHEEWEB_TEST262: ${{ runner.temp }}/test262
+          BOACAM_KEYED_REPORT: ${{ runner.temp }}/results/keyed.tsv
+          BOACAM_GENERATOR_REPORT: ${{ runner.temp }}/results/generator.tsv
+          BOACAM_GENFN_REPORT: ${{ runner.temp }}/results/genfn.tsv
+          BOACAM_YIELD_REPORT: ${{ runner.temp }}/results/yield.tsv
+        run: |
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_keyed boacam_generators boacam_genfn boacam_yield
+          test -s "$BOACAM_KEYED_REPORT"
+          test -s "$BOACAM_GENERATOR_REPORT"
+          test -s "$BOACAM_GENFN_REPORT"
+          test -s "$BOACAM_YIELD_REPORT"
+
+      - name: Check Boacam classes and destructuring
         run: |
           ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_CLASS_REPORT="$RUNNER_TEMP/results/classes.tsv" \
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_classes -- --ignored --nocapture
@@ -99,9 +113,6 @@ jobs:
           ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_ELEMENT_REPORT="$RUNNER_TEMP/results/elements.tsv" \
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_elements -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/elements.tsv"
-          ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_ITERATOR_REPORT="$RUNNER_TEMP/results/iterator.tsv" \
-            cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_iterator -- --ignored --nocapture
-          test -s "$RUNNER_TEMP/results/iterator.tsv"
           ECHEEWEB_TEST262="$RUNNER_TEMP/test262" BOACAM_PATTERN_REPORT="$RUNNER_TEMP/results/patterns.tsv" \
             cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_patterns -- --ignored --nocapture
           test -s "$RUNNER_TEMP/results/patterns.tsv"
@@ -140,9 +151,12 @@ jobs:
             ${{ runner.temp }}/results/frontend.tsv
             ${{ runner.temp }}/results/interpreter.tsv
             ${{ runner.temp }}/results/builtins.tsv
+            ${{ runner.temp }}/results/keyed.tsv
+            ${{ runner.temp }}/results/generator.tsv
+            ${{ runner.temp }}/results/genfn.tsv
+            ${{ runner.temp }}/results/yield.tsv
             ${{ runner.temp }}/results/classes.tsv
             ${{ runner.temp }}/results/elements.tsv
-            ${{ runner.temp }}/results/iterator.tsv
             ${{ runner.temp }}/results/patterns.tsv
             ${{ runner.temp }}/results/intl.tsv
             ${{ runner.temp }}/results/number.tsv
@@ -193,5 +207,42 @@ jobs:
             ${{ runner.temp }}/typed.tsv
             ${{ runner.temp }}/immutable.tsv
             ${{ runner.temp }}/codec.tsv
+          if-no-files-found: error
+          retention-days: 30
+
+  iterators:
+    name: Boacam iterators
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out pinned Test262
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tc39/test262
+          ref: 3cd87557820ed0ddc5570f4ce0db09b7dc45e8d9
+          path: test262-checkout
+          persist-credentials: false
+
+      - name: Check iterator methods and joint iteration
+        env:
+          ECHEEWEB_TEST262: ${{ github.workspace }}/test262-checkout
+          BOACAM_ITERATOR_REPORT: ${{ runner.temp }}/iterator.tsv
+        run: |
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_iterator -- --ignored --nocapture
+          test -s "$BOACAM_ITERATOR_REPORT"
+
+      - name: Keep the iterator report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: boacam-iterators-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/iterator.tsv
           if-no-files-found: error
           retention-days: 30

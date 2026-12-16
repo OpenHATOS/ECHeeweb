@@ -848,6 +848,33 @@ fn buffer_growth_detachment_and_limits() {
 }
 
 #[test]
+fn grouping_insertion_and_set_like_operands() {
+    for stress in [false, true] {
+        for script in [
+            "let key=Symbol('x');let a=Object.groupBy([2,3,4],x=>x%2?key:'__proto__');Object.getPrototypeOf(a)===null&&a[key][0]===3&&a.__proto__.join()==='2,4'",
+            "let key={};let m=Map.groupBy([1,2,3],(x,i)=>i===1?key:NaN);m.size===2&&m.get(key)[0]===2&&m.get(NaN).join()==='1,3'",
+            "let closed=0;let it={[Symbol.iterator](){return this},next(){return {value:1}},return(){closed++;throw 2}};try{Object.groupBy(it,()=>({toString(){throw 1}}))}catch(e){e===1&&closed===1}",
+            "let m=new Map();m.getOrInsertComputed(-0,k=>{m.set(k,8);return 1/k})===Infinity&&m.getOrInsert(0,3)===Infinity",
+            "let k={},m=new WeakMap();m.getOrInsert(k,undefined);m.getOrInsertComputed(k,()=>{throw 1})===undefined&&m.has(k)",
+            "let s=new Set([1,2]);let o={size:2,keys(){throw 2},has(v){s.delete(2);return v===1}};s.isSubsetOf(o)&&s.size===1",
+            "let s=new Set([1,2]);let o={size:2,keys(){throw 2},has(v){s.clear();return v===1}};[...s.difference(o)].join()==='2'",
+            "let s=new Set([1,2,3]);let o={size:2,has(){throw 1},keys(){return [3,2,3].values()}};[...s.intersection(o)].join()==='3,2'&&[...s.symmetricDifference(o)].join()==='1'",
+            "let n=0;let s=new Set([1]);let o={size:1,has(){},keys(){return {next(){return {value:2}},return(){n++;return {}}}}};!s.isSupersetOf(o)&&n===1",
+            "let s=new Set([1]);let o={size:0,has(){},keys(){s.add(2);return [3,3].values()}};[...s.union(o)].join()==='1,2,3'&&s.isDisjointFrom(o)",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(script)
+                    .unwrap_or_else(|e| panic!("{script}: {e:?}")),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}
+
+#[test]
 fn keyed_collections_and_iteration() {
     compare(&[
         (
@@ -3125,5 +3152,49 @@ fn private_names_and_receiver_identity() {
                 "{source}"
             );
         }
+    }
+}
+
+#[test]
+fn generator_resume_and_delegation() {
+    for stress in [false, true] {
+        for script in [
+            "function* g(){let [x=yield 1]=[];return x}let i=g();i.next().value===1&&i.next(4).value===4",
+            "function* g(){try{throw {}}catch({a=yield 1}){return a}}let i=g();i.next().value===1&&i.next(5).value===5",
+            "function* g(){for(let [x=yield 3] of [[]])return x}let i=g();i.next().value===3&&i.next(7).value===7",
+            "function* g(){let a={};({[yield 1]:a[yield 2]=yield 3}={});return a.x}let i=g();i.next().value===1&&i.next('p').value===2&&i.next('x').value===3&&i.next(4).value===4",
+            "let log='';function* h(x,v){try{yield v}finally{log+=x}}function* g(){let [[a=yield 1]]=h('a',h('b'))}let i=g();i.next();i.return(7).value===7&&log==='ba'",
+            "function* h(){try{yield undefined}finally{throw 8}}function* g(){let [a=yield 1]=h()}let i=g();i.next();try{i.return(2)}catch(e){e===8}",
+            "function* h(){try{yield undefined}finally{throw 8}}function* g(){let [a=yield 1]=h()}let i=g();i.next();try{i.throw(2)}catch(e){e===2}",
+            "function* g(){let x=yield 1;yield x+1;return 5}let i=g();i.next(3).value===1&&i.next(4).value===5&&i.next().value===5&&i.next().done",
+            "let n=0;function* g(a=++n){++n;yield a}let i=g();n===1&&i.next().value===1&&n===2",
+            "function* g(){try{yield 1}catch(e){yield e}finally{yield 3}}let i=g();i.next();i.throw(2).value===2&&i.return(8).value===3&&i.next().value===8",
+            "function* g(){yield* [1,2];return 3}function* h(){yield yield* g()}[...h()].join()==='1,2,3'",
+            "function* g(){let n=0;try{i.next()}catch(e){if(e instanceof TypeError)n++}yield n}let i=g();i.next().value===1",
+            "let o={*g(){yield this}};let i=o.g();i.next().value===o&&i.next().done",
+            "let G=Object.getPrototypeOf(function*(){}).constructor;let f=new G('n','yield n');f(5).next().value===5",
+            "function* g(){yield 2}let i=g();i.return(5).value===5&&i.next().done",
+            "let n=0;function* g(){try{yield 1;yield 2}finally{n++}}for(let v of g()){break}n===1",
+            "function* g(){return yield* [1,2]}let i=g();i.next();try{i.throw(1)}catch(e){e instanceof TypeError&&i.next().done}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(script)
+                    .unwrap_or_else(|e| panic!("{script}: {e:?}")),
+                Boolean(true),
+                "{script}"
+            );
+        }
+        let mut realm = runtime(stress).into_realm();
+        realm.evaluate_script("function* g(){let a={x:5};try{yield 1;return a}finally{yield 2}}let i=g();i.next()").unwrap();
+        assert_eq!(
+            realm.evaluate_script("i.next().value===2").unwrap(),
+            Boolean(true)
+        );
+        assert_eq!(
+            realm.evaluate_script("i.next().value.x").unwrap(),
+            Number(5.)
+        );
     }
 }

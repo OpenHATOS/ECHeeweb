@@ -662,6 +662,14 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_IMMUTABLE_REPORT="$PWD/immutable.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_immutable -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_CODEC_REPORT="$PWD/codec.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_codec -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_KEYED_REPORT="$PWD/keyed.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_keyed -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_GENERATOR_REPORT="$PWD/generator.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_generators -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_GENFN_REPORT="$PWD/genfn.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_genfn -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_YIELD_REPORT="$PWD/yield.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_yield -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_CLASS_REPORT="$PWD/classes.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_classes -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_ELEMENT_REPORT="$PWD/elements.tsv" \
@@ -672,30 +680,42 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_PATTERN_REPORT="$PWD/patterns.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_patterns -- --ignored --nocapture
 ```
 
-The baseline workflow saves all four reports.
-The class report covers 293 of 318 scripts in 11 directories under `test/language/statements/class`.
-The report includes 1,002 runtime checks and 74 syntax checks.
-It covers class definitions, method names, accessors, parameters, strict mode, `super` and subclasses of built-in constructors.
-The other 25 scripts require asynchronous execution or generators.
+The baseline workflow saves the reports with the test revision and the number of steps for each runtime check.
+The `keyed.tsv` report covers 294 scripts in 1,172 checks.
+It tests `Object.groupBy`, `Map.groupBy`, the `Map` and `Set` species getters and seven set operations.
+It also covers `getOrInsert` and `getOrInsertComputed` on `Map` and `WeakMap`.
 
-The element report covers 1,810 of 3,082 scripts.
+The `generator.tsv` report covers 82 of 84 scripts for `GeneratorFunction` and `GeneratorPrototype` in 328 checks.
+Two scripts need a second realm.
+The `genfn.tsv` report covers 548 of 564 generator declaration and expression scripts.
+It contains 1,798 runtime checks and 155 syntax checks. The other 16 scripts need `eval` or a second realm.
+The `yield.tsv` report covers all 63 scripts in `language/expressions/yield` with 234 runtime checks and six syntax checks.
+
+The class report covers 310 of 318 scripts in 11 directories under `test/language/statements/class`.
+The report includes 1,070 runtime checks and 74 syntax checks.
+It covers class definitions, method names, accessors, parameters, strict mode, `super` and subclasses of built-in constructors.
+The other eight scripts require asynchronous execution.
+
+The element report covers 2,166 of 3,082 scripts.
 It uses `expressions/class/elements`, `statements/class/elements` and the `private-field-*` files under `expressions/in` in `test/language`.
-It runs 1,080 scripts in 4,316 runtime checks. The compiler checks 730 invalid scripts in 1,444 syntax checks.
-The other 1,272 scripts need asynchronous execution, generators, modules or `eval`.
+It runs 1,436 scripts in 5,740 runtime checks. The compiler checks 730 invalid scripts in 1,444 syntax checks.
+The other 916 scripts need asynchronous execution, modules or `eval`.
 The class and element reports use separate sets of files.
 
-The iterator report covers 491 scripts under `test/built-ins/Iterator` and all 25 scripts under `test/built-ins/Object/fromEntries`.
-The 2,064 runtime checks use both strictness modes with normal and stress collection.
+A separate Linux job saves `iterator.tsv` for 30 days.
+The iterator report covers 677 scripts under `test/built-ins/Iterator` and all 25 scripts under `test/built-ins/Object/fromEntries`.
+The 2,808 runtime checks use both strictness modes with normal and stress collection.
 They check the constructor, prototype, lazy helpers, joint iteration, consumers and property creation.
-The report excludes 187 iterator scripts that need generators, a second realm or helpers for Temporal.
+One iterator script needs another realm. Three scripts use the property observers in `temporalHelpers.js`.
+Six scripts use `iteratorZipUtils.js` to check combinations of input lengths. The runner allows 100 million steps for each of these scripts.
 The separate built-in report covers iterator disposal.
 
-The pattern report covers 1,396 of 1,606 scripts in eight directories under `test/language`.
+The pattern report covers all 1,606 scripts in eight directories under `test/language`.
 The assignment directories are `expressions/assignment/destructuring` and `expressions/assignment/dstr`.
 The other directories are the `dstr` subdirectories of `statements/let`, `statements/const`, `statements/variable`, `statements/try`, `statements/for` and `statements/for-of`.
-The other scripts require generators.
-The interpreter runs 1,217 scripts in 4,672 checks. The compiler checks 179 invalid scripts in 316 parse checks.
-The report contains 4,988 checks in total.
+A generator can suspend in a default expression, a computed key or an assignment target.
+The interpreter runs 1,427 scripts in 5,512 checks. The compiler checks 179 invalid scripts in 316 parse checks.
+The report contains 5,828 checks in total.
 
 ### Check Boacam locale operations with Test262
 
@@ -746,11 +766,11 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMBER_REPORT="$PWD/number.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_number_format -- --ignored --nocapture
 ```
 
-The baseline workflow saves `number.tsv`. It runs 247 of 251 pinned `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
-Each script runs in both strictness modes with normal and stress collection. The report contains 996 checks.
+The baseline workflow saves `number.tsv`. It runs 248 of 251 pinned `Intl.NumberFormat` scripts and two `getNumberingSystems` scripts.
+Each script runs in both strictness modes with normal and stress collection. The report contains 1,000 checks.
 The tests cover options, locale selection, decimal, currency, unit and percent output, rounding, signs, exponents and parts.
-The selection includes 20 of 21 range tests and three tests for the optional legacy constructor behavior.
-The remaining range script uses a generator for comparisons. Rust tests check the part values, sources, prototypes and property attributes directly.
+The selection includes all 21 range tests and three tests for the optional legacy constructor behavior.
+The range tests include a generator for comparisons. Rust tests check the part values, sources, prototypes and property attributes directly.
 The locale suite runs `NumberFormat/this-value-ignored.js`. The other two scripts require a second realm or the Temporal helper.
 A Rust test uses a proxy to check the option read order without the Temporal helper.
 The exhaustive unit tests and the significant digit carry test use up to four million instructions each.
@@ -780,6 +800,9 @@ stop.cancel();
 ```
 
 The collector traces the active frames, environments, callback arguments and live handles.
+A synchronous generator retains its suspended frames until it resumes or becomes unreachable.
+The methods `next()`, `throw()` and `return()` resume the same interpreter stack.
+A `finally` block can yield another value before a pending return completes.
 Use `Response::Argument` or `Response::Throw` to preserve the identity of an argument.
 A snapshot of an object does not keep the object alive.
 A snapshot does not use a root slot in Boacam.
@@ -1027,6 +1050,8 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Array` | `descriptors_prototypes_and_reflection` | Length changes, holes and index order |
 | `Array` | `array_operations` | Sparse arrays, callbacks, iterators, cyclic joins and element order |
 | `Array` | `array_copy_sort_and_splice` | Overlap, stable order, holes, iterator access and changes to array length |
+| Synchronous generators | `generator_resume_and_delegation` | Suspension, `yield*`, reentry, `throw`, `return` and cleanup |
+| Keyed collections | `grouping_insertion_and_set_like_operands` | Callback order, duplicate keys, changes to the receiver and iterator close |
 | `Symbol`, `Map`, `Set` | `keyed_collections_and_iteration`, `live_set_cursor_survives_clear` | Symbol keys, equality and changes during iteration |
 | `WeakMap`, `WeakSet`, `WeakRef`, `FinalizationRegistry` | `weak_keys_and_finalizers_across_jobs` | Key lifetime, cycles, callback timing and cancellation |
 | `BigInt` | `bigint_semantics` | Arithmetic, conversions, signed and unsigned truncation, errors |

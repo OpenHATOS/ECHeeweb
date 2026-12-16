@@ -10,6 +10,7 @@ pub(super) enum Move {
     Next,
     Enter(Frame),
     Done(V),
+    Suspend(V),
 }
 
 pub(super) fn action(unit: &Bytecode, id: u32) -> Option<(&Action, usize)> {
@@ -55,6 +56,7 @@ pub(super) struct Frame {
     pub last: V,
     pub labels: Vec<Rc<str>>,
     pub resources: Option<disposable::Resources>,
+    pub pattern: Option<Box<patterns::State>>,
     pub enumeration: Option<Box<control::Enumeration>>,
 }
 impl Trace for Frame {
@@ -62,8 +64,14 @@ impl Trace for Frame {
         if let Some(resources) = &self.resources {
             resources.trace(visit);
         }
+        if let Some(pattern) = &self.pattern {
+            pattern.trace(visit);
+        }
         visit(self.env);
         visit(self.var_env);
+        if let Some(env) = self.parameter_env {
+            visit(env);
+        }
         self.receiver.trace(visit);
         self.new_target.trace(visit);
         self.last.trace(visit);
@@ -102,6 +110,7 @@ impl Frame {
             last: V::Empty,
             labels: Vec::new(),
             resources: None,
+            pattern: None,
             enumeration: None,
         }
     }
@@ -194,13 +203,16 @@ impl Runtime {
             return Err(Fault::Limit("frames"));
         }
         self.frames.push(entry);
-        let result = self.dispatch(base);
+        let result = self.dispatch(base).and_then(|out| match out {
+            Move::Done(v) => Ok(v),
+            _ => Err(Fault::Unsupported("suspension outside a generator frame")),
+        });
         self.frames.truncate(base);
         self.active_operands = prior;
         result
     }
 
-    fn dispatch(&mut self, base: usize) -> Js<V> {
+    pub(super) fn dispatch(&mut self, base: usize) -> Js<Move> {
         let mut operands = self.active_operands;
         loop {
             self.tick()?;
@@ -238,6 +250,10 @@ impl Runtime {
                 return Err(Fault::Limit("operands"));
             }
             match result {
+                Ok(Move::Suspend(result)) => {
+                    self.frames.push(f);
+                    return Ok(Move::Suspend(result));
+                }
                 Ok(Move::Next) => self.frames.push(f),
                 Ok(Move::Enter(next)) => {
                     if self.frames.len() + 2 > self.limits.frames {
@@ -259,13 +275,16 @@ impl Runtime {
                         let parent = self.frames.last_mut().ok_or(Fault::Internal)?;
                         parent.incoming = Some(completion);
                     } else {
-                        return completion;
+                        return completion.map(Move::Done);
                     }
                 }
             }
         }
     }
     fn step(&mut self, f: &mut Frame) -> Js<Move> {
+        if f.pattern.is_some() {
+            return self.resume_pattern(f);
+        }
         let unit = f.unit.clone();
         let instruction = unit.blocks()[f.id as usize]
             .code

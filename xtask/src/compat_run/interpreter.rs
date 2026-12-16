@@ -2533,8 +2533,6 @@ fn boacam_intl() -> Result<(), String> {
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_number_format() -> Result<(), String> {
-    // Restore formatRangeToParts/en-US.js when #90 can run its zip generator.
-    // number_range_conversion_parts_and_legacy_receivers checks the parts directly.
     let cases = &[
         "NumberFormat/builtin.js",
         "NumberFormat/casing-numbering-system-options.js",
@@ -2692,6 +2690,7 @@ fn boacam_number_format() -> Result<(), String> {
         "NumberFormat/prototype/formatRange/x-greater-than-y-not-throws.js",
         "NumberFormat/prototype/formatRangeToParts/argument-to-Intlmathematicalvalue-throws.js",
         "NumberFormat/prototype/formatRangeToParts/builtin.js",
+        "NumberFormat/prototype/formatRangeToParts/en-US.js",
         "NumberFormat/prototype/formatRangeToParts/invoked-as-func.js",
         "NumberFormat/prototype/formatRangeToParts/length.js",
         "NumberFormat/prototype/formatRangeToParts/name.js",
@@ -2786,531 +2785,169 @@ fn boacam_number_format() -> Result<(), String> {
         "Locale/prototype/getNumberingSystems/lookup-locale-by-prefix.js",
         "Locale/prototype/getNumberingSystems/unsupported-defaults-to-latn.js",
     ];
-    run_suite("intl402", cases, "BOACAM_NUMBER_REPORT", 996)
+    run_suite("intl402", cases, "BOACAM_NUMBER_REPORT", 1000)
 }
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_iterator() -> Result<(), String> {
-    let cases = &[
-        "Iterator/concat/arguments-checked-in-order.js",
-        "Iterator/concat/completed-after-abrupt-completion.js",
-        "Iterator/concat/fresh-iterator-result.js",
-        "Iterator/concat/get-iterator-method-only-once.js",
-        "Iterator/concat/get-iterator-method-throws.js",
-        "Iterator/concat/get-value-after-done.js",
-        "Iterator/concat/inner-iterator-created-in-order.js",
-        "Iterator/concat/is-function.js",
-        "Iterator/concat/iterable-primitive-wrapper-objects.js",
-        "Iterator/concat/iterator-has-no-return.js",
-        "Iterator/concat/length.js",
-        "Iterator/concat/many-arguments.js",
-        "Iterator/concat/name.js",
-        "Iterator/concat/next-method-called-with-zero-arguments.js",
-        "Iterator/concat/next-method-returns-non-object.js",
-        "Iterator/concat/next-method-returns-throwing-done.js",
-        "Iterator/concat/next-method-returns-throwing-value-done.js",
-        "Iterator/concat/next-method-returns-throwing-value.js",
-        "Iterator/concat/next-method-throws.js",
-        "Iterator/concat/non-constructible.js",
-        "Iterator/concat/prop-desc.js",
-        "Iterator/concat/proto.js",
-        "Iterator/concat/result-is-iterator-helper.js",
-        "Iterator/concat/result-is-iterator.js",
-        "Iterator/concat/return-is-forwarded.js",
-        "Iterator/concat/return-is-not-forwarded-after-exhaustion.js",
-        "Iterator/concat/return-is-not-forwarded-before-initial-start.js",
-        "Iterator/concat/return-method-called-with-zero-arguments.js",
-        "Iterator/concat/return-method-not-callable.js",
-        "Iterator/concat/return-method-returns-non-object.js",
-        "Iterator/concat/return-method-throws.js",
-        "Iterator/concat/return-result-is-fresh-iterator-result.js",
-        "Iterator/concat/single-argument.js",
-        "Iterator/concat/throws-typeerror-when-generator-is-running-next.js",
-        "Iterator/concat/throws-typeerror-when-generator-is-running-return.js",
-        "Iterator/concat/throws-typeerror-when-iterable-not-an-object.js",
-        "Iterator/concat/throws-typeerror-when-iterator-method-not-callable.js",
-        "Iterator/concat/throws-typeerror-when-iterator-not-an-object.js",
-        "Iterator/concat/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/concat/zero-arguments.js",
-        "Iterator/constructor.js",
-        "Iterator/from/get-next-method-throws.js",
-        "Iterator/from/is-function.js",
-        "Iterator/from/length.js",
-        "Iterator/from/name.js",
-        "Iterator/from/primitives.js",
-        "Iterator/from/prop-desc.js",
-        "Iterator/from/proto.js",
-        "Iterator/from/return-method-returns-iterator-result.js",
-        "Iterator/from/supports-iterable.js",
-        "Iterator/length.js",
-        "Iterator/name.js",
-        "Iterator/newtarget-or-active-function-object.js",
-        "Iterator/prop-desc.js",
-        "Iterator/proto.js",
-        "Iterator/prototype/Symbol.iterator/is-function.js",
-        "Iterator/prototype/Symbol.iterator/length.js",
-        "Iterator/prototype/Symbol.iterator/name.js",
-        "Iterator/prototype/Symbol.iterator/prop-desc.js",
-        "Iterator/prototype/Symbol.iterator/return-val.js",
-        "Iterator/prototype/Symbol.toStringTag/prop-desc.js",
-        "Iterator/prototype/Symbol.toStringTag/weird-setter.js",
-        "Iterator/prototype/chunks/argument-effect-order.js",
-        "Iterator/prototype/chunks/argument-validation-failure-close-throws.js",
-        "Iterator/prototype/chunks/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/chunks/completed-after-abrupt-completion.js",
-        "Iterator/prototype/chunks/get-next-method-throws.js",
-        "Iterator/prototype/chunks/get-return-method-throws.js",
-        "Iterator/prototype/chunks/is-function.js",
-        "Iterator/prototype/chunks/iterator-return-method-throws.js",
-        "Iterator/prototype/chunks/length.js",
-        "Iterator/prototype/chunks/name.js",
-        "Iterator/prototype/chunks/next-method-returns-non-object.js",
-        "Iterator/prototype/chunks/next-method-returns-throwing-done.js",
-        "Iterator/prototype/chunks/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/chunks/next-method-returns-throwing-value.js",
-        "Iterator/prototype/chunks/next-method-throws.js",
-        "Iterator/prototype/chunks/prop-desc.js",
-        "Iterator/prototype/chunks/proto.js",
-        "Iterator/prototype/chunks/return-is-forwarded-to-underlying-iterator.js",
-        "Iterator/prototype/chunks/return-is-not-forwarded-after-exhaustion.js",
-        "Iterator/prototype/chunks/this-non-callable-next.js",
-        "Iterator/prototype/chunks/this-non-object.js",
-        "Iterator/prototype/chunks/this-plain-iterator.js",
-        "Iterator/prototype/chunks/throws-typeerror-when-generator-is-running.js",
-        "Iterator/prototype/chunks/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/constructor/prop-desc.js",
-        "Iterator/prototype/constructor/weird-setter.js",
-        "Iterator/prototype/drop/argument-effect-order.js",
-        "Iterator/prototype/drop/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/drop/completed-after-abrupt-completion.js",
-        "Iterator/prototype/drop/get-next-method-throws.js",
-        "Iterator/prototype/drop/get-return-method-throws.js",
-        "Iterator/prototype/drop/is-function.js",
-        "Iterator/prototype/drop/length.js",
-        "Iterator/prototype/drop/name.js",
-        "Iterator/prototype/drop/next-method-returns-non-object.js",
-        "Iterator/prototype/drop/next-method-returns-throwing-done.js",
-        "Iterator/prototype/drop/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/drop/next-method-returns-throwing-value.js",
-        "Iterator/prototype/drop/next-method-throws.js",
-        "Iterator/prototype/drop/prop-desc.js",
-        "Iterator/prototype/drop/proto.js",
-        "Iterator/prototype/drop/return-is-forwarded.js",
-        "Iterator/prototype/drop/return-is-not-forwarded-after-exhaustion.js",
-        "Iterator/prototype/drop/this-non-callable-next.js",
-        "Iterator/prototype/drop/this-non-object.js",
-        "Iterator/prototype/drop/this-plain-iterator.js",
-        "Iterator/prototype/drop/throws-typeerror-when-generator-is-running.js",
-        "Iterator/prototype/drop/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/every/argument-effect-order.js",
-        "Iterator/prototype/every/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/every/get-next-method-only-once.js",
-        "Iterator/prototype/every/get-next-method-throws.js",
-        "Iterator/prototype/every/get-return-method-throws.js",
-        "Iterator/prototype/every/is-function.js",
-        "Iterator/prototype/every/iterator-has-no-return.js",
-        "Iterator/prototype/every/iterator-return-method-throws.js",
-        "Iterator/prototype/every/length.js",
-        "Iterator/prototype/every/name.js",
-        "Iterator/prototype/every/next-method-returns-non-object.js",
-        "Iterator/prototype/every/next-method-returns-throwing-done.js",
-        "Iterator/prototype/every/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/every/next-method-returns-throwing-value.js",
-        "Iterator/prototype/every/next-method-throws.js",
-        "Iterator/prototype/every/predicate-throws-then-closing-iterator-also-throws.js",
-        "Iterator/prototype/every/predicate-throws.js",
-        "Iterator/prototype/every/prop-desc.js",
-        "Iterator/prototype/every/proto.js",
-        "Iterator/prototype/every/this-non-callable-next.js",
-        "Iterator/prototype/every/this-non-object.js",
-        "Iterator/prototype/every/this-plain-iterator.js",
-        "Iterator/prototype/every/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/filter/argument-effect-order.js",
-        "Iterator/prototype/filter/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/filter/completed-after-abrupt-completion.js",
-        "Iterator/prototype/filter/get-next-method-throws.js",
-        "Iterator/prototype/filter/get-return-method-throws.js",
-        "Iterator/prototype/filter/is-function.js",
-        "Iterator/prototype/filter/iterator-return-method-throws.js",
-        "Iterator/prototype/filter/length.js",
-        "Iterator/prototype/filter/name.js",
-        "Iterator/prototype/filter/next-method-returns-non-object.js",
-        "Iterator/prototype/filter/next-method-returns-throwing-done.js",
-        "Iterator/prototype/filter/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/filter/next-method-returns-throwing-value.js",
-        "Iterator/prototype/filter/next-method-throws.js",
-        "Iterator/prototype/filter/predicate-throws-then-closing-iterator-also-throws.js",
-        "Iterator/prototype/filter/predicate-throws.js",
-        "Iterator/prototype/filter/prop-desc.js",
-        "Iterator/prototype/filter/proto.js",
-        "Iterator/prototype/filter/return-is-forwarded.js",
-        "Iterator/prototype/filter/return-is-not-forwarded-after-exhaustion.js",
-        "Iterator/prototype/filter/this-non-callable-next.js",
-        "Iterator/prototype/filter/this-non-object.js",
-        "Iterator/prototype/filter/this-plain-iterator.js",
-        "Iterator/prototype/filter/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/find/argument-effect-order.js",
-        "Iterator/prototype/find/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/find/get-next-method-only-once.js",
-        "Iterator/prototype/find/get-next-method-throws.js",
-        "Iterator/prototype/find/get-return-method-throws.js",
-        "Iterator/prototype/find/is-function.js",
-        "Iterator/prototype/find/iterator-has-no-return.js",
-        "Iterator/prototype/find/iterator-return-method-throws.js",
-        "Iterator/prototype/find/length.js",
-        "Iterator/prototype/find/name.js",
-        "Iterator/prototype/find/next-method-returns-non-object.js",
-        "Iterator/prototype/find/next-method-returns-throwing-done.js",
-        "Iterator/prototype/find/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/find/next-method-returns-throwing-value.js",
-        "Iterator/prototype/find/next-method-throws.js",
-        "Iterator/prototype/find/predicate-throws-then-closing-iterator-also-throws.js",
-        "Iterator/prototype/find/predicate-throws.js",
-        "Iterator/prototype/find/prop-desc.js",
-        "Iterator/prototype/find/proto.js",
-        "Iterator/prototype/find/this-non-callable-next.js",
-        "Iterator/prototype/find/this-non-object.js",
-        "Iterator/prototype/find/this-plain-iterator.js",
-        "Iterator/prototype/find/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/flatMap/argument-effect-order.js",
-        "Iterator/prototype/flatMap/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/flatMap/completed-after-abrupt-completion.js",
-        "Iterator/prototype/flatMap/get-next-method-throws.js",
-        "Iterator/prototype/flatMap/get-return-method-throws.js",
-        "Iterator/prototype/flatMap/inner-iterator-not-closed-when-inner-step-throws.js",
-        "Iterator/prototype/flatMap/is-function.js",
-        "Iterator/prototype/flatMap/iterator-return-method-throws.js",
-        "Iterator/prototype/flatMap/length.js",
-        "Iterator/prototype/flatMap/mapper-throws-then-closing-iterator-also-throws.js",
-        "Iterator/prototype/flatMap/mapper-throws.js",
-        "Iterator/prototype/flatMap/name.js",
-        "Iterator/prototype/flatMap/next-method-returns-non-object.js",
-        "Iterator/prototype/flatMap/next-method-returns-throwing-done.js",
-        "Iterator/prototype/flatMap/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/flatMap/next-method-returns-throwing-value.js",
-        "Iterator/prototype/flatMap/next-method-throws.js",
-        "Iterator/prototype/flatMap/prop-desc.js",
-        "Iterator/prototype/flatMap/proto.js",
-        "Iterator/prototype/flatMap/return-is-forwarded-to-underlying-iterator.js",
-        "Iterator/prototype/flatMap/return-is-not-forwarded-after-exhaustion.js",
-        "Iterator/prototype/flatMap/this-non-callable-next.js",
-        "Iterator/prototype/flatMap/this-non-object.js",
-        "Iterator/prototype/flatMap/this-plain-iterator.js",
-        "Iterator/prototype/flatMap/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/forEach/argument-effect-order.js",
-        "Iterator/prototype/forEach/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/forEach/fn-throws-then-closing-iterator-also-throws.js",
-        "Iterator/prototype/forEach/fn-throws.js",
-        "Iterator/prototype/forEach/get-next-method-only-once.js",
-        "Iterator/prototype/forEach/get-next-method-throws.js",
-        "Iterator/prototype/forEach/is-function.js",
-        "Iterator/prototype/forEach/length.js",
-        "Iterator/prototype/forEach/name.js",
-        "Iterator/prototype/forEach/next-method-returns-non-object.js",
-        "Iterator/prototype/forEach/next-method-returns-throwing-done.js",
-        "Iterator/prototype/forEach/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/forEach/next-method-returns-throwing-value.js",
-        "Iterator/prototype/forEach/next-method-throws.js",
-        "Iterator/prototype/forEach/prop-desc.js",
-        "Iterator/prototype/forEach/proto.js",
-        "Iterator/prototype/forEach/this-non-callable-next.js",
-        "Iterator/prototype/forEach/this-non-object.js",
-        "Iterator/prototype/forEach/this-plain-iterator.js",
-        "Iterator/prototype/forEach/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/includes/argument-effect-order.js",
-        "Iterator/prototype/includes/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/includes/basic-match-and-miss.js",
-        "Iterator/prototype/includes/closes-on-match.js",
-        "Iterator/prototype/includes/exhaustion-does-not-call-return.js",
-        "Iterator/prototype/includes/get-next-method-only-once.js",
-        "Iterator/prototype/includes/get-next-method-throws.js",
-        "Iterator/prototype/includes/get-return-method-throws.js",
-        "Iterator/prototype/includes/is-function.js",
-        "Iterator/prototype/includes/iterator-has-no-return.js",
-        "Iterator/prototype/includes/iterator-return-method-throws.js",
-        "Iterator/prototype/includes/length.js",
-        "Iterator/prototype/includes/name.js",
-        "Iterator/prototype/includes/next-method-returns-non-object.js",
-        "Iterator/prototype/includes/next-method-returns-throwing-done.js",
-        "Iterator/prototype/includes/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/includes/next-method-returns-throwing-value.js",
-        "Iterator/prototype/includes/next-method-throws.js",
-        "Iterator/prototype/includes/object-identity.js",
-        "Iterator/prototype/includes/prop-desc.js",
-        "Iterator/prototype/includes/proto.js",
-        "Iterator/prototype/includes/samevaluezero-nan.js",
-        "Iterator/prototype/includes/samevaluezero-zeroes.js",
-        "Iterator/prototype/includes/skipped-elements-default.js",
-        "Iterator/prototype/includes/skipped-elements-max-safe-integer.js",
-        "Iterator/prototype/includes/skipped-elements-nan-typeerror.js",
-        "Iterator/prototype/includes/skipped-elements-negative-infinity-rangeerror.js",
-        "Iterator/prototype/includes/skipped-elements-negative-integral-rangeerror.js",
-        "Iterator/prototype/includes/skipped-elements-no-coercion.js",
-        "Iterator/prototype/includes/skipped-elements-non-integral-typeerror.js",
-        "Iterator/prototype/includes/skipped-elements-not-a-number.js",
-        "Iterator/prototype/includes/skipped-elements-positive-infinity.js",
-        "Iterator/prototype/includes/skipped-elements-positive-integral.js",
-        "Iterator/prototype/includes/skipped-elements-too-large-rangeerror.js",
-        "Iterator/prototype/includes/skipped-elements-zero-and-negative-zero.js",
-        "Iterator/prototype/includes/symbol-identity.js",
-        "Iterator/prototype/includes/this-non-callable-next.js",
-        "Iterator/prototype/includes/this-non-object.js",
-        "Iterator/prototype/includes/this-plain-iterator.js",
-        "Iterator/prototype/initial-value.js",
-        "Iterator/prototype/join/closes-on-contents-coercion-exception.js",
-        "Iterator/prototype/join/closes-on-separator-coercion-exception.js",
-        "Iterator/prototype/join/contents-nullish.js",
-        "Iterator/prototype/join/contents-tostring.js",
-        "Iterator/prototype/join/descriptor.js",
-        "Iterator/prototype/join/does-not-close-on-iterator-error.js",
-        "Iterator/prototype/join/does-not-close-on-iterator-exhaustion.js",
-        "Iterator/prototype/join/does-not-close-on-iterator-protocol-violation.js",
-        "Iterator/prototype/join/does-not-close-on-next-getter-error.js",
-        "Iterator/prototype/join/length.js",
-        "Iterator/prototype/join/name.js",
-        "Iterator/prototype/join/next-lookup-after-separator-tostring.js",
-        "Iterator/prototype/join/not-a-constructor.js",
-        "Iterator/prototype/join/receiver-not-object.js",
-        "Iterator/prototype/join/results-empty-separator.js",
-        "Iterator/prototype/join/results-no-separator.js",
-        "Iterator/prototype/join/results-nonempty-separator.js",
-        "Iterator/prototype/join/separator-tostring.js",
-        "Iterator/prototype/map/argument-effect-order.js",
-        "Iterator/prototype/map/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/map/completed-after-abrupt-completion.js",
-        "Iterator/prototype/map/get-next-method-throws.js",
-        "Iterator/prototype/map/get-return-method-throws.js",
-        "Iterator/prototype/map/is-function.js",
-        "Iterator/prototype/map/iterator-return-method-throws.js",
-        "Iterator/prototype/map/length.js",
-        "Iterator/prototype/map/mapper-throws-then-closing-iterator-also-throws.js",
-        "Iterator/prototype/map/mapper-throws.js",
-        "Iterator/prototype/map/name.js",
-        "Iterator/prototype/map/next-method-returns-non-object.js",
-        "Iterator/prototype/map/next-method-returns-throwing-done.js",
-        "Iterator/prototype/map/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/map/next-method-returns-throwing-value.js",
-        "Iterator/prototype/map/next-method-throws.js",
-        "Iterator/prototype/map/prop-desc.js",
-        "Iterator/prototype/map/proto.js",
-        "Iterator/prototype/map/return-is-forwarded-to-underlying-iterator.js",
-        "Iterator/prototype/map/return-is-not-forwarded-after-exhaustion.js",
-        "Iterator/prototype/map/this-non-callable-next.js",
-        "Iterator/prototype/map/this-non-object.js",
-        "Iterator/prototype/map/this-plain-iterator.js",
-        "Iterator/prototype/map/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/reduce/argument-effect-order.js",
-        "Iterator/prototype/reduce/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/reduce/empty-iterator-not-closed-without-initial-value.js",
-        "Iterator/prototype/reduce/get-next-method-only-once.js",
-        "Iterator/prototype/reduce/get-next-method-throws.js",
-        "Iterator/prototype/reduce/is-function.js",
-        "Iterator/prototype/reduce/length.js",
-        "Iterator/prototype/reduce/name.js",
-        "Iterator/prototype/reduce/next-method-returns-non-object.js",
-        "Iterator/prototype/reduce/next-method-returns-throwing-done.js",
-        "Iterator/prototype/reduce/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/reduce/next-method-returns-throwing-value.js",
-        "Iterator/prototype/reduce/next-method-throws.js",
-        "Iterator/prototype/reduce/prop-desc.js",
-        "Iterator/prototype/reduce/proto.js",
-        "Iterator/prototype/reduce/reducer-memo-can-be-any-type.js",
-        "Iterator/prototype/reduce/reducer-throws-then-closing-iterator-also-throws.js",
-        "Iterator/prototype/reduce/reducer-throws.js",
-        "Iterator/prototype/reduce/this-non-callable-next.js",
-        "Iterator/prototype/reduce/this-non-object.js",
-        "Iterator/prototype/reduce/this-plain-iterator.js",
-        "Iterator/prototype/reduce/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/some/argument-effect-order.js",
-        "Iterator/prototype/some/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/some/get-next-method-only-once.js",
-        "Iterator/prototype/some/get-next-method-throws.js",
-        "Iterator/prototype/some/get-return-method-throws.js",
-        "Iterator/prototype/some/is-function.js",
-        "Iterator/prototype/some/iterator-has-no-return.js",
-        "Iterator/prototype/some/iterator-return-method-throws.js",
-        "Iterator/prototype/some/length.js",
-        "Iterator/prototype/some/name.js",
-        "Iterator/prototype/some/next-method-returns-non-object.js",
-        "Iterator/prototype/some/next-method-returns-throwing-done.js",
-        "Iterator/prototype/some/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/some/next-method-returns-throwing-value.js",
-        "Iterator/prototype/some/next-method-throws.js",
-        "Iterator/prototype/some/predicate-throws-then-closing-iterator-also-throws.js",
-        "Iterator/prototype/some/predicate-throws.js",
-        "Iterator/prototype/some/prop-desc.js",
-        "Iterator/prototype/some/proto.js",
-        "Iterator/prototype/some/this-non-callable-next.js",
-        "Iterator/prototype/some/this-non-object.js",
-        "Iterator/prototype/some/this-plain-iterator.js",
-        "Iterator/prototype/some/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/take/argument-effect-order.js",
-        "Iterator/prototype/take/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/take/completed-after-abrupt-completion.js",
-        "Iterator/prototype/take/get-next-method-throws.js",
-        "Iterator/prototype/take/get-return-method-throws.js",
-        "Iterator/prototype/take/is-function.js",
-        "Iterator/prototype/take/length.js",
-        "Iterator/prototype/take/name.js",
-        "Iterator/prototype/take/next-method-returns-non-object.js",
-        "Iterator/prototype/take/next-method-returns-throwing-done.js",
-        "Iterator/prototype/take/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/take/next-method-returns-throwing-value.js",
-        "Iterator/prototype/take/next-method-throws.js",
-        "Iterator/prototype/take/prop-desc.js",
-        "Iterator/prototype/take/proto.js",
-        "Iterator/prototype/take/return-is-forwarded.js",
-        "Iterator/prototype/take/return-is-not-forwarded-after-exhaustion.js",
-        "Iterator/prototype/take/this-non-callable-next.js",
-        "Iterator/prototype/take/this-non-object.js",
-        "Iterator/prototype/take/this-plain-iterator.js",
-        "Iterator/prototype/take/throws-typeerror-when-generator-is-running.js",
-        "Iterator/prototype/take/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/toArray/get-next-method-only-once.js",
-        "Iterator/prototype/toArray/get-next-method-throws.js",
-        "Iterator/prototype/toArray/is-function.js",
-        "Iterator/prototype/toArray/length.js",
-        "Iterator/prototype/toArray/name.js",
-        "Iterator/prototype/toArray/next-method-returns-non-object.js",
-        "Iterator/prototype/toArray/next-method-returns-throwing-done.js",
-        "Iterator/prototype/toArray/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/toArray/next-method-returns-throwing-value.js",
-        "Iterator/prototype/toArray/next-method-throws.js",
-        "Iterator/prototype/toArray/prop-desc.js",
-        "Iterator/prototype/toArray/proto.js",
-        "Iterator/prototype/toArray/this-non-callable-next.js",
-        "Iterator/prototype/toArray/this-non-object.js",
-        "Iterator/prototype/toArray/this-plain-iterator.js",
-        "Iterator/prototype/toArray/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/prototype/windows/argument-effect-order.js",
-        "Iterator/prototype/windows/argument-validation-failure-close-throws.js",
-        "Iterator/prototype/windows/argument-validation-failure-closes-underlying.js",
-        "Iterator/prototype/windows/completed-after-abrupt-completion.js",
-        "Iterator/prototype/windows/get-next-method-throws.js",
-        "Iterator/prototype/windows/get-return-method-throws.js",
-        "Iterator/prototype/windows/is-function.js",
-        "Iterator/prototype/windows/iterator-return-method-throws.js",
-        "Iterator/prototype/windows/length.js",
-        "Iterator/prototype/windows/name.js",
-        "Iterator/prototype/windows/next-method-returns-non-object.js",
-        "Iterator/prototype/windows/next-method-returns-throwing-done.js",
-        "Iterator/prototype/windows/next-method-returns-throwing-value-done.js",
-        "Iterator/prototype/windows/next-method-returns-throwing-value.js",
-        "Iterator/prototype/windows/next-method-throws.js",
-        "Iterator/prototype/windows/prop-desc.js",
-        "Iterator/prototype/windows/proto.js",
-        "Iterator/prototype/windows/return-is-forwarded-to-underlying-iterator.js",
-        "Iterator/prototype/windows/return-is-not-forwarded-after-exhaustion.js",
-        "Iterator/prototype/windows/this-non-callable-next.js",
-        "Iterator/prototype/windows/this-non-object.js",
-        "Iterator/prototype/windows/this-plain-iterator.js",
-        "Iterator/prototype/windows/throws-typeerror-when-generator-is-running.js",
-        "Iterator/prototype/windows/underlying-iterator-not-closed-when-step-throws.js",
-        "Iterator/subclassable.js",
-        "Iterator/zip/is-function.js",
-        "Iterator/zip/iterables-containing-string-objects.js",
-        "Iterator/zip/iterables-iteration-after-reading-options.js",
-        "Iterator/zip/iterables-iteration-get-iterator-flattenable-abrupt-completion.js",
-        "Iterator/zip/iterables-iteration-iterator-step-value-abrupt-completion.js",
-        "Iterator/zip/iterables-iteration.js",
-        "Iterator/zip/iterables-primitive.js",
-        "Iterator/zip/iterator-non-iterable.js",
-        "Iterator/zip/iterator-zip-iteration-iterator-close-abrupt-completion.js",
-        "Iterator/zip/iterator-zip-iteration-iterator-step-value-abrupt-completion.js",
-        "Iterator/zip/iterator-zip-iteration-longest-iterator-close-abrupt-completion.js",
-        "Iterator/zip/iterator-zip-iteration-shortest-iterator-close-abrupt-completion.js",
-        "Iterator/zip/iterator-zip-iteration-strict-checks-remaining-done.js",
-        "Iterator/zip/iterator-zip-iteration-strict-iterator-close-i-is-not-zero-abrupt-completion.js",
-        "Iterator/zip/iterator-zip-iteration-strict-iterator-close-i-is-zero-abrupt-completion.js",
-        "Iterator/zip/iterator-zip-iteration-strict-iterator-step-abrupt-completion.js",
-        "Iterator/zip/iterator-zip-iteration.js",
-        "Iterator/zip/length.js",
-        "Iterator/zip/name.js",
-        "Iterator/zip/non-constructible.js",
-        "Iterator/zip/options-mode.js",
-        "Iterator/zip/options-padding.js",
-        "Iterator/zip/options.js",
-        "Iterator/zip/padding-iteration-get-iterator-abrupt-completion.js",
-        "Iterator/zip/padding-iteration-iterator-close-abrupt-completion.js",
-        "Iterator/zip/padding-iteration-iterator-step-value-abrupt-completion.js",
-        "Iterator/zip/padding-iteration.js",
-        "Iterator/zip/prop-desc.js",
-        "Iterator/zip/proto.js",
-        "Iterator/zip/result-arrays-are-fresh.js",
-        "Iterator/zip/result-is-iterator.js",
-        "Iterator/zip/suspended-start-iterator-close-calls-next.js",
-        "Iterator/zip/suspended-start-iterator-close-calls-return.js",
-        "Iterator/zip/suspended-yield-iterator-close-calls-next.js",
-        "Iterator/zip/suspended-yield-iterator-close-calls-return.js",
-        "Iterator/zipKeyed/is-function.js",
-        "Iterator/zipKeyed/iterables-containing-string-objects.js",
-        "Iterator/zipKeyed/iterables-iteration-after-reading-options.js",
-        "Iterator/zipKeyed/iterables-iteration-deleted.js",
-        "Iterator/zipKeyed/iterables-iteration-enumerable.js",
-        "Iterator/zipKeyed/iterables-iteration-get-abrupt-completion.js",
-        "Iterator/zipKeyed/iterables-iteration-get-iterator-flattenable-abrupt-completion.js",
-        "Iterator/zipKeyed/iterables-iteration-get-own-property-abrupt-completion.js",
-        "Iterator/zipKeyed/iterables-iteration-inherited.js",
-        "Iterator/zipKeyed/iterables-iteration-symbol-key.js",
-        "Iterator/zipKeyed/iterables-iteration-undefined.js",
-        "Iterator/zipKeyed/iterables-iteration.js",
-        "Iterator/zipKeyed/iterables-primitive.js",
-        "Iterator/zipKeyed/iterator-zip-iteration-iterator-close-abrupt-completion.js",
-        "Iterator/zipKeyed/iterator-zip-iteration-iterator-step-value-abrupt-completion.js",
-        "Iterator/zipKeyed/iterator-zip-iteration-longest-iterator-close-abrupt-completion.js",
-        "Iterator/zipKeyed/iterator-zip-iteration-shortest-iterator-close-abrupt-completion.js",
-        "Iterator/zipKeyed/iterator-zip-iteration-strict-checks-remaining-done.js",
-        "Iterator/zipKeyed/iterator-zip-iteration-strict-iterator-close-i-is-not-zero-abrupt-completion.js",
-        "Iterator/zipKeyed/iterator-zip-iteration-strict-iterator-close-i-is-zero-abrupt-completion.js",
-        "Iterator/zipKeyed/iterator-zip-iteration-strict-iterator-step-abrupt-completion.js",
-        "Iterator/zipKeyed/iterator-zip-iteration.js",
-        "Iterator/zipKeyed/length.js",
-        "Iterator/zipKeyed/name.js",
-        "Iterator/zipKeyed/non-constructible.js",
-        "Iterator/zipKeyed/options-mode.js",
-        "Iterator/zipKeyed/options-padding.js",
-        "Iterator/zipKeyed/options.js",
-        "Iterator/zipKeyed/padding-iteration-get-abrupt-completion.js",
-        "Iterator/zipKeyed/padding-iteration.js",
-        "Iterator/zipKeyed/prop-desc.js",
-        "Iterator/zipKeyed/proto.js",
-        "Iterator/zipKeyed/result-is-iterator.js",
-        "Iterator/zipKeyed/result-objects-are-fresh.js",
-        "Iterator/zipKeyed/results-object-from-array.js",
-        "Iterator/zipKeyed/results-object-has-default-attributes.js",
-        "Iterator/zipKeyed/results-object-has-no-undefined-iterables-properties.js",
-        "Iterator/zipKeyed/suspended-start-iterator-close-calls-next.js",
-        "Iterator/zipKeyed/suspended-start-iterator-close-calls-return.js",
-        "Iterator/zipKeyed/suspended-yield-iterator-close-calls-next.js",
-        "Iterator/zipKeyed/suspended-yield-iterator-close-calls-return.js",
-        "Object/fromEntries/empty-iterable.js",
-        "Object/fromEntries/evaluation-order.js",
-        "Object/fromEntries/iterator-closed-for-null-entry.js",
-        "Object/fromEntries/iterator-closed-for-string-entry.js",
-        "Object/fromEntries/iterator-closed-for-throwing-entry-key-accessor.js",
-        "Object/fromEntries/iterator-closed-for-throwing-entry-key-tostring.js",
-        "Object/fromEntries/iterator-closed-for-throwing-entry-value-accessor.js",
-        "Object/fromEntries/iterator-not-closed-for-next-returning-non-object.js",
-        "Object/fromEntries/iterator-not-closed-for-throwing-done-accessor.js",
-        "Object/fromEntries/iterator-not-closed-for-throwing-next.js",
-        "Object/fromEntries/iterator-not-closed-for-uncallable-next.js",
-        "Object/fromEntries/key-order.js",
-        "Object/fromEntries/length.js",
-        "Object/fromEntries/name.js",
-        "Object/fromEntries/not-a-constructor.js",
-        "Object/fromEntries/prototype.js",
-        "Object/fromEntries/requires-argument.js",
-        "Object/fromEntries/simple-properties.js",
-        "Object/fromEntries/string-entry-object-succeeds.js",
-        "Object/fromEntries/string-entry-primitive-throws.js",
-        "Object/fromEntries/string-entry-string-object-succeeds.js",
-        "Object/fromEntries/supports-symbols.js",
-        "Object/fromEntries/to-property-key.js",
-        "Object/fromEntries/uses-define-semantics.js",
-        "Object/fromEntries/uses-keys-not-iterator.js",
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Iterator",
+            "test/built-ins/Object/fromEntries",
+        ],
+    )?;
+    // The built-in suite already runs the disposal tests. The remaining
+    // constructor case requires a second realm.
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter(|p| p.ends_with(".js"))
+        .map(|p| p.strip_prefix("test/built-ins/").unwrap())
+        .filter(|p| {
+            !p.starts_with("Iterator/prototype/Symbol.dispose/")
+                && *p != "Iterator/proto-from-ctor-realm.js"
+        })
+        .collect();
+    assert_eq!(cases.len(), 702);
+    run_suite("built-ins", &cases, "BOACAM_ITERATOR_REPORT", 2808)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_genfn() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/language/expressions/generators",
+            "test/language/statements/generators",
+        ],
+    )?;
+    // These require eval or a second realm.
+    let omitted = [
+        "expressions/generators/eval-body-proto-realm.js",
+        "expressions/generators/eval-var-scope-syntax-err.js",
+        "expressions/generators/named-no-strict-reassign-fn-name-in-body-in-eval.js",
+        "expressions/generators/named-strict-error-reassign-fn-name-in-body-in-eval.js",
+        "expressions/generators/scope-body-lex-distinct.js",
+        "expressions/generators/scope-param-elem-var-close.js",
+        "expressions/generators/scope-param-elem-var-open.js",
+        "expressions/generators/scope-param-rest-elem-var-close.js",
+        "expressions/generators/scope-param-rest-elem-var-open.js",
+        "statements/generators/cptn-decl.js",
+        "statements/generators/eval-var-scope-syntax-err.js",
+        "statements/generators/scope-body-lex-distinct.js",
+        "statements/generators/scope-param-elem-var-close.js",
+        "statements/generators/scope-param-elem-var-open.js",
+        "statements/generators/scope-param-rest-elem-var-close.js",
+        "statements/generators/scope-param-rest-elem-var-open.js",
     ];
-    run_suite("built-ins", cases, "BOACAM_ITERATOR_REPORT", 2064)
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter(|p| p.ends_with(".js"))
+        .map(|p| p.strip_prefix("test/language/").unwrap())
+        .filter(|p| !omitted.contains(p))
+        .collect();
+    assert_eq!(cases.len(), 548);
+    run_suite("language", &cases, "BOACAM_GENFN_REPORT", 1953)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_generators() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/GeneratorFunction",
+            "test/built-ins/GeneratorPrototype",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter(|p| p.ends_with(".js"))
+        .map(|p| p.strip_prefix("test/built-ins/").unwrap())
+        .filter(|p| {
+            !matches!(
+                *p,
+                "GeneratorFunction/proto-from-ctor-realm.js"
+                    | "GeneratorFunction/proto-from-ctor-realm-prototype.js"
+            )
+        })
+        .collect();
+    assert_eq!(cases.len(), 82);
+    run_suite("built-ins", &cases, "BOACAM_GENERATOR_REPORT", 328)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_yield() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/language/expressions/yield",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter(|p| p.ends_with(".js"))
+        .map(|p| p.strip_prefix("test/language/").unwrap())
+        .collect();
+    assert_eq!(cases.len(), 63);
+    run_suite("language", &cases, "BOACAM_YIELD_REPORT", 240)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_keyed() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let paths = [
+        "Map/Symbol.species",
+        "Set/Symbol.species",
+        "Map/groupBy",
+        "Object/groupBy",
+        "Map/prototype/getOrInsert",
+        "Map/prototype/getOrInsertComputed",
+        "WeakMap/prototype/getOrInsert",
+        "WeakMap/prototype/getOrInsertComputed",
+        "Set/prototype/difference",
+        "Set/prototype/intersection",
+        "Set/prototype/isDisjointFrom",
+        "Set/prototype/isSubsetOf",
+        "Set/prototype/isSupersetOf",
+        "Set/prototype/symmetricDifference",
+        "Set/prototype/union",
+    ]
+    .map(|p| format!("test/built-ins/{p}"));
+    let mut args = vec!["ls-tree", "-rz", "--name-only", "HEAD"];
+    args.extend(paths.iter().map(String::as_str));
+    let names = git(&repo, &args)?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter(|p| p.ends_with(".js"))
+        .map(|p| p.strip_prefix("test/built-ins/").unwrap())
+        .collect();
+    assert_eq!(cases.len(), 294);
+    run_suite("built-ins", &cases, "BOACAM_KEYED_REPORT", 1172)
 }
 
 #[test]
@@ -3390,27 +3027,10 @@ fn boacam_classes() -> Result<(), String> {
         "definition/class-method-returns-promise.js",
         "definition/methods-async-super-call-body.js",
         "definition/methods-async-super-call-param.js",
-        "definition/methods-gen-no-yield.js",
-        "definition/methods-gen-return.js",
-        "definition/methods-gen-yield-as-expression-with-rhs.js",
-        "definition/methods-gen-yield-as-expression-without-rhs.js",
-        "definition/methods-gen-yield-as-generator-method-binding-identifier.js",
-        "definition/methods-gen-yield-as-literal-property-name.js",
-        "definition/methods-gen-yield-as-property-name.js",
-        "definition/methods-gen-yield-as-statement.js",
-        "definition/methods-gen-yield-as-yield-operand.js",
-        "definition/methods-gen-yield-newline.js",
-        "definition/methods-gen-yield-star-before-newline.js",
-        "subclass/builtin-objects/GeneratorFunction/instance-length.js",
-        "subclass/builtin-objects/GeneratorFunction/instance-name.js",
-        "subclass/builtin-objects/GeneratorFunction/instance-prototype.js",
-        "subclass/builtin-objects/GeneratorFunction/regular-subclassing.js",
-        "subclass/builtin-objects/GeneratorFunction/super-must-be-called.js",
         "subclass/builtin-objects/Promise/regular-subclassing.js",
         "subclass/builtin-objects/Promise/super-must-be-called.js",
         "subclass/superclass-async-function.js",
         "subclass/superclass-async-generator-function.js",
-        "subclass/superclass-generator-function.js",
         "subclass-builtins/subclass-Promise.js",
     ];
     let cases: Vec<_> = names
@@ -3420,8 +3040,8 @@ fn boacam_classes() -> Result<(), String> {
             p.ends_with(".js") && !omitted.contains(&p.trim_start_matches("statements/class/"))
         })
         .collect();
-    assert_eq!(cases.len(), 293);
-    run_suite("language", &cases, "BOACAM_CLASS_REPORT", 1076)
+    assert_eq!(cases.len(), 310);
+    run_suite("language", &cases, "BOACAM_CLASS_REPORT", 1144)
 }
 
 #[test]
@@ -3466,12 +3086,10 @@ fn boacam_elements() -> Result<(), String> {
                 .flags
                 .iter()
                 .any(|v| matches!(v.as_str(), "async" | "module"))
-                || meta.features.iter().any(|v| {
-                    v.contains("async") || v.contains("generators") || v.contains("Promise")
-                })
-                // These generators lack a generator feature flag in this revision.
-                || path.ends_with("private-field-rhs-yield-present.js")
-                || path.contains("rs-static-generator-method-privatename-identifier")
+                || meta
+                    .features
+                    .iter()
+                    .any(|v| v.contains("async") || v.contains("Promise"))
                 || body.contains("eval(")
                 || body.contains("eval)")
             {
@@ -3480,8 +3098,8 @@ fn boacam_elements() -> Result<(), String> {
         }
         selected.push(path);
     }
-    assert_eq!(selected.len(), 1810);
-    run_suite("language", &selected, "BOACAM_ELEMENT_REPORT", 5760)
+    assert_eq!(selected.len(), 2166);
+    run_suite("language", &selected, "BOACAM_ELEMENT_REPORT", 7184)
 }
 
 #[test]
@@ -3505,226 +3123,13 @@ fn boacam_patterns() -> Result<(), String> {
             "test/language/statements/for-of/dstr",
         ],
     )?;
-    let omitted = &[
-        // Generators
-        "expressions/assignment/dstr/array-elem-init-fn-name-gen.js",
-        "expressions/assignment/dstr/array-elem-init-yield-expr.js",
-        "expressions/assignment/dstr/array-elem-iter-rtrn-close-err.js",
-        "expressions/assignment/dstr/array-elem-iter-rtrn-close-null.js",
-        "expressions/assignment/dstr/array-elem-iter-rtrn-close.js",
-        "expressions/assignment/dstr/array-elem-nested-array-yield-expr.js",
-        "expressions/assignment/dstr/array-elem-nested-obj-yield-expr.js",
-        "expressions/assignment/dstr/array-elem-target-yield-expr.js",
-        "expressions/assignment/dstr/array-elem-trlg-iter-list-rtrn-close-err.js",
-        "expressions/assignment/dstr/array-elem-trlg-iter-list-rtrn-close-null.js",
-        "expressions/assignment/dstr/array-elem-trlg-iter-list-rtrn-close.js",
-        "expressions/assignment/dstr/array-elem-trlg-iter-rest-rtrn-close-err.js",
-        "expressions/assignment/dstr/array-elem-trlg-iter-rest-rtrn-close-null.js",
-        "expressions/assignment/dstr/array-elem-trlg-iter-rest-rtrn-close.js",
-        "expressions/assignment/dstr/array-iteration.js",
-        "expressions/assignment/dstr/array-rest-iter-rtrn-close-err.js",
-        "expressions/assignment/dstr/array-rest-iter-rtrn-close-null.js",
-        "expressions/assignment/dstr/array-rest-iter-rtrn-close.js",
-        "expressions/assignment/dstr/array-rest-iteration.js",
-        "expressions/assignment/dstr/array-rest-nested-array-yield-expr.js",
-        "expressions/assignment/dstr/array-rest-nested-obj-yield-expr.js",
-        "expressions/assignment/dstr/array-rest-yield-expr.js",
-        "expressions/assignment/dstr/obj-id-init-fn-name-gen.js",
-        "expressions/assignment/dstr/obj-id-init-yield-expr.js",
-        "expressions/assignment/dstr/obj-prop-elem-init-fn-name-gen.js",
-        "expressions/assignment/dstr/obj-prop-elem-init-yield-expr.js",
-        "expressions/assignment/dstr/obj-prop-elem-target-yield-expr.js",
-        "expressions/assignment/dstr/obj-prop-nested-array-yield-expr.js",
-        "expressions/assignment/dstr/obj-prop-nested-obj-yield-expr.js",
-        "statements/const/dstr/ary-ptrn-elem-ary-elision-init.js",
-        "statements/const/dstr/ary-ptrn-elem-ary-elision-iter.js",
-        "statements/const/dstr/ary-ptrn-elem-ary-empty-init.js",
-        "statements/const/dstr/ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/const/dstr/ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/const/dstr/ary-ptrn-elision-exhausted.js",
-        "statements/const/dstr/ary-ptrn-elision-step-err.js",
-        "statements/const/dstr/ary-ptrn-elision.js",
-        "statements/const/dstr/ary-ptrn-empty.js",
-        "statements/const/dstr/ary-ptrn-rest-ary-elision.js",
-        "statements/const/dstr/ary-ptrn-rest-ary-empty.js",
-        "statements/const/dstr/ary-ptrn-rest-id-elision-next-err.js",
-        "statements/const/dstr/ary-ptrn-rest-id-iter-step-err.js",
-        "statements/const/dstr/obj-ptrn-id-init-fn-name-gen.js",
-        "statements/for-of/dstr/array-elem-init-fn-name-gen.js",
-        "statements/for-of/dstr/array-elem-init-yield-expr.js",
-        "statements/for-of/dstr/array-elem-iter-rtrn-close-err.js",
-        "statements/for-of/dstr/array-elem-iter-rtrn-close-null.js",
-        "statements/for-of/dstr/array-elem-iter-rtrn-close.js",
-        "statements/for-of/dstr/array-elem-nested-array-yield-expr.js",
-        "statements/for-of/dstr/array-elem-nested-obj-yield-expr.js",
-        "statements/for-of/dstr/array-elem-target-yield-expr.js",
-        "statements/for-of/dstr/array-elem-trlg-iter-list-rtrn-close-err.js",
-        "statements/for-of/dstr/array-elem-trlg-iter-list-rtrn-close-null.js",
-        "statements/for-of/dstr/array-elem-trlg-iter-list-rtrn-close.js",
-        "statements/for-of/dstr/array-elem-trlg-iter-rest-rtrn-close-err.js",
-        "statements/for-of/dstr/array-elem-trlg-iter-rest-rtrn-close-null.js",
-        "statements/for-of/dstr/array-elem-trlg-iter-rest-rtrn-close.js",
-        "statements/for-of/dstr/array-iteration.js",
-        "statements/for-of/dstr/array-rest-iter-rtrn-close-err.js",
-        "statements/for-of/dstr/array-rest-iter-rtrn-close-null.js",
-        "statements/for-of/dstr/array-rest-iter-rtrn-close.js",
-        "statements/for-of/dstr/array-rest-iteration.js",
-        "statements/for-of/dstr/array-rest-nested-array-yield-expr.js",
-        "statements/for-of/dstr/array-rest-nested-obj-yield-expr.js",
-        "statements/for-of/dstr/array-rest-yield-expr.js",
-        "statements/for-of/dstr/const-ary-ptrn-elem-ary-elision-init.js",
-        "statements/for-of/dstr/const-ary-ptrn-elem-ary-elision-iter.js",
-        "statements/for-of/dstr/const-ary-ptrn-elem-ary-empty-init.js",
-        "statements/for-of/dstr/const-ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/for-of/dstr/const-ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/for-of/dstr/const-ary-ptrn-elision-exhausted.js",
-        "statements/for-of/dstr/const-ary-ptrn-elision-iter-close.js",
-        "statements/for-of/dstr/const-ary-ptrn-elision-step-err.js",
-        "statements/for-of/dstr/const-ary-ptrn-elision.js",
-        "statements/for-of/dstr/const-ary-ptrn-empty.js",
-        "statements/for-of/dstr/const-ary-ptrn-rest-ary-elision.js",
-        "statements/for-of/dstr/const-ary-ptrn-rest-ary-empty.js",
-        "statements/for-of/dstr/const-ary-ptrn-rest-id-elision-next-err.js",
-        "statements/for-of/dstr/const-ary-ptrn-rest-id-iter-close.js",
-        "statements/for-of/dstr/const-ary-ptrn-rest-id-iter-step-err.js",
-        "statements/for-of/dstr/const-obj-ptrn-id-init-fn-name-gen.js",
-        "statements/for-of/dstr/let-ary-ptrn-elem-ary-elision-init.js",
-        "statements/for-of/dstr/let-ary-ptrn-elem-ary-elision-iter.js",
-        "statements/for-of/dstr/let-ary-ptrn-elem-ary-empty-init.js",
-        "statements/for-of/dstr/let-ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/for-of/dstr/let-ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/for-of/dstr/let-ary-ptrn-elision-exhausted.js",
-        "statements/for-of/dstr/let-ary-ptrn-elision-iter-close.js",
-        "statements/for-of/dstr/let-ary-ptrn-elision-step-err.js",
-        "statements/for-of/dstr/let-ary-ptrn-elision.js",
-        "statements/for-of/dstr/let-ary-ptrn-empty.js",
-        "statements/for-of/dstr/let-ary-ptrn-rest-ary-elision.js",
-        "statements/for-of/dstr/let-ary-ptrn-rest-ary-empty.js",
-        "statements/for-of/dstr/let-ary-ptrn-rest-id-elision-next-err.js",
-        "statements/for-of/dstr/let-ary-ptrn-rest-id-iter-close.js",
-        "statements/for-of/dstr/let-ary-ptrn-rest-id-iter-step-err.js",
-        "statements/for-of/dstr/let-obj-ptrn-id-init-fn-name-gen.js",
-        "statements/for-of/dstr/obj-id-init-fn-name-gen.js",
-        "statements/for-of/dstr/obj-id-init-yield-expr.js",
-        "statements/for-of/dstr/obj-prop-elem-init-fn-name-gen.js",
-        "statements/for-of/dstr/obj-prop-elem-init-yield-expr.js",
-        "statements/for-of/dstr/obj-prop-elem-target-yield-expr.js",
-        "statements/for-of/dstr/obj-prop-nested-array-yield-expr.js",
-        "statements/for-of/dstr/obj-prop-nested-obj-yield-expr.js",
-        "statements/for-of/dstr/var-ary-ptrn-elem-ary-elision-init.js",
-        "statements/for-of/dstr/var-ary-ptrn-elem-ary-elision-iter.js",
-        "statements/for-of/dstr/var-ary-ptrn-elem-ary-empty-init.js",
-        "statements/for-of/dstr/var-ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/for-of/dstr/var-ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/for-of/dstr/var-ary-ptrn-elision-exhausted.js",
-        "statements/for-of/dstr/var-ary-ptrn-elision-iter-close.js",
-        "statements/for-of/dstr/var-ary-ptrn-elision-step-err.js",
-        "statements/for-of/dstr/var-ary-ptrn-elision.js",
-        "statements/for-of/dstr/var-ary-ptrn-empty.js",
-        "statements/for-of/dstr/var-ary-ptrn-rest-ary-elision.js",
-        "statements/for-of/dstr/var-ary-ptrn-rest-ary-empty.js",
-        "statements/for-of/dstr/var-ary-ptrn-rest-id-elision-next-err.js",
-        "statements/for-of/dstr/var-ary-ptrn-rest-id-iter-close.js",
-        "statements/for-of/dstr/var-ary-ptrn-rest-id-iter-step-err.js",
-        "statements/for-of/dstr/var-obj-ptrn-id-init-fn-name-gen.js",
-        "statements/for/dstr/const-ary-ptrn-elem-ary-elision-init.js",
-        "statements/for/dstr/const-ary-ptrn-elem-ary-elision-iter.js",
-        "statements/for/dstr/const-ary-ptrn-elem-ary-empty-init.js",
-        "statements/for/dstr/const-ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/for/dstr/const-ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/for/dstr/const-ary-ptrn-elision-exhausted.js",
-        "statements/for/dstr/const-ary-ptrn-elision-iter-close.js",
-        "statements/for/dstr/const-ary-ptrn-elision-step-err.js",
-        "statements/for/dstr/const-ary-ptrn-elision.js",
-        "statements/for/dstr/const-ary-ptrn-empty.js",
-        "statements/for/dstr/const-ary-ptrn-rest-ary-elision.js",
-        "statements/for/dstr/const-ary-ptrn-rest-ary-empty.js",
-        "statements/for/dstr/const-ary-ptrn-rest-id-elision-next-err.js",
-        "statements/for/dstr/const-ary-ptrn-rest-id-iter-close.js",
-        "statements/for/dstr/const-ary-ptrn-rest-id-iter-step-err.js",
-        "statements/for/dstr/const-obj-ptrn-id-init-fn-name-gen.js",
-        "statements/for/dstr/let-ary-ptrn-elem-ary-elision-init.js",
-        "statements/for/dstr/let-ary-ptrn-elem-ary-elision-iter.js",
-        "statements/for/dstr/let-ary-ptrn-elem-ary-empty-init.js",
-        "statements/for/dstr/let-ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/for/dstr/let-ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/for/dstr/let-ary-ptrn-elision-exhausted.js",
-        "statements/for/dstr/let-ary-ptrn-elision-iter-close.js",
-        "statements/for/dstr/let-ary-ptrn-elision-step-err.js",
-        "statements/for/dstr/let-ary-ptrn-elision.js",
-        "statements/for/dstr/let-ary-ptrn-empty.js",
-        "statements/for/dstr/let-ary-ptrn-rest-ary-elision.js",
-        "statements/for/dstr/let-ary-ptrn-rest-ary-empty.js",
-        "statements/for/dstr/let-ary-ptrn-rest-id-elision-next-err.js",
-        "statements/for/dstr/let-ary-ptrn-rest-id-iter-close.js",
-        "statements/for/dstr/let-ary-ptrn-rest-id-iter-step-err.js",
-        "statements/for/dstr/let-obj-ptrn-id-init-fn-name-gen.js",
-        "statements/for/dstr/var-ary-ptrn-elem-ary-elision-init.js",
-        "statements/for/dstr/var-ary-ptrn-elem-ary-elision-iter.js",
-        "statements/for/dstr/var-ary-ptrn-elem-ary-empty-init.js",
-        "statements/for/dstr/var-ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/for/dstr/var-ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/for/dstr/var-ary-ptrn-elision-exhausted.js",
-        "statements/for/dstr/var-ary-ptrn-elision-iter-close.js",
-        "statements/for/dstr/var-ary-ptrn-elision-step-err.js",
-        "statements/for/dstr/var-ary-ptrn-elision.js",
-        "statements/for/dstr/var-ary-ptrn-empty.js",
-        "statements/for/dstr/var-ary-ptrn-rest-ary-elision.js",
-        "statements/for/dstr/var-ary-ptrn-rest-ary-empty.js",
-        "statements/for/dstr/var-ary-ptrn-rest-id-elision-next-err.js",
-        "statements/for/dstr/var-ary-ptrn-rest-id-iter-close.js",
-        "statements/for/dstr/var-ary-ptrn-rest-id-iter-step-err.js",
-        "statements/for/dstr/var-obj-ptrn-id-init-fn-name-gen.js",
-        "statements/let/dstr/ary-ptrn-elem-ary-elision-init.js",
-        "statements/let/dstr/ary-ptrn-elem-ary-elision-iter.js",
-        "statements/let/dstr/ary-ptrn-elem-ary-empty-init.js",
-        "statements/let/dstr/ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/let/dstr/ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/let/dstr/ary-ptrn-elision-exhausted.js",
-        "statements/let/dstr/ary-ptrn-elision-step-err.js",
-        "statements/let/dstr/ary-ptrn-elision.js",
-        "statements/let/dstr/ary-ptrn-empty.js",
-        "statements/let/dstr/ary-ptrn-rest-ary-elision.js",
-        "statements/let/dstr/ary-ptrn-rest-ary-empty.js",
-        "statements/let/dstr/ary-ptrn-rest-id-elision-next-err.js",
-        "statements/let/dstr/ary-ptrn-rest-id-iter-step-err.js",
-        "statements/let/dstr/obj-ptrn-id-init-fn-name-gen.js",
-        "statements/try/dstr/ary-ptrn-elem-ary-elision-init.js",
-        "statements/try/dstr/ary-ptrn-elem-ary-elision-iter.js",
-        "statements/try/dstr/ary-ptrn-elem-ary-empty-init.js",
-        "statements/try/dstr/ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/try/dstr/ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/try/dstr/ary-ptrn-elision-exhausted.js",
-        "statements/try/dstr/ary-ptrn-elision-step-err.js",
-        "statements/try/dstr/ary-ptrn-elision.js",
-        "statements/try/dstr/ary-ptrn-empty.js",
-        "statements/try/dstr/ary-ptrn-rest-ary-elision.js",
-        "statements/try/dstr/ary-ptrn-rest-ary-empty.js",
-        "statements/try/dstr/ary-ptrn-rest-id-elision-next-err.js",
-        "statements/try/dstr/ary-ptrn-rest-id-iter-step-err.js",
-        "statements/try/dstr/obj-ptrn-id-init-fn-name-gen.js",
-        "statements/variable/dstr/ary-ptrn-elem-ary-elision-init.js",
-        "statements/variable/dstr/ary-ptrn-elem-ary-elision-iter.js",
-        "statements/variable/dstr/ary-ptrn-elem-ary-empty-init.js",
-        "statements/variable/dstr/ary-ptrn-elem-id-init-fn-name-gen.js",
-        "statements/variable/dstr/ary-ptrn-elem-id-iter-val-array-prototype.js",
-        "statements/variable/dstr/ary-ptrn-elision-exhausted.js",
-        "statements/variable/dstr/ary-ptrn-elision-step-err.js",
-        "statements/variable/dstr/ary-ptrn-elision.js",
-        "statements/variable/dstr/ary-ptrn-empty.js",
-        "statements/variable/dstr/ary-ptrn-rest-ary-elision.js",
-        "statements/variable/dstr/ary-ptrn-rest-ary-empty.js",
-        "statements/variable/dstr/ary-ptrn-rest-id-elision-next-err.js",
-        "statements/variable/dstr/ary-ptrn-rest-id-iter-step-err.js",
-        "statements/variable/dstr/obj-ptrn-id-init-fn-name-gen.js",
-    ];
     let cases: Vec<_> = names
         .split('\0')
         .filter_map(|path| path.strip_prefix("test/language/"))
-        .filter(|path| path.ends_with(".js") && !omitted.contains(path))
+        .filter(|path| path.ends_with(".js"))
         .collect();
-    assert_eq!(cases.len(), 1396);
-    run_suite("language", &cases, "BOACAM_PATTERN_REPORT", 4988)
+    assert_eq!(cases.len(), 1606);
+    run_suite("language", &cases, "BOACAM_PATTERN_REPORT", 5828)
 }
 
 fn exhaustive_buffer_test(path: &str) -> bool {
@@ -3766,7 +3171,7 @@ fn run_suite(
     // order even when a later script finishes first.
     let parallel = matches!(
         report_var,
-        "BOACAM_IMMUTABLE_REPORT" | "BOACAM_TYPED_REPORT"
+        "BOACAM_IMMUTABLE_REPORT" | "BOACAM_TYPED_REPORT" | "BOACAM_ITERATOR_REPORT"
     );
     let threads = if parallel {
         std::thread::available_parallelism().map_or(1, |n| n.get().min(6))
@@ -3775,7 +3180,12 @@ fn run_suite(
     };
     let mut tasks = Vec::new();
     for path in cases {
-        if exhaustive_buffer_test(path) {
+        if exhaustive_buffer_test(path)
+            || matches!(
+                *path,
+                "Iterator/zip/basic-longest.js" | "Iterator/zipKeyed/basic-longest.js"
+            )
+        {
             tasks.extend([(path, Some(false)), (path, Some(true))]);
         } else {
             tasks.push((path, None));
@@ -3809,6 +3219,8 @@ fn run_suite(
                         | "wellKnownIntrinsicObjects.js"
                         | "testAtomics.js"
                         | "testTypedArray.js"
+                        | "iteratorZipUtils.js"
+                        | "temporalHelpers.js"
                         | "resizableArrayBufferUtils.js"
                         | "byteConversionValues.js"
                         | "detachArrayBuffer.js"
@@ -3929,6 +3341,15 @@ fn run_suite(
                     limits.text_units = 32 * 1024 * 1024;
                     limits.loop_iterations = 200_000;
                     limits.timeout = std::time::Duration::from_secs(300);
+                }
+                // The zip helper generates every prefix combination of
+                // three four-element inputs for several modes and paddings.
+                if meta.includes.iter().any(|n| n == "iteratorZipUtils.js") {
+                    limits.instructions = 100_000_000;
+                    limits.entries = 4_000_000;
+                    limits.text_units = 64 * 1024 * 1024;
+                    limits.nested_callbacks = 16;
+                    limits.timeout = std::time::Duration::from_secs(1800);
                 }
                 // Exhaustive descriptor combinations, pairwise slice bounds
                 // and 10,000-element sources across buffer modes.

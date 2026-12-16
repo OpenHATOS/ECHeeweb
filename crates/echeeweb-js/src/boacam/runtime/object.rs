@@ -9,6 +9,8 @@ pub(super) enum Kind {
     Arguments(HashMap<u32, (Key, Rc<str>)>),
     Class(Rc<classes::Class>),
     Method,
+    GeneratorFunction,
+    Generator(generator::State),
     AutoAccessor {
         token: Key,
         set: bool,

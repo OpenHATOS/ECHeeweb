@@ -382,6 +382,22 @@ const METHODS: &[(&str, usize)] = &[
     ("Symbol.prototype.description", 0),
     ("Symbol.prototype.valueOf", 0),
     ("Symbol.prototype.toString", 0),
+    ("Object.groupBy", 2),
+    ("Map.groupBy", 2),
+    ("Map.prototype.getOrInsert", 2),
+    ("Map.prototype.getOrInsertComputed", 2),
+    ("WeakMap.prototype.getOrInsert", 2),
+    ("WeakMap.prototype.getOrInsertComputed", 2),
+    ("Set.prototype.union", 1),
+    ("Set.prototype.difference", 1),
+    ("Set.prototype.intersection", 1),
+    ("Set.prototype.symmetricDifference", 1),
+    ("Set.prototype.isDisjointFrom", 1),
+    ("Set.prototype.isSubsetOf", 1),
+    ("Set.prototype.isSupersetOf", 1),
+    ("Generator.prototype.next", 1),
+    ("Generator.prototype.return", 1),
+    ("Generator.prototype.throw", 1),
     ("Map.prototype.get", 1),
     ("Map.prototype.set", 2),
     ("Map.prototype.has", 1),
@@ -747,6 +763,7 @@ impl Runtime {
             ("StringIterator.prototype", "String Iterator"),
             ("IteratorHelper.prototype", "Iterator Helper"),
             ("ArrayIterator.prototype", "Array Iterator"),
+            ("Generator.prototype", "Generator"),
             ("MapIterator.prototype", "Map Iterator"),
             ("SetIterator.prototype", "Set Iterator"),
         ] {
@@ -763,6 +780,41 @@ impl Runtime {
             );
             self.install_cell(id, proto)?;
         }
+        let function = self.intrinsic("Function.prototype")?;
+        let prototype = self.install_cell(
+            "GeneratorFunction.prototype",
+            JsObject::new(Some(function), ObjectKind::Ordinary),
+        )?;
+        let ctor = self.install_function("GeneratorFunction", "GeneratorFunction", 1)?;
+        self.object_mut(ctor)?.proto = Some(self.intrinsic("Function")?);
+        self.object_mut(ctor)?
+            .insert("prototype".into(), Property::fixed(V::Object(prototype)));
+        let generator = self.intrinsic("Generator.prototype")?;
+        for (obj, name, value) in [
+            (prototype, "constructor", ctor),
+            (prototype, "prototype", generator),
+            (generator, "constructor", prototype),
+        ] {
+            self.object_mut(obj)?.insert(
+                name.into(),
+                Property {
+                    configurable: true,
+                    ..Property::fixed(V::Object(value))
+                },
+            );
+        }
+        let tag = self.symbols.well_known("toStringTag")?;
+        let name: Rc<str> = tag.symbol_name().into();
+        self.object_mut(prototype)?
+            .symbols
+            .insert(name.clone(), tag);
+        self.object_mut(prototype)?.insert(
+            name,
+            Property {
+                configurable: true,
+                ..Property::fixed(V::text("GeneratorFunction"))
+            },
+        );
         self.install_math()?;
         let intl = self.intrinsic("Intl")?;
         for &(id, _, _) in CONSTRUCTORS {
@@ -860,6 +912,8 @@ impl Runtime {
 
         let species = self.symbols.well_known("species")?;
         for (class, id) in [
+            ("Map", "Map.species"),
+            ("Set", "Set.species"),
             ("RegExp", "RegExp.species"),
             ("ArrayBuffer", "ArrayBuffer.species"),
             ("TypedArray", "TypedArray.species"),
@@ -958,6 +1012,9 @@ impl Runtime {
         if id == "Proxy" && construct || id == "Proxy.revocable" && !construct {
             return self.new_proxy(args, !construct);
         }
+        if id == "GeneratorFunction" {
+            return self.dynamic_function(args, new_target, true);
+        }
         if construct
             && (matches!(id, "BigInt" | "Symbol")
                 || !CONSTRUCTORS.iter().any(|(name, _, _)| *name == id))
@@ -1038,6 +1095,12 @@ impl Runtime {
         if let Some(method) = id.strip_prefix("Math.") {
             return self.math_builtin(method, args);
         }
+        if let Some(method) = id.strip_prefix("Generator.prototype.") {
+            return self.resume_generator(this.key()?, method, arg(args, 0));
+        }
+        if id == "Object.groupBy" {
+            return self.group_by(args, false);
+        }
         if id.starts_with("Iterator") || id.starts_with("WrappedIterator.") {
             return self.iterator_builtin(id, this, args, new_target);
         }
@@ -1106,7 +1169,7 @@ impl Runtime {
         }
         let first = arg(args, 0);
         match id {
-            "Function" => self.dynamic_function(args, new_target),
+            "Function" => self.dynamic_function(args, new_target, false),
             "Function.prototype" => Ok(V::Undefined),
             "Object" if new_target.is_some() && new_target != Some(self.intrinsic("Object")?) => {
                 let proto =

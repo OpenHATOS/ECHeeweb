@@ -283,6 +283,17 @@ impl Runtime {
         self.make_closure(f, id, arrow, false)
     }
     pub(super) fn make_closure(&mut self, f: &Frame, id: u32, arrow: bool, method: bool) -> Js<V> {
+        let generator = matches!(
+            action(&f.unit, id),
+            Some((
+                Action::Function {
+                    generator: true,
+                    asynchronous: false,
+                    ..
+                },
+                _
+            ))
+        );
         let named = matches!(
             action(&f.unit, id),
             Some((
@@ -299,8 +310,14 @@ impl Runtime {
             id,
             env,
             properties: JsObject::new(
-                Some(self.intrinsic("Function.prototype")?),
-                if arrow {
+                Some(self.intrinsic(if generator {
+                    "GeneratorFunction.prototype"
+                } else {
+                    "Function.prototype"
+                })?),
+                if generator {
+                    ObjectKind::GeneratorFunction
+                } else if arrow {
                     ObjectKind::Arrow(f.new_target.clone())
                 } else if method {
                     ObjectKind::Method
@@ -329,8 +346,12 @@ impl Runtime {
             V::text("")
         };
         self.function_metadata(key, length as f64, name)?;
-        if !arrow && !method {
-            let prototype = self.plain()?;
+        if generator || (!arrow && !method) {
+            let prototype = if generator {
+                self.ordinary(Some(self.intrinsic("Generator.prototype")?))?
+            } else {
+                self.plain()?
+            };
             self.define_own(
                 key,
                 "prototype".into(),
@@ -339,11 +360,13 @@ impl Runtime {
                     ..Property::fixed(V::Object(prototype))
                 },
             )?;
-            self.define_own(
-                prototype,
-                "constructor".into(),
-                Property::hidden(V::Object(key)),
-            )?;
+            if !generator {
+                self.define_own(
+                    prototype,
+                    "constructor".into(),
+                    Property::hidden(V::Object(key)),
+                )?;
+            }
         }
         if named {
             let name = binding(&f.unit, child(&f.unit, id, 0)?)?;
@@ -468,6 +491,9 @@ impl Runtime {
         {
             let (frame, expr) =
                 self.function_frame(key, receiver, args, construct.then_some(key))?;
+            if matches!(self.object(key)?.kind, ObjectKind::GeneratorFunction) {
+                return f.result(self.create_generator(key, frame)?);
+            }
             f.last = frame.receiver.clone();
             f.index = usize::from(expr);
             f.phase = 3;
@@ -613,6 +639,9 @@ impl Runtime {
             }) if c.default => self.default_constructor(key, c.clone(), args, new_target),
             Some(Cell::Function { .. }) => {
                 let (frame, expr) = self.function_frame(key, receiver, args, new_target)?;
+                if matches!(self.object(key)?.kind, ObjectKind::GeneratorFunction) {
+                    return self.create_generator(key, frame);
+                }
                 let this = frame.receiver.clone();
                 let prior = self.calls;
                 self.calls += 1;
@@ -654,7 +683,6 @@ impl Runtime {
             Some((
                 Action::Function {
                     asynchronous: false,
-                    generator: false,
                     ..
                 },
                 arity,
@@ -789,9 +817,7 @@ impl Runtime {
                 }
                 _ => return Err(Fault::Internal),
             };
-            self.bind_pattern(&frame, target, value, |rt, name, v| {
-                rt.define(env, name, v, true, false)
-            })?;
+            self.bind_parameter(&frame, target, value)?;
         }
         if defaults {
             // A closure created by a default cannot see body declarations.
@@ -934,7 +960,12 @@ impl Runtime {
 impl Runtime {
     // Compile a declaration but instantiate only its closure. Never execute the
     // wrapper as a script or install its name in the global environment.
-    pub(super) fn dynamic_function(&mut self, args: &[V], new_target: Option<Key>) -> Js<V> {
+    pub(super) fn dynamic_function(
+        &mut self,
+        args: &[V],
+        new_target: Option<Key>,
+        generator: bool,
+    ) -> Js<V> {
         let syntax = || Fault::Native(NativeError::Syntax, "Invalid Function constructor source");
         let (body, params) = args
             .split_last()
@@ -950,7 +981,13 @@ impl Runtime {
         };
         append(
             self,
-            &"function anonymous(".encode_utf16().collect::<Vec<_>>(),
+            &(if generator {
+                "function* anonymous("
+            } else {
+                "function anonymous("
+            })
+            .encode_utf16()
+            .collect::<Vec<_>>(),
         )?;
         for (index, param) in params.iter().enumerate() {
             self.tick()?;
@@ -1001,7 +1038,11 @@ impl Runtime {
         if unit.blocks()[body as usize].code[0].span != (start as u32..end as u32) {
             return Err(syntax());
         }
-        let mut proto = self.intrinsic("Function.prototype")?;
+        let mut proto = self.intrinsic(if generator {
+            "GeneratorFunction.prototype"
+        } else {
+            "Function.prototype"
+        })?;
         if let Some(target) = new_target
             && let V::Object(key) = self.get(target, "prototype")?
         {

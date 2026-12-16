@@ -1,6 +1,7 @@
 //! Ordered keyed collections and weak references. Iterator positions are
 //! stable across deletion. Reinsertion always appends a new record.
 use super::*;
+mod operations;
 use builtin::arg;
 use object::Kind;
 use std::hash::{Hash, Hasher};
@@ -136,6 +137,7 @@ impl Trace for Kind {
                     v.trace(visit)
                 }
             }
+            Kind::Generator(state) => state.trace(visit),
             Kind::Class(c) => c.trace(visit),
             Kind::Arrow(v) => v.trace(visit),
             Kind::AutoAccessor { token, .. } => visit(*token),
@@ -321,6 +323,12 @@ impl Runtime {
         new_target: Option<Key>,
     ) -> Js<V> {
         let first = arg(args, 0);
+        if matches!(id, "Set.species" | "Map.species") {
+            return Ok(this);
+        }
+        if id == "Map.groupBy" {
+            return self.group_by(args, true);
+        }
         let Some((class, method)) = id.split_once(".prototype.") else {
             let new =
                 new_target.ok_or(Fault::Native(NativeError::Type, "Constructor requires new"))?;
@@ -358,6 +366,16 @@ impl Runtime {
         }
         match method {
             "size" => Ok(V::Number(t.positions.len() as f64)),
+            "getOrInsert" | "getOrInsertComputed" => {
+                self.map_insert(k, first, arg(args, 1), method == "getOrInsertComputed")
+            }
+            "difference"
+            | "intersection"
+            | "union"
+            | "symmetricDifference"
+            | "isSubsetOf"
+            | "isSupersetOf"
+            | "isDisjointFrom" => self.set_operation(k, method, first),
             "get" => Ok(t
                 .position(&first)
                 .and_then(|i| t.rows[i].as_ref())
