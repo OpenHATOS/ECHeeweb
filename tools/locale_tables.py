@@ -14,6 +14,7 @@ import zipfile
 
 OUTPUT = Path(__file__).resolve().parents[1] / "crates/echeeweb-js/src/boacam/runtime/intl"
 ARCHIVES = {
+    "cldr-localenames-full-49.0.0.tgz": "d00bafb534848f142b3645d6046be81a1094fb00e809cd2c519f5e031198ba11",
     "cldr-dates-full-49.0.0.tgz": "3e194fae3317cfceb1548a223f849407d4f97c827015c1280ddd981eca4214a6",
     "cldr-misc-full-49.0.0.tgz": "d0129e972402b1d6b32ab44c82c5a058c3f721bf61bf07b2b652c9444eba8821",
     "cldr-units-full-49.0.0.tgz": "682630b8d892ed5d7aacc072d56b4f7828a6ed919741f4d0bbac2396c39eef07",
@@ -483,6 +484,76 @@ def supported(name, keys):
     yield "];"
 
 
+def display_tables(directory):
+    # Share identical translations among locales. Keep fields separate
+    # because regional variants often change just one set of names.
+    groups = {}
+    categories = {"languages": "language", "scripts": "script", "territories": "region", "variants": "variant"}
+    calendars = {"gregorian": "gregory", "ethiopic-amete-alem": "ethioaa"}
+    with archive(directory, "cldr-localenames-full-49.0.0.tgz") as src:
+        for member in src:
+            name = Path(member.name).stem
+            if name not in categories and name != "localeDisplayNames":
+                continue
+            tag = member.name.split("/")[-2]
+            data = json.load(src.extractfile(member))["main"][tag]["localeDisplayNames"]
+            if name in categories:
+                values = data[name]
+                groups.setdefault(categories[name], {})[tag] = values
+            else:
+                groups.setdefault("pattern", {})[tag] = data["localeDisplayPattern"]
+                values = data.get("types", {}).get("calendar", {})
+                groups.setdefault("calendar", {})[tag] = {
+                    calendars.get(k, k): v for k, v in values.items() if isinstance(v, str)
+                }
+    with archive(directory, "cldr-dates-full-49.0.0.tgz") as src:
+        for member in src:
+            if not member.name.endswith("/dateFields.json"):
+                continue
+            tag = member.name.split("/")[-2]
+            fields = json.load(src.extractfile(member))["main"][tag]["dates"]["fields"]
+            values = {}
+            for key in ("era", "year", "quarter", "month", "week", "weekday", "day", "dayperiod", "hour", "minute", "second", "zone"):
+                for suffix in ("", "-short", "-narrow"):
+                    item = fields.get(key + suffix, {})
+                    if "displayName" in item:
+                        values[key + suffix] = item["displayName"]
+            groups.setdefault("date_field", {})[tag] = values
+    with archive(directory, "cldr-numbers-full-49.0.0.tgz") as src:
+        for member in src:
+            if not member.name.endswith("/currencies.json"):
+                continue
+            tag = member.name.split("/")[-2]
+            currencies = json.load(src.extractfile(member))["main"][tag]["numbers"]["currencies"]
+            groups.setdefault("currency", {})[tag] = {
+                code: item["displayName"] for code, item in currencies.items() if "displayName" in item
+            }
+    for category, tables in sorted(groups.items()):
+        rows = {}
+        for tag, entries in sorted(tables.items()):
+            values = []
+            for key, text in sorted(entries.items()):
+                if not isinstance(text, str):
+                    continue
+                if any(c in key + text for c in "\t\r\n"):
+                    raise ValueError((tag, key, text))
+                values.append(key + "\t" + text)
+            if not values:
+                continue
+            rows.setdefault("\n".join(values), []).append(tag)
+        yield "#[rustfmt::skip]"
+        yield f"pub(super) fn display_{category}(locale: &str) -> Option<&'static str> {{"
+        yield "    match locale {"
+        for row, tags in rows.items():
+            labels = " | ".join(map(json.dumps, tags))
+            text = json.dumps(row, ensure_ascii=False)
+            text = "".join(f"\\u{{{ord(c):x}}}" if ord(c) > 127 and not c.isprintable() else c for c in text)
+            yield f"        {labels} => Some({text}),"
+        yield "        _ => None,"
+        yield "    }"
+        yield "}"
+
+
 def generate(directory):
     with archive(directory, "cldr-core-49.0.0.tgz") as core:
         def supplemental(name):
@@ -547,6 +618,7 @@ def generate(directory):
         yield "    }"
         yield "}"
 
+    yield from display_tables(directory)
     yield from relative_tables(directory)
     yield from list_tables(directory)
     yield from unit_tables(directory)
@@ -621,7 +693,9 @@ def generate(directory):
                 raise ValueError(f"Number system mismatch for {tag}")
         yield from compact_tables(compact)
         yield from currency_names(localized_names)
-        yield from supported("CURRENCIES", (k for table in currencies.values() for k in table if re.fullmatch("[A-Z]{3}", k)))
+        # Enumerate codes with a display name in the default data locale.
+        # Some local files also include codes without an English name.
+        yield from supported("CURRENCIES", currencies["en"])
         yield from currency_symbols(currencies)
         yield from table("numbers", distinct)
         yield "#[rustfmt::skip]"

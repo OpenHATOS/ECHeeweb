@@ -2722,3 +2722,30 @@ fn duration_clock_and_exact_subseconds() {
         }
     }
 }
+
+#[test]
+fn display_names_localization_and_fallback() {
+    for stress in [false, true] {
+        for source in [
+            "let f=Intl.DisplayNames.prototype.resolvedOptions;[{},Intl,Intl.DisplayNames,Intl.DisplayNames.prototype,new Intl.NumberFormat()].every(obj=>{try{f.call(obj)}catch(e){return e instanceof TypeError}})",
+            "let d=new Intl.DisplayNames('en',{type:'language'});d.of('en-US')==='American English'&&d.of('fr')==='French'",
+            "let d=new Intl.DisplayNames('en',{type:'language',languageDisplay:'standard'});d.of('en-US')==='English (United States)'&&d.of('de-Latn-DE')==='German (Latin, Germany)'",
+            "let d=new Intl.DisplayNames('fr',{type:'region'});d.of('de')==='Allemagne'",
+            "let d=new Intl.DisplayNames('en',{type:'script'});d.of('lATN')==='Latin'",
+            "let d=new Intl.DisplayNames('en',{type:'currency',fallback:'none'});d.of('usd')==='US Dollar'&&d.of('ZZZ')===undefined",
+            "let d=new Intl.DisplayNames('en',{type:'calendar'});d.of('gregory')==='Gregorian Calendar'&&d.of('FOO')==='foo'",
+            "let d=new Intl.DisplayNames('en',{type:'dateTimeField'});d.of('weekOfYear')==='week'&&d.of('timeZoneName')==='time zone'",
+            "let reads=[];new Intl.DisplayNames('en',new Proxy({type:'script'},{get(t,k){reads.push(k);return t[k]}}));reads.join()==='localeMatcher,style,type,fallback,languageDisplay'",
+            "let d=new Intl.DisplayNames('en',{type:'currency'});try{d.of('AB3')}catch(e){e instanceof RangeError}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(source)
+                    .unwrap_or_else(|e| panic!("{source} {e:?}")),
+                Boolean(true),
+                "{source}"
+            );
+        }
+    }
+}

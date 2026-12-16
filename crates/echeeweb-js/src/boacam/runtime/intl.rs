@@ -5,6 +5,8 @@ use std::collections::HashSet;
 mod collator;
 pub(super) use collator::Collation;
 mod data;
+mod display;
+pub(super) use display::DisplayNames;
 mod list;
 pub(super) use list::ListFormat;
 mod number;

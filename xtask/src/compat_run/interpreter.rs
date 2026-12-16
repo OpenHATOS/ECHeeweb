@@ -1307,6 +1307,61 @@ fn boacam_intl() -> Result<(), String> {
         "String/prototype/localeCompare/that-arg-coerced-to-string.js",
         "String/prototype/localeCompare/this-value-coerced-to-string.js",
         "String/prototype/localeCompare/throws-same-exceptions-as-Collator.js",
+        "DisplayNames/ctor-custom-get-prototype-poison-throws.js",
+        "DisplayNames/ctor-custom-prototype.js",
+        "DisplayNames/ctor-default-prototype.js",
+        "DisplayNames/instance-extensible.js",
+        "DisplayNames/length.js",
+        "DisplayNames/locales-invalid-throws.js",
+        "DisplayNames/locales-length-poison-throws.js",
+        "DisplayNames/locales-length-tolength-throws.js",
+        "DisplayNames/locales-symbol-length.js",
+        "DisplayNames/name.js",
+        "DisplayNames/options-fallback-abrupt-throws.js",
+        "DisplayNames/options-fallback-invalid-throws.js",
+        "DisplayNames/options-fallback-toString-abrupt-throws.js",
+        "DisplayNames/options-fallback-valid.js",
+        "DisplayNames/options-getoptionsobject.js",
+        "DisplayNames/options-languagedisplay-abrupt-throws.js",
+        "DisplayNames/options-languagedisplay-invalid-throws.js",
+        "DisplayNames/options-languagedisplay-toString-abrupt-throws.js",
+        "DisplayNames/options-languagedisplay-valid.js",
+        "DisplayNames/options-localeMatcher-abrupt-throws.js",
+        "DisplayNames/options-localeMatcher-invalid-throws.js",
+        "DisplayNames/options-localeMatcher-toString-abrupt-throws.js",
+        "DisplayNames/options-localeMatcher-valid.js",
+        "DisplayNames/options-null-throws.js",
+        "DisplayNames/options-random-properties-unchecked.js",
+        "DisplayNames/options-style-abrupt-throws.js",
+        "DisplayNames/options-style-invalid-throws.js",
+        "DisplayNames/options-style-toString-abrupt-throws.js",
+        "DisplayNames/options-style-valid.js",
+        "DisplayNames/options-type-abrupt-throws.js",
+        "DisplayNames/options-type-invalid-throws.js",
+        "DisplayNames/options-type-toString-abrupt-throws.js",
+        "DisplayNames/options-type-valid.js",
+        "DisplayNames/prop-desc.js",
+        "DisplayNames/proto.js",
+        "DisplayNames/prototype/Symbol.toStringTag.js",
+        "DisplayNames/prototype/of/type-calendar-invalid.js",
+        "DisplayNames/prototype/of/type-calendar-valid.js",
+        "DisplayNames/prototype/of/type-datetimefield-invalid.js",
+        "DisplayNames/prototype/of/type-datetimefield-valid.js",
+        "DisplayNames/prototype/of/type-language-invalid.js",
+        "DisplayNames/prototype/of/type-language-valid.js",
+        "DisplayNames/prototype/of/type-region-invalid.js",
+        "DisplayNames/prototype/prop-desc.js",
+        "DisplayNames/prototype/resolvedOptions/default-option-values.js",
+        "DisplayNames/prototype/resolvedOptions/length.js",
+        "DisplayNames/prototype/resolvedOptions/name.js",
+        "DisplayNames/prototype/resolvedOptions/option-fallback.js",
+        "DisplayNames/prototype/resolvedOptions/option-languagedisplay.js",
+        "DisplayNames/prototype/resolvedOptions/option-style.js",
+        "DisplayNames/prototype/resolvedOptions/option-type.js",
+        "DisplayNames/prototype/resolvedOptions/prop-desc.js",
+        "DisplayNames/prototype/resolvedOptions/return-object.js",
+        "DisplayNames/prototype/resolvedOptions/this-not-object-throws.js",
+        "DisplayNames/undefined-newtarget-throws.js",
         "DurationFormat/constructor-locales-invalid.js",
         "DurationFormat/constructor-locales-valid.js",
         "DurationFormat/constructor-options-defaults.js",
@@ -1446,11 +1501,13 @@ fn boacam_intl() -> Result<(), String> {
         "Intl/getCanonicalLocales/unicode-ext-key-with-digit.js",
         "Intl/getCanonicalLocales/weird-cases.js",
         "Intl/supportedValuesOf/builtin.js",
+        "Intl/supportedValuesOf/calendars-accepted-by-DisplayNames.js",
         "Intl/supportedValuesOf/calendars-required-by-intl-era-monthcode.js",
         "Intl/supportedValuesOf/calendars.js",
         "Intl/supportedValuesOf/coerced-to-string.js",
         "Intl/supportedValuesOf/collations-accepted-by-Collator.js",
         "Intl/supportedValuesOf/collations.js",
+        "Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js",
         "Intl/supportedValuesOf/currencies-accepted-by-NumberFormat.js",
         "Intl/supportedValuesOf/currencies.js",
         "Intl/supportedValuesOf/invalid-key.js",
@@ -1935,7 +1992,7 @@ fn boacam_intl() -> Result<(), String> {
         "Segmenter/prototype/toStringTag/toString.js",
         "Segmenter/prototype/toStringTag/toStringTag.js",
     ];
-    run_suite("intl402", cases, "BOACAM_INTL_REPORT", 2792)
+    run_suite("intl402", cases, "BOACAM_INTL_REPORT", 3020)
 }
 
 #[test]
@@ -2311,6 +2368,13 @@ fn run_suite(
                     limits.instructions = 4_000_000;
                     limits.entries = 524_288;
                     limits.timeout = std::time::Duration::from_secs(60);
+                }
+                // Enumerate all 26^3 currency codes and check membership
+                // in the sorted array for each code.
+                if *path == "Intl/supportedValuesOf/currencies-accepted-by-DisplayNames.js" {
+                    limits.instructions = 18_000_000;
+                    limits.entries = 524_288;
+                    limits.timeout = std::time::Duration::from_secs(180);
                 }
                 // These scripts inspect each UTF-16 index in multilingual
                 // strings and run the assertion helpers for each result.

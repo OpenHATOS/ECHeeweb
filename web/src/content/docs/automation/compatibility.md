@@ -633,7 +633,7 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_INTL_REPORT="$PWD/intl.tsv" \
 ```
 
 The baseline workflow saves `intl.tsv`. The paths in this report start under `test/intl402`.
-The suite runs 698 scripts in both strictness modes with normal and stress collection, for 2,792 runs.
+The suite runs 755 scripts in both strictness modes with normal and stress collection, for 3,020 runs.
 It loads the original `testIntl.js` helper when a script requires it.
 The suite includes the `Intl` object, all pinned `getCanonicalLocales` cases and selected `Intl.Locale` cases.
 It excludes tests that require subclasses, generators or a second realm.
@@ -645,7 +645,10 @@ The suite includes 62 of 65 `Intl.Collator` scripts and all ten `String.prototyp
 Two collator scripts require a subclass or another realm.
 The third, `this-value-ignored.js`, also constructs `Intl.NumberFormat` and `Intl.DateTimeFormat`.
 The Rust tests check that a call to `Intl.Collator` ignores the receiver.
-The suite includes 20 of 25 `Intl.supportedValuesOf` scripts. Five need `DateTimeFormat` or `DisplayNames`.
+The suite includes 22 of 25 `Intl.supportedValuesOf` scripts. Three need `DateTimeFormat`.
+The currency name script checks all 17,576 three-letter codes. Its limits are 18 million instructions, 524,288 entries and 180 seconds.
+The suite includes 55 of 57 `Intl.DisplayNames` scripts. The other two need a second realm or `DateTimeFormat`.
+The Rust tests check invalid receivers directly.
 It includes 99 of 110 `Intl.DurationFormat` scripts. Five use a generator and four require `Temporal.Duration`.
 One needs the Temporal helper. The last checks `DateTimeFormat` before it checks the length of `DurationFormat.prototype.formatToParts`.
 Rust tests also check positive duration parts, the length property and option order.
@@ -822,8 +825,9 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Intl.getCanonicalLocales`, `Intl.Locale` | `locale_lists_and_options`, `intl::tag::tests` | Aliases, duplicate subtags, locale lists, option values, likely subtags, case conversion, text direction, week data, calendars, collations, hour cycles and number systems |
 | Unicode string sets | `regexp_string_sets`, `emoji_17_sequence_inventory` | Set operations, longest match, backtracking, lookbehind, UTF-16 offsets, empty strings and emoji sequence counts |
 | `Intl.Segmenter` | `segment_boundaries_and_independent_cursors` | Combining marks, emoji, isolated surrogates, word types, sentence boundaries and independent iterators |
+| `Intl.DisplayNames` | `display_names_localization_and_fallback`, `all_cldr_display_names_are_searchable` | Localized names, fallback, dialects, code validation and lookup of generated data |
 | `Intl.DurationFormat` | `duration_clock_and_exact_subseconds` | Digital time, fractions, signs, input limits, part units, property order and duration strings |
-| `Intl.supportedValuesOf` | 20 pinned Test262 scripts | Keys, sorted arrays, required values and agreement with other formatters |
+| `Intl.supportedValuesOf` | 22 pinned Test262 scripts | Keys, sorted arrays, required values and agreement with other formatters |
 | `Intl.ListFormat` | `list_patterns_and_iterator_close` | Spanish and Hebrew separators, Māori suffixes, UTF-16 strings, option order and iterator errors |
 | `Intl.RelativeTimeFormat` | `relative_time_direction_digits_and_coercion` | Negative zero, exact offsets, Arabic patterns, rounded values, unit parts and option order |
 | `Intl.PluralRules` | `plural_selection_and_option_order`, `cldr_plural_examples` | Cardinal and ordinal categories, ranges, visible digits, compact exponents and CLDR examples |
@@ -893,9 +897,17 @@ Other search requests use the locale sort data. The compiled ICU4X data lacks de
 
 Use `Intl.supportedValuesOf('numberingSystem')` to list the 78 decimal digit sets.
 The other keys are `calendar`, `collation`, `currency`, `timeZone` and `unit`. Each call returns a new sorted array.
-The lists use 16 calendar identifiers, ten collations, 307 CLDR currency codes and 45 simple units.
+The lists use 16 calendar identifiers, ten collations, 306 default locale currency codes and 45 simple units.
 The 445 time zone names come from the IANA country table, fixed offsets in `etcetera` and `UTC`.
 Calendar and time zone lists describe the data available to the interpreter. Date and time formatting remains incomplete.
+
+Use `new Intl.DisplayNames('fr', {type:'region'}).of('DE')` to get `Allemagne`.
+The other types are `language`, `script`, `currency`, `calendar` and `dateTimeField`.
+For languages, choose `languageDisplay:'standard'` to show the regional name separately.
+The default is `dialect`. For example, the English name for `en-US` is `American English`.
+Use `fallback:'none'` to get `undefined` for a missing name. The default fallback uses the code.
+The default currency list includes codes with English names. CLDR also has a Chuvash name for `XAD`.
+Short and narrow styles can use the same localized name when CLDR has no separate form.
 
 Use `new Intl.DurationFormat('en', {style:'digital'}).format('PT1.5H')` to get `1:30:00`.
 You can also pass an object such as `{hours:1, minutes:30}`.
@@ -978,12 +990,12 @@ The locale tests do not establish full `Intl` conformance.
 
 Boacam uses local CLDR 49.0.0 and IANA 2026f tables for these lists.
 To reproduce the tables, run these commands from the repository root with Python 3, npm, curl and rustfmt.
-The npm and curl commands download the data archives. The generator checks all seven SHA-256 hashes.
+The npm and curl commands download the data archives. The generator checks all eight SHA-256 hashes.
 It verifies prefix lookup for all 657 number data files before it writes the Rust source.
 
 ```sh
 archive_dir=$(mktemp -d)
-npm pack --ignore-scripts --pack-destination "$archive_dir" cldr-core@49.0.0 cldr-numbers-full@49.0.0 cldr-units-full@49.0.0 cldr-misc-full@49.0.0 cldr-dates-full@49.0.0
+npm pack --ignore-scripts --pack-destination "$archive_dir" cldr-core@49.0.0 cldr-numbers-full@49.0.0 cldr-units-full@49.0.0 cldr-misc-full@49.0.0 cldr-dates-full@49.0.0 cldr-localenames-full@49.0.0
 curl -fSL https://unicode.org/Public/cldr/49/core.zip -o "$archive_dir/core.zip"
 curl -fSL https://data.iana.org/time-zones/releases/tzdata2026f.tar.gz -o "$archive_dir/tzdata2026f.tar.gz"
 python3 tools/locale_tables.py "$archive_dir"

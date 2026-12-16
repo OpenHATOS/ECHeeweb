@@ -7,6 +7,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Intl.Collator", "Intl.Collator.prototype", 0),
     ("Intl.Segmenter", "Intl.Segmenter.prototype", 0),
     ("Intl.DurationFormat", "Intl.DurationFormat.prototype", 0),
+    ("Intl.DisplayNames", "Intl.DisplayNames.prototype", 2),
     ("Intl.ListFormat", "Intl.ListFormat.prototype", 0),
     (
         "Intl.RelativeTimeFormat",
@@ -67,6 +68,9 @@ const METHODS: &[(&str, usize)] = &[
     ("Intl.DurationFormat.prototype.format", 1),
     ("Intl.DurationFormat.prototype.formatToParts", 1),
     ("Intl.DurationFormat.prototype.resolvedOptions", 0),
+    ("Intl.DisplayNames.supportedLocalesOf", 1),
+    ("Intl.DisplayNames.prototype.of", 1),
+    ("Intl.DisplayNames.prototype.resolvedOptions", 0),
     ("Intl.ListFormat.prototype.format", 1),
     ("Intl.RelativeTimeFormat.prototype.format", 2),
     ("Intl.ListFormat.prototype.formatToParts", 1),
@@ -760,6 +764,7 @@ impl Runtime {
                 | "Intl.PluralRules.supportedLocalesOf"
                 | "Intl.Segmenter.supportedLocalesOf"
                 | "Intl.DurationFormat.supportedLocalesOf"
+                | "Intl.DisplayNames.supportedLocalesOf"
                 | "Intl.ListFormat.supportedLocalesOf"
                 | "Intl.RelativeTimeFormat.supportedLocalesOf"
         ) {
@@ -773,6 +778,9 @@ impl Runtime {
         }
         if id.starts_with("Intl.DurationFormat") {
             return self.duration_builtin(id, this, args, new_target);
+        }
+        if id.starts_with("Intl.DisplayNames") {
+            return self.display_names_builtin(id, this, args, new_target);
         }
         if id.starts_with("Intl.RelativeTimeFormat") {
             return self.relative_builtin(id, this, args, new_target);
