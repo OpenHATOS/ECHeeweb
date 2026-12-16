@@ -2828,13 +2828,14 @@ fn boacam_number_format() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_iterator() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Iterator",
             "test/built-ins/Object/fromEntries",
         ],
@@ -2858,13 +2859,14 @@ fn boacam_iterator() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_genfn() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/language/expressions/generators",
             "test/language/statements/generators",
         ],
@@ -2885,13 +2887,14 @@ fn boacam_genfn() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_generators() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/GeneratorFunction",
             "test/built-ins/GeneratorPrototype",
         ],
@@ -2916,13 +2919,14 @@ fn boacam_generators() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_yield() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/language/expressions/yield",
         ],
     )?;
@@ -3021,20 +3025,21 @@ fn boacam_plain_date_operations() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_dtf_temporal() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "grep",
             "-lz",
             "features:.*Temporal",
-            "HEAD",
+            revision.as_str(),
             "--",
             "test/intl402/DateTimeFormat",
         ],
     )?;
     let cases: Vec<_> = names
         .split_terminator('\0')
-        .filter_map(|p| p.strip_prefix("HEAD:test/intl402/"))
+        .filter_map(|p| p.strip_prefix(&format!("{revision}:test/intl402/")))
         .collect();
     assert_eq!(cases.len(), 65);
     run_suite("intl402", &cases, "BOACAM_DTF_TEMPORAL_REPORT", 260)
@@ -3067,12 +3072,13 @@ fn temporal_suite(name: &str, report: &str, count: usize) -> Result<(), String> 
 }
 fn temporal_cases(root: &str, types: &[&str], report: &str, count: usize) -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = suite_revision(report)?;
     let prefix = format!("test/{root}/");
     let paths: Vec<_> = types
         .iter()
         .map(|name| format!("{prefix}Temporal/{name}"))
         .collect();
-    let mut args = vec!["ls-tree", "-rz", "--name-only", "HEAD"];
+    let mut args = vec!["ls-tree", "-rz", "--name-only", revision.as_str()];
     args.extend(paths.iter().map(String::as_str));
     let names = git(&repo, &args)?;
     let cases: Vec<_> = names
@@ -3088,13 +3094,14 @@ fn temporal_cases(root: &str, types: &[&str], report: &str, count: usize) -> Res
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_date_operations() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Date",
         ],
     )?;
@@ -3116,13 +3123,14 @@ fn boacam_date_operations() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_object() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Object",
             "test/built-ins/AsyncFunction",
         ],
@@ -3150,13 +3158,14 @@ fn boacam_object() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_utility() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Math",
             "test/built-ins/JSON",
             "test/built-ins/Proxy",
@@ -3190,13 +3199,14 @@ fn boacam_utility() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_primitive() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Boolean",
             "test/built-ins/Infinity",
             "test/built-ins/NaN",
@@ -3234,13 +3244,14 @@ fn boacam_primitive() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_eval_builtin() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/eval",
         ],
     )?;
@@ -3257,20 +3268,20 @@ fn boacam_eval_builtin() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_eval_code() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/language/eval-code",
         ],
     )?;
     let mut cases = Vec::new();
     for path in names.split_terminator('\0').filter(|p| p.ends_with(".js")) {
-        let source =
-            String::from_utf8(super::tracked_input(&repo, path.as_ref())?).map_err(super::err)?;
+        let source = pinned_input(&repo, &revision, path)?;
         let meta = metadata(&source)?;
         if path.ends_with("/indirect/realm.js")
             || meta
@@ -3370,13 +3381,14 @@ fn boacam_locale_methods() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_tagged_templates() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/language/expressions/tagged-template",
         ],
     )?;
@@ -3393,13 +3405,14 @@ fn boacam_tagged_templates() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_regexp_sets() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/RegExp/unicodeSets/generated",
             "test/built-ins/RegExp/property-escapes/generated/strings",
         ],
@@ -3417,13 +3430,14 @@ fn boacam_regexp_sets() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_regexp_operations() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/RegExp",
             "test/built-ins/RegExpStringIteratorPrototype",
         ],
@@ -3448,13 +3462,14 @@ fn boacam_regexp_operations() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_array_operations() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Array",
             "test/built-ins/ArrayIteratorPrototype",
         ],
@@ -3474,13 +3489,14 @@ fn boacam_array_operations() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_dataview() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/DataView",
         ],
     )?;
@@ -3497,13 +3513,14 @@ fn boacam_dataview() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_string() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/String",
             "test/built-ins/StringIteratorPrototype",
         ],
@@ -3521,13 +3538,14 @@ fn boacam_string() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_function_objects() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Function",
         ],
     )?;
@@ -3550,13 +3568,14 @@ fn boacam_function_objects() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_shadow_realm() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/ShadowRealm",
         ],
     )?;
@@ -3598,14 +3617,15 @@ fn boacam_cross_realm_intl() -> Result<(), String> {
 
 fn realm_suite(directory: &str, scripts: usize, report: &str, checks: usize) -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
-    let prefix = format!("HEAD:test/{directory}/");
+    let revision = baseline_revision()?;
+    let prefix = format!("{revision}:test/{directory}/");
     let names = git(
         &repo,
         &[
             "grep",
             "-lzF",
             "$262.createRealm",
-            "HEAD",
+            revision.as_str(),
             "--",
             &format!("test/{directory}/*.js"),
         ],
@@ -3630,13 +3650,14 @@ fn realm_suite(directory: &str, scripts: usize, report: &str, checks: usize) -> 
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_async_function_objects() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Function/prototype/toString",
             "test/built-ins/AsyncGeneratorFunction",
             "test/built-ins/AsyncGeneratorPrototype/constructor.js",
@@ -3667,13 +3688,14 @@ fn boacam_async_function_objects() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_function_source() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Function/prototype/toString",
         ],
     )?;
@@ -3690,13 +3712,14 @@ fn boacam_function_source() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_prototypes() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/Object/prototype/__proto__",
             "test/built-ins/ThrowTypeError",
             "test/built-ins/Function/prototype",
@@ -3725,13 +3748,14 @@ fn boacam_prototypes() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_uri() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/encodeURI",
             "test/built-ins/encodeURIComponent",
             "test/built-ins/decodeURI",
@@ -3751,13 +3775,14 @@ fn boacam_uri() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_numeric_parsers() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/parseInt",
             "test/built-ins/parseFloat",
             "test/built-ins/Number/parseInt",
@@ -3778,6 +3803,7 @@ fn boacam_numeric_parsers() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_keyed() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let paths = [
         "Map",
         "Set",
@@ -3790,7 +3816,7 @@ fn boacam_keyed() -> Result<(), String> {
         "Object/groupBy",
     ]
     .map(|p| format!("test/built-ins/{p}"));
-    let mut args = vec!["ls-tree", "-rz", "--name-only", "HEAD"];
+    let mut args = vec!["ls-tree", "-rz", "--name-only", revision.as_str()];
     args.extend(paths.iter().map(String::as_str));
     let names = git(&repo, &args)?;
     let cases: Vec<_> = names
@@ -3812,13 +3838,14 @@ fn boacam_keyed() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_buffer_constructors() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/TypedArray",
             "test/built-ins/TypedArrayConstructors",
             "test/built-ins/ArrayBuffer",
@@ -3832,14 +3859,14 @@ fn boacam_buffer_constructors() -> Result<(), String> {
             "grep",
             "-lzF",
             "immutable-arraybuffer",
-            "HEAD",
+            revision.as_str(),
             "--",
             "test/built-ins/*.js",
         ],
     )?;
     let covered: std::collections::HashSet<_> = immutable
         .split_terminator('\0')
-        .filter_map(|path| path.strip_prefix("HEAD:"))
+        .filter_map(|path| path.strip_prefix(&format!("{revision}:")))
         .collect();
     let cases: Vec<_> = names
         .split_terminator('\0')
@@ -3859,13 +3886,14 @@ fn boacam_buffer_constructors() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_typed() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/built-ins/TypedArray/prototype",
         ],
     )?;
@@ -3892,13 +3920,24 @@ fn boacam_immutable() -> Result<(), String> {
 
 fn feature_suite(feature: &str, scripts: usize, report: &str, checks: usize) -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
-        &["grep", "-lzF", feature, "HEAD", "--", "test/built-ins/*.js"],
+        &[
+            "grep",
+            "-lzF",
+            feature,
+            revision.as_str(),
+            "--",
+            "test/built-ins/*.js",
+        ],
     )?;
     let cases: Vec<_> = names
         .split_terminator('\0')
-        .map(|path| path.strip_prefix("HEAD:test/built-ins/").unwrap())
+        .map(|path| {
+            path.strip_prefix(&format!("{revision}:test/built-ins/"))
+                .unwrap()
+        })
         .collect();
     assert_eq!(cases.len(), scripts);
     run_suite("built-ins", &cases, report, checks)
@@ -3908,13 +3947,14 @@ fn feature_suite(feature: &str, scripts: usize, report: &str, checks: usize) -> 
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_classes() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/language/statements/class/accessor-name-inst",
             "test/language/statements/class/accessor-name-static",
             "test/language/statements/class/arguments",
@@ -3953,13 +3993,14 @@ fn boacam_classes() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_elements() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/language/statements/class/elements",
             "test/language/expressions/class/elements",
             "test/language/expressions/in",
@@ -3977,11 +4018,7 @@ fn boacam_elements() -> Result<(), String> {
     assert_eq!(cases.len(), 3082);
     let mut selected = Vec::new();
     for path in cases {
-        let source = String::from_utf8(super::tracked_input(
-            &repo,
-            format!("test/language/{path}").as_ref(),
-        )?)
-        .map_err(super::err)?;
+        let source = pinned_input(&repo, &revision, &format!("test/language/{path}"))?;
         let meta = metadata(&source)?;
         // Preserve syntax checks even when the corresponding execution
         // feature is pending.
@@ -4007,13 +4044,14 @@ fn boacam_elements() -> Result<(), String> {
 #[ignore = "requires the pinned Test262 checkout"]
 fn boacam_patterns() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
     let names = git(
         &repo,
         &[
             "ls-tree",
             "-rz",
             "--name-only",
-            "HEAD",
+            revision.as_str(),
             "test/language/expressions/assignment/destructuring",
             "test/language/expressions/assignment/dstr",
             "test/language/statements/let/dstr",
@@ -4060,35 +4098,53 @@ fn exhaustive_buffer_test(path: &str) -> bool {
     )
 }
 
+fn baseline_revision() -> Result<String, String> {
+    Ok(compat::pins()?
+        .corpus
+        .into_iter()
+        .find(|c| c.id == "test262")
+        .ok_or("missing Test262 pin")?
+        .revision)
+}
+
+fn suite_revision(report_var: &str) -> Result<String, String> {
+    if report_var == "BOACAM_DATETIME_INTL_REPORT" {
+        // This revision corrects links.js without changing the harness.
+        Ok("61dc4de40b466df629a796773055b825e7a9e8fe".into())
+    } else {
+        baseline_revision()
+    }
+}
+
+// Read exact blob bytes. Git checkout filters can change line terminators,
+// and a concurrent checkout can change HEAD after the report starts.
+fn pinned_input(repo: &std::path::Path, revision: &str, path: &str) -> Result<String, String> {
+    let blob = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args(["cat-file", "blob", &format!("{revision}:{path}")])
+        .output()
+        .map_err(super::err)?;
+    if !blob.status.success() {
+        return Err(format!("cannot read Test262 {revision}:{path}"));
+    }
+    String::from_utf8(blob.stdout).map_err(super::err)
+}
+
 fn run_suite(
     directory: &str,
     cases: &[&str],
     report_var: &str,
     expected: usize,
 ) -> Result<(), String> {
-    let pins = compat::pins()?;
-    let revision = if report_var == "BOACAM_DATETIME_INTL_REPORT" {
-        // The base pin still requires four obsolete US aliases in links.js.
-        // This upstream revision fixes only that file in intl402 and leaves
-        // the harness unchanged. Use a clean checkout for the whole job.
-        "61dc4de40b466df629a796773055b825e7a9e8fe"
-    } else {
-        pins.corpus
-            .iter()
-            .find(|c| c.id == "test262")
-            .unwrap()
-            .revision
-            .as_str()
-    };
+    let revision = suite_revision(report_var)?;
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     assert_eq!(git(&repo, &["rev-parse", "HEAD"])?, revision);
     let mut report =
         fs::File::create_new(env::var_os(report_var).ok_or_else(|| format!("set {report_var}"))?)
             .map_err(super::err)?;
     writeln!(report, "revision\t{revision}").map_err(super::err)?;
-    let read = |path: &str| {
-        String::from_utf8(super::tracked_input(&repo, path.as_ref())?).map_err(super::err)
-    };
+    let read = |path: &str| pinned_input(&repo, &revision, path);
     let sta = read("harness/sta.js")?;
     let assert_js = read("harness/assert.js")?;
     // All variants use independent realms. Keep the report in corpus

@@ -43,10 +43,12 @@ class CoverageTests(unittest.TestCase):
         self.expected["built-ins/Array/c.js"] = coverage.variants("")
         self.report.write_text(self.header + "".join(self.rows) +
                                "pass\tArray/b.js\tstrict=false\tphase=parse\texpected=SyntaxError\n")
-        (self.root / "builtins.tsv").write_text(self.header + "".join(self.rows))
+        self.expected["built-ins/Array/d.js"] = coverage.variants("onlyStrict")
+        unique = [row.replace("Array/a.js", "Array/d.js") for row in self.rows]
+        (self.root / "builtins.tsv").write_text(self.header + "".join(self.rows + unique))
         with patch.object(coverage, "inventory", return_value=self.expected), \
                 patch.object(coverage, "REPORTS", {"built-ins": ["array", "builtins"]}):
             coverage.audit(self.root, self.root, self.root)
         self.assertEqual((self.root / "missing.txt").read_text(), "built-ins/Array/c.js\n")
         self.assertEqual((self.root / "coverage.tsv").read_text().splitlines()[1],
-                         "built-ins\tArray\t1\t1\t1\t3")
+                         "built-ins\tArray\t2\t1\t1\t4")

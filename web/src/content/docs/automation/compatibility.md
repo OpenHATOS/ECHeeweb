@@ -583,6 +583,9 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_RUNTIME_REPORT="$PWD/interpreter.tsv" \
 The Rust tests compare script results with expected values and Boa.
 They also check callbacks, cancellation, resource limits and the lifetime of handles.
 The baseline workflow saves a separate `interpreter.tsv` file.
+The interpreter suites check the Test262 revision before they create a report.
+They read the harness and test scripts from Git blobs at that revision.
+Local edits and Git line ending conversion have no effect on these inputs.
 The list in `xtask/src/compat_run/interpreter.rs` selects 202 scripts.
 The list includes 105 scripts for the arguments object and two tests of parameter scope.
 It includes all 43 mapped and five unmapped cases in the two Test262 subdirectories under `language/arguments-object`.
