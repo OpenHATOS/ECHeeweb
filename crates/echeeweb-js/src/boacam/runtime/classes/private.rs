@@ -50,6 +50,9 @@ impl PrivateMethods {
         }
     }
     pub(super) fn install(&self, rt: &mut Runtime, target: Key) -> Js<()> {
+        if !self.0.is_empty() {
+            rt.check_private_extensibility(target)?;
+        }
         for (token, p) in &self.0 {
             rt.tick()?;
             rt.add_private(target, *token, p.clone())?;
@@ -59,6 +62,18 @@ impl PrivateMethods {
 }
 
 impl Runtime {
+    /// Opt in to the Stage 3 private element restriction for proposal tests.
+    /// See <https://tc39.es/proposal-nonextensible-applies-to-private/>.
+    pub fn enable_private_extensibility_proposal(&mut self) {
+        self.private_extensibility = true;
+    }
+    pub(super) fn check_private_extensibility(&mut self, target: Key) -> Js<()> {
+        if self.private_extensibility && !self.extensible(target)? {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
     pub(super) fn add_private(&mut self, target: Key, token: Key, p: Property) -> Js<()> {
         let obj = self.object(target)?;
         // Private elements do not use the ordinary property table.

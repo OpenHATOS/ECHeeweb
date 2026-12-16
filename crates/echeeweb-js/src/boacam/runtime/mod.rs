@@ -255,6 +255,7 @@ pub struct Runtime {
     joining: Vec<Key>,
     kept: std::collections::HashSet<Key>,
     registries: Vec<Key>,
+    private_extensibility: bool,
     symbols: symbols::Symbols,
 }
 impl Runtime {
@@ -304,6 +305,7 @@ impl Runtime {
             joining: Vec::new(),
             kept: Default::default(),
             registries: Vec::new(),
+            private_extensibility: false,
             symbols: Default::default(),
         };
         engine.initialize_realm().map_err(Fault::exception)?;

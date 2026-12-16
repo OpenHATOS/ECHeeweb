@@ -479,6 +479,10 @@ impl Runtime {
                         None => V::Undefined,
                     };
                     if let Some(token) = token {
+                        if self.private_extensibility {
+                            value.trace(&mut |k| self.temporary.push(k));
+                            self.check_private_extensibility(target)?;
+                        }
                         self.add_private(target, *token, Property::data(value))?
                     } else {
                         self.property(target, key.clone(), value)?

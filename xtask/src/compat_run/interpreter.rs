@@ -4558,6 +4558,16 @@ fn run_suite(
                     limits.timeout = std::time::Duration::from_secs(1200);
                 }
                 let mut runtime = Runtime::new(limits).unwrap();
+                let proposal = if meta
+                    .features
+                    .iter()
+                    .any(|f| f == "nonextensible-applies-to-private")
+                {
+                    runtime.enable_private_extensibility_proposal();
+                    "\tproposal=nonextensible-applies-to-private"
+                } else {
+                    ""
+                };
                 if cross_realm {
                     runtime.install_test262_realms().unwrap();
                 }
@@ -4606,7 +4616,7 @@ fn run_suite(
                     }
                 }
                 let stats = monitor.stats();
-                writeln!(report,"{status}\t{path}\tstrict={strict}\tstress={stress_gc}\tsteps={}\tcollections={}\ttext_limit={}\ttext_units={}",stats.steps,stats.collections,limits.text_units,stats.text_units).map_err(super::err)?;
+                writeln!(report,"{status}\t{path}\tstrict={strict}\tstress={stress_gc}\tsteps={}\tcollections={}\ttext_limit={}\ttext_units={}{proposal}",stats.steps,stats.collections,limits.text_units,stats.text_units).map_err(super::err)?;
                 count += 1;
             }
         }

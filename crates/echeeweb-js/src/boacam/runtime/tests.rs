@@ -4156,3 +4156,24 @@ fn regexp_dynamic_lone_surrogates_keep_backslash_parity() {
         );
     }
 }
+
+#[test]
+fn private_extensibility_proposal_is_explicit_and_checks_method_group_once() {
+    for proposal in [false, true] {
+        let mut rt = runtime(true);
+        if proposal {
+            rt.enable_private_extensibility_proposal();
+        }
+        let mut realm = rt.into_realm();
+        let src = "class A {constructor(o){return o}} class B extends A {#x=3; static read(o){return o.#x}} try{B.read(new B(Object.preventExtensions({})))}catch(e){e instanceof TypeError}";
+        assert_eq!(
+            realm.evaluate_script(src).unwrap(),
+            if proposal { Boolean(true) } else { Number(3.) }
+        );
+        let proxy = "let count=0,p=new Proxy({},{isExtensible(){count++;return true}});class C extends A{#m(){} #n(){} #a; #b;} new C(p); count";
+        assert_eq!(
+            realm.evaluate_script(proxy).unwrap(),
+            Number(if proposal { 3. } else { 0. })
+        );
+    }
+}

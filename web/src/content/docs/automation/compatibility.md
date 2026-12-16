@@ -1225,6 +1225,10 @@ A class can declare private fields, methods and accessors.
 For example, `class Box { #value = 1; read() { return this.#value; } static has(o) { return #value in o; } }` declares a private field.
 `Box.has(new Box())` returns `true`. An object that inherits from the instance does not have the private field.
 A public property named `"#value"` is separate from the private field.
+By default, a class can add private elements after `Object.preventExtensions()`.
+The [TC39 proposal](https://tc39.es/proposal-nonextensible-applies-to-private/) changes this operation to throw a `TypeError`.
+The Test262 runner calls `Runtime::enable_private_extensibility_proposal()` for scripts with the corresponding feature tag.
+The report identifies these rows with `proposal=nonextensible-applies-to-private`.
 Neither `Reflect.ownKeys()` nor the legacy accessor methods expose private elements.
 An auto-accessor such as `accessor size = 1` uses a private slot for each instance.
 
