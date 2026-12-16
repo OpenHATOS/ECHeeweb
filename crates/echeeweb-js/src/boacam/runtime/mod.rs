@@ -20,6 +20,7 @@ mod reflect;
 mod regexp;
 mod strings;
 mod symbols;
+mod temporal;
 mod unicode;
 use object::{Kind as ObjectKind, Object as JsObject, Property};
 mod functions;

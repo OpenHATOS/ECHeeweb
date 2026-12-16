@@ -36,3 +36,5 @@ icu_time = { version = "=2.4.0", default-features = false, features = ["compiled
 writeable = "=0.6.4"
 jiff = { version = "=1.1.1", default-features = false, features = ["alloc"] }
 jiff-tzdb = "=1.0.0"
+temporal_rs = { version = "=0.2.6", default-features = false }
+timezone_provider = { version = "=0.2.6", default-features = false }

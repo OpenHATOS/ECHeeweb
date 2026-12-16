@@ -640,7 +640,7 @@ One script needs a second realm.
 The prototype of `Object.prototype` stays null.
 The restricted properties `caller` and `arguments` share one frozen function per realm.
 
-The `intrinsics` job saves the prototype, function source, `eval`, primitive, utility and numeric reports for 30 days.
+The `intrinsics` job saves the prototype, function source, `eval`, primitive, date, instant, utility and numeric reports for 30 days.
 The `function-source.tsv` report checks 59 of 80 scripts for `Function.prototype.toString`.
 It runs 236 checks with the Test262 helper `nativeFunctionMatcher.js` where specified.
 The other 21 scripts require asynchronous functions.
@@ -659,6 +659,14 @@ The `primitive.tsv` report covers 858 of 893 scripts in 3,402 checks.
 It tests `Boolean`, `Number`, `BigInt`, `Symbol`, the global object, global constants, `isFinite` and `isNaN`.
 It also tests the error constructors, `ThrowTypeError` and the `stack` accessor.
 Of the other scripts, 34 need another realm and one needs `Promise`.
+
+The `date.tsv` report covers 607 of 610 scripts for `Date` in 2,428 checks.
+The local time zone in Boacam is UTC.
+Three scripts test the constructor with a prototype from another realm.
+
+The `instant.tsv` report covers 264 of 467 scripts for `Temporal.Instant` in 1,056 checks.
+It tests constructors, epoch values, comparisons, rounding, ISO text, JSON and conversion to a zoned date and time.
+The other 203 scripts cover `add`, `subtract`, `since`, `until` and `toLocaleString`.
 
 The `utility.tsv` report covers 917 of 957 scripts in 3,642 checks.
 It includes all 327 scripts for `Math` and all 153 for `Reflect`.
@@ -708,6 +716,10 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_EVAL_REPORT="$PWD/eval-code.tsv" BOACAM
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_eval -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_PRIMITIVE_REPORT="$PWD/primitive.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_DATE_REPORT="$PWD/date.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_date -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_INSTANT_REPORT="$PWD/instant.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_instant -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_UTILITY_REPORT="$PWD/utility.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_utility -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
@@ -979,6 +991,20 @@ The setter accepts only strings. It can create an own property that hides the tr
 Decorators, async calls and modules remain incomplete.
 The interpreter does not send unsupported scripts to Boa.
 
+#### Exact times
+
+Use `new Date(-1).toTemporalInstant()` to convert a date to an instant.
+Its `epochNanoseconds` value is `-1000000n`. The ISO string is `1969-12-31T23:59:59.999Z`.
+For instants before the epoch, `epochMilliseconds` rounds down.
+For example, `new Temporal.Instant(-1n).epochMilliseconds` returns `-1`.
+
+Use `Temporal.Instant.from("2024-03-10T07:00Z").toZonedDateTimeISO("America/New_York")` to apply the local time zone rules.
+The result has hour 3 and offset `-04:00`.
+The interpreter uses the same IANA data as `Intl`.
+It uses [temporal_rs 0.2.6](https://docs.rs/temporal_rs/0.2.6/temporal_rs/) for calendar arithmetic with default features off.
+Boacam supplies the JavaScript objects, type conversions and time zone provider.
+Support for `Temporal.Duration`, `PlainTime`, `PlainDateTime` and `ZonedDateTime` currently covers constructors and selected fields.
+
 #### Iterator methods and patterns
 
 Use `Iterator.from(source)` to read a string, an iterable object or an object with a `next` method.
@@ -1119,6 +1145,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Math` | `math_numbers_and_conversions`, `utility.tsv` | Signed zero, powers, rounding, integer multiplication and conversion order |
 | Spread and rest syntax | `spread_and_rest_iteration` | Array and object literals, argument lists, rest arrays and custom string methods |
 | Unicode string methods | `unicode_transformations_in_scripts`, `boacam::runtime::unicode` | All four normalization forms, surrogate pairs, lone surrogates, case conversion and output limits |
+| `Date`, `Temporal.Instant` | `temporal_instants_and_calendar_fields`, `date.tsv`, `instant.tsv` | Time limits, epoch conversion, rounding and time zones |
 | `Error` and native error types | `javascript_error_objects`, `primitive.tsv` | Constructor identity, messages, causes, aggregate errors and explicit throw values |
 | `Proxy` | `proxy_traps_and_invariants`, `proxy_descriptor_presence_and_new_target`, `utility.tsv` | Trap results, target restrictions, descriptor fields and constructor arguments |
 | `Proxy.revocable` | `proxy_lifetime_and_recursion` | Revocation during trap access, collection and the recursion limit |
@@ -1193,7 +1220,7 @@ Use `formatToParts` for individual fields. For a date range, use `formatRange` o
 The source of a range part is `startRange`, `endRange` or `shared`.
 The same formatter supplies `Date.prototype.toLocaleString`, `toLocaleDateString` and `toLocaleTimeString`.
 The tests do not cover all combinations of calendar, field width, time zone name and range pattern.
-Temporal objects are not available.
+The formatter does not yet accept Temporal objects.
 
 Use `new Intl.DisplayNames('fr', {type:'region'}).of('DE')` to get `Allemagne`.
 The other types are `language`, `script`, `currency`, `calendar` and `dateTimeField`.

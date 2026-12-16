@@ -2930,6 +2930,80 @@ fn boacam_yield() -> Result<(), String> {
 
 #[test]
 #[ignore = "requires the pinned Test262 checkout"]
+fn boacam_instant() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Temporal/Instant",
+        ],
+    )?;
+    let mut cases = Vec::new();
+    for path in names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+    {
+        let (dir, _) = path.rsplit_once('/').unwrap();
+        if matches!(
+            dir,
+            "Temporal/Instant"
+                | "Temporal/Instant/prototype"
+                | "Temporal/Instant/compare"
+                | "Temporal/Instant/from"
+                | "Temporal/Instant/fromEpochMilliseconds"
+                | "Temporal/Instant/fromEpochNanoseconds"
+                | "Temporal/Instant/prototype/epochMilliseconds"
+                | "Temporal/Instant/prototype/epochNanoseconds"
+                | "Temporal/Instant/prototype/equals"
+                | "Temporal/Instant/prototype/valueOf"
+                | "Temporal/Instant/prototype/round"
+                | "Temporal/Instant/prototype/toString"
+                | "Temporal/Instant/prototype/toJSON"
+                | "Temporal/Instant/prototype/toStringTag"
+                | "Temporal/Instant/prototype/toZonedDateTimeISO"
+        ) {
+            cases.push(path);
+        }
+    }
+    assert_eq!(cases.len(), 264);
+    run_suite("built-ins", &cases, "BOACAM_INSTANT_REPORT", 1056)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_date() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/Date",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .collect();
+    assert_eq!(cases.len(), 610);
+    let selected: Vec<_> = cases
+        .into_iter()
+        .filter(|p| !p.starts_with("Date/proto-from-ctor-realm-"))
+        .collect();
+    assert_eq!(selected.len(), 607);
+    run_suite("built-ins", &selected, "BOACAM_DATE_REPORT", 2428)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
 fn boacam_utility() -> Result<(), String> {
     let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
     let names = git(
@@ -3583,6 +3657,7 @@ fn run_suite(
                         | "testIntl.js"
                         | "testIntlNumberFormat.js"
                         | "dateConstants.js"
+                        | "assertRelativeDateMs.js"
                         | "decimalToHexString.js"
                         | "deepEqual.js"
                         | "wellKnownIntrinsicObjects.js"

@@ -19,6 +19,12 @@ pub(super) enum Kind {
     Error(Rc<[u16]>),
     DisposableStack(Option<disposable::Resources>),
     Date(f64),
+    Instant(temporal_rs::Instant),
+    Duration(Rc<temporal_rs::Duration>),
+    PlainTime(Rc<temporal_rs::PlainTime>),
+    PlainDateTime(Rc<temporal_rs::PlainDateTime>),
+    ZonedDateTime(Rc<temporal_rs::ZonedDateTime>),
+
     Locale(Rc<str>),
     Collator(Rc<intl::Collation>, Option<Key>),
     Compare(Rc<intl::Collation>),

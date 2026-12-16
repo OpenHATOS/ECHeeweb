@@ -218,6 +218,17 @@ jobs:
           cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_primitive -- --ignored --nocapture
           test -s "$BOACAM_PRIMITIVE_REPORT"
 
+      - name: Check Date and Temporal.Instant
+        if: matrix.suite == 'intrinsics'
+        env:
+          BOACAM_INSTANT_REPORT: ${{ runner.temp }}/boacam-reports/instant.tsv
+          BOACAM_DATE_REPORT: ${{ runner.temp }}/boacam-reports/date.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_date boacam_instant
+          test -s "$BOACAM_INSTANT_REPORT"
+          test -s "$BOACAM_DATE_REPORT"
+
       - name: Check Math, JSON, Proxy and Reflect
         if: matrix.suite == 'intrinsics'
         env:

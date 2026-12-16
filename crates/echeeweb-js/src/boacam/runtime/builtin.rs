@@ -4,6 +4,19 @@ use super::*;
 
 pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Object", "Object.prototype", 1),
+    ("Temporal.Duration", "Temporal.Duration.prototype", 0),
+    ("Temporal.PlainTime", "Temporal.PlainTime.prototype", 0),
+    (
+        "Temporal.PlainDateTime",
+        "Temporal.PlainDateTime.prototype",
+        3,
+    ),
+    (
+        "Temporal.ZonedDateTime",
+        "Temporal.ZonedDateTime.prototype",
+        2,
+    ),
+    ("Temporal.Instant", "Temporal.Instant.prototype", 1),
     ("Iterator", "Iterator.prototype", 0),
     ("Intl.Collator", "Intl.Collator.prototype", 0),
     ("Intl.Segmenter", "Intl.Segmenter.prototype", 0),
@@ -60,7 +73,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("BigInt64Array", "BigInt64Array.prototype", 3),
     ("BigUint64Array", "BigUint64Array.prototype", 3),
 ];
-const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl"];
+const NAMESPACES: &[&str] = &["Reflect", "Math", "JSON", "Atomics", "Intl", "Temporal"];
 const METHODS: &[(&str, usize)] = &[
     ("Intl.Segmenter.supportedLocalesOf", 1),
     ("Intl.Segmenter.prototype.segment", 1),
@@ -191,6 +204,87 @@ const METHODS: &[(&str, usize)] = &[
     ("Date.prototype.toLocaleTimeString", 0),
     ("Date.prototype.getTime", 0),
     ("Date.prototype.valueOf", 0),
+    ("Date.prototype.toTemporalInstant", 0),
+    ("Temporal.Instant.fromEpochMilliseconds", 1),
+    ("Temporal.Instant.fromEpochNanoseconds", 1),
+    ("Temporal.Duration.prototype.years", 0),
+    ("Temporal.Duration.prototype.months", 0),
+    ("Temporal.Duration.prototype.weeks", 0),
+    ("Temporal.Duration.prototype.days", 0),
+    ("Temporal.Duration.prototype.hours", 0),
+    ("Temporal.Duration.prototype.minutes", 0),
+    ("Temporal.Duration.prototype.seconds", 0),
+    ("Temporal.Duration.prototype.milliseconds", 0),
+    ("Temporal.Duration.prototype.microseconds", 0),
+    ("Temporal.Duration.prototype.nanoseconds", 0),
+    ("Temporal.Duration.prototype.sign", 0),
+    ("Temporal.Duration.prototype.blank", 0),
+    ("Temporal.PlainTime.prototype.hour", 0),
+    ("Temporal.PlainTime.prototype.minute", 0),
+    ("Temporal.PlainTime.prototype.second", 0),
+    ("Temporal.PlainTime.prototype.millisecond", 0),
+    ("Temporal.PlainTime.prototype.microsecond", 0),
+    ("Temporal.PlainTime.prototype.nanosecond", 0),
+    ("Temporal.PlainDateTime.prototype.hour", 0),
+    ("Temporal.PlainDateTime.prototype.minute", 0),
+    ("Temporal.PlainDateTime.prototype.second", 0),
+    ("Temporal.PlainDateTime.prototype.millisecond", 0),
+    ("Temporal.PlainDateTime.prototype.microsecond", 0),
+    ("Temporal.PlainDateTime.prototype.nanosecond", 0),
+    ("Temporal.PlainDateTime.prototype.year", 0),
+    ("Temporal.PlainDateTime.prototype.month", 0),
+    ("Temporal.PlainDateTime.prototype.day", 0),
+    ("Temporal.PlainDateTime.prototype.calendarId", 0),
+    ("Temporal.PlainDateTime.prototype.monthCode", 0),
+    ("Temporal.PlainDateTime.prototype.era", 0),
+    ("Temporal.PlainDateTime.prototype.eraYear", 0),
+    ("Temporal.PlainDateTime.prototype.dayOfWeek", 0),
+    ("Temporal.PlainDateTime.prototype.dayOfYear", 0),
+    ("Temporal.PlainDateTime.prototype.weekOfYear", 0),
+    ("Temporal.PlainDateTime.prototype.yearOfWeek", 0),
+    ("Temporal.PlainDateTime.prototype.daysInWeek", 0),
+    ("Temporal.PlainDateTime.prototype.daysInMonth", 0),
+    ("Temporal.PlainDateTime.prototype.daysInYear", 0),
+    ("Temporal.PlainDateTime.prototype.monthsInYear", 0),
+    ("Temporal.PlainDateTime.prototype.inLeapYear", 0),
+    ("Temporal.ZonedDateTime.prototype.hour", 0),
+    ("Temporal.ZonedDateTime.prototype.minute", 0),
+    ("Temporal.ZonedDateTime.prototype.second", 0),
+    ("Temporal.ZonedDateTime.prototype.millisecond", 0),
+    ("Temporal.ZonedDateTime.prototype.microsecond", 0),
+    ("Temporal.ZonedDateTime.prototype.nanosecond", 0),
+    ("Temporal.ZonedDateTime.prototype.year", 0),
+    ("Temporal.ZonedDateTime.prototype.month", 0),
+    ("Temporal.ZonedDateTime.prototype.day", 0),
+    ("Temporal.ZonedDateTime.prototype.calendarId", 0),
+    ("Temporal.ZonedDateTime.prototype.monthCode", 0),
+    ("Temporal.ZonedDateTime.prototype.era", 0),
+    ("Temporal.ZonedDateTime.prototype.eraYear", 0),
+    ("Temporal.ZonedDateTime.prototype.dayOfWeek", 0),
+    ("Temporal.ZonedDateTime.prototype.dayOfYear", 0),
+    ("Temporal.ZonedDateTime.prototype.weekOfYear", 0),
+    ("Temporal.ZonedDateTime.prototype.yearOfWeek", 0),
+    ("Temporal.ZonedDateTime.prototype.daysInWeek", 0),
+    ("Temporal.ZonedDateTime.prototype.daysInMonth", 0),
+    ("Temporal.ZonedDateTime.prototype.daysInYear", 0),
+    ("Temporal.ZonedDateTime.prototype.monthsInYear", 0),
+    ("Temporal.ZonedDateTime.prototype.inLeapYear", 0),
+    ("Temporal.ZonedDateTime.prototype.timeZoneId", 0),
+    ("Temporal.ZonedDateTime.prototype.epochMilliseconds", 0),
+    ("Temporal.ZonedDateTime.prototype.epochNanoseconds", 0),
+    ("Temporal.ZonedDateTime.prototype.offset", 0),
+    ("Temporal.ZonedDateTime.prototype.offsetNanoseconds", 0),
+    ("Temporal.Instant.prototype.toZonedDateTimeISO", 1),
+    ("Temporal.ZonedDateTime.prototype.toInstant", 0),
+    ("Temporal.Instant.from", 1),
+    ("Temporal.Instant.compare", 2),
+    ("Temporal.Instant.prototype.epochMilliseconds", 0),
+    ("Temporal.Instant.prototype.epochNanoseconds", 0),
+    ("Temporal.Instant.prototype.valueOf", 0),
+    ("Temporal.Instant.prototype.equals", 1),
+    ("Temporal.Instant.prototype.round", 1),
+    ("Temporal.Instant.prototype.toString", 0),
+    ("Temporal.Instant.prototype.toJSON", 0),
     ("Date.prototype.toISOString", 0),
     ("Date.prototype.toUTCString", 0),
     ("Date.prototype.toString", 0),
@@ -650,8 +744,7 @@ impl Runtime {
                 };
                 self.install_cell(prototype, JsObject::new(Some(root), kind))?
             };
-            let k =
-                self.install_function(name, name.strip_prefix("Intl.").unwrap_or(name), length)?;
+            let k = self.install_function(name, name.rsplit('.').next().unwrap_or(name), length)?;
             self.object_mut(k)?
                 .insert("prototype".into(), Property::fixed(V::Object(proto)));
             self.object_mut(proto)?
@@ -678,7 +771,7 @@ impl Runtime {
                     );
                 }
             }
-            if !name.starts_with("Intl.") {
+            if !name.contains('.') {
                 self.install_global(name, k)?;
             }
         }
@@ -851,11 +944,11 @@ impl Runtime {
             },
         );
         self.install_math()?;
-        let intl = self.intrinsic("Intl")?;
         for &(id, _, _) in CONSTRUCTORS {
-            if let Some(name) = id.strip_prefix("Intl.") {
+            if let Some((namespace, name)) = id.split_once('.') {
                 let constructor = self.intrinsic(id)?;
-                self.object_mut(intl)?
+                let owner = self.intrinsic(namespace)?;
+                self.object_mut(owner)?
                     .insert(name.into(), Property::hidden(V::Object(constructor)));
             }
         }
@@ -863,6 +956,12 @@ impl Runtime {
             "JSON",
             "Atomics",
             "Intl",
+            "Temporal",
+            "Temporal.Duration.prototype",
+            "Temporal.PlainTime.prototype",
+            "Temporal.PlainDateTime.prototype",
+            "Temporal.ZonedDateTime.prototype",
+            "Temporal.Instant.prototype",
             "DisposableStack.prototype",
             "Reflect",
             "Map.prototype",
@@ -925,7 +1024,14 @@ impl Runtime {
         for &(id, length) in METHODS {
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
-            let getter = matches!(name, "size" | "description" | "disposed")
+            let getter = (base.starts_with("Temporal.")
+                && base.ends_with(".prototype")
+                && base != "Temporal.Instant.prototype"
+                && name != "toInstant")
+                || matches!(
+                    name,
+                    "size" | "description" | "disposed" | "epochMilliseconds" | "epochNanoseconds"
+                )
                 || id == "Intl.Collator.prototype.compare"
                 || id == "Intl.DateTimeFormat.prototype.format"
                 || id == "Intl.NumberFormat.prototype.format"
@@ -1086,6 +1192,9 @@ impl Runtime {
                 || !CONSTRUCTORS.iter().any(|(name, _, _)| *name == id))
         {
             return Err(Fault::Native(NativeError::Type, "Not a constructor"));
+        }
+        if id.starts_with("Temporal.") || id == "Date.prototype.toTemporalInstant" {
+            return self.temporal_builtin(id, this, args, new_target);
         }
         if id.ends_with("Error") || id.starts_with("Error.") {
             return self.error_builtin(id, this, args, new_target);
