@@ -120,7 +120,14 @@ impl Runtime {
                             Some(Cell::Object(_) | Cell::Function { .. } | Cell::Native(..)) => {
                                 self.delete_property(k, &name)?
                             }
-                            Some(Cell::Environment(_)) => false,
+                            Some(Cell::Environment(env)) => {
+                                if env.slots.get(&name).is_some_and(|s| s.deletable) {
+                                    env.slots.remove(&name);
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
                             _ => return Err(Fault::Internal),
                         },
                         _ => true,

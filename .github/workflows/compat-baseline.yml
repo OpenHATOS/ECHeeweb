@@ -101,6 +101,16 @@ jobs:
           test -s "$BOACAM_PROTOTYPE_REPORT"
           test -s "$BOACAM_SOURCE_TEXT_REPORT"
 
+      - name: Check direct and indirect eval
+        env:
+          ECHEEWEB_TEST262: ${{ runner.temp }}/test262
+          BOACAM_EVAL_REPORT: ${{ runner.temp }}/results/eval-code.tsv
+          BOACAM_EVAL_FN_REPORT: ${{ runner.temp }}/results/eval.tsv
+        run: |
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_eval -- --ignored --nocapture
+          test -s "$BOACAM_EVAL_REPORT"
+          test -s "$BOACAM_EVAL_FN_REPORT"
+
       - name: Check global and Number parsing functions
         env:
           ECHEEWEB_TEST262: ${{ runner.temp }}/test262
@@ -159,6 +169,8 @@ jobs:
             ${{ runner.temp }}/results/builtins.tsv
             ${{ runner.temp }}/results/prototypes.tsv
             ${{ runner.temp }}/results/function-source.tsv
+            ${{ runner.temp }}/results/eval-code.tsv
+            ${{ runner.temp }}/results/eval.tsv
             ${{ runner.temp }}/results/numeric.tsv
             ${{ runner.temp }}/results/keyed.tsv
             ${{ runner.temp }}/results/generator.tsv

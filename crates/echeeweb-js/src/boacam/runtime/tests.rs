@@ -3319,3 +3319,54 @@ fn function_source_spans_and_initial_names() {
         }
     }
 }
+
+#[test]
+fn eval_realm_strictness_and_bindings() {
+    for stress in [false, true] {
+        for script in [
+            "let x=1;function f(){let x=2;return [eval('x'),(eval)('x'),(0,eval)('x'),eval?.('x')].join()}f()==='2,2,1,1'",
+            "function f(){return (()=>eval('new.target'))()}new f()===f&&f()===undefined",
+            "let o={m(){return (()=>eval('super.x'))()}};Object.setPrototypeOf(o,{x:5});o.m()===5",
+            "let o={m(){function f(){return eval('super.x')}return f()}};try{o.m()}catch(e){e instanceof SyntaxError}",
+            "class A{constructor(x){this.x=x}}class B extends A{constructor(){eval('super(7)')}}new B().x===7",
+            "function f(){let x=0;try{eval('new.target;x=1;if(true)return')}catch(e){return e instanceof SyntaxError&&x===0}}f()",
+            "function f(){try{eval('new.target;}function g(){')}catch(e){return e instanceof SyntaxError}}f()",
+            "function f(){return eval('new.target;function g(){return 4}g()')}f()===4",
+            "let a={};eval(a)===a&&eval()===undefined",
+            "function f(x){return eval('arguments[0]+x')}f(7)===14",
+            "function f(){'use strict';return eval('var x;')===undefined&&typeof x==='undefined'}f()",
+            "function f(){eval('var a=5;');return a===5&&delete a&&typeof a==='undefined'}f()",
+            "function f(){let x=2;try{eval('var y=1;var x')}catch(e){return e instanceof SyntaxError&&typeof y==='undefined'}}f()",
+            "let f=eval('let y=4;()=>y');f()===4&&typeof y==='undefined'",
+            "let x=3;function f(){let x=2;let z={eval};return z.eval('x')}f()===3",
+            "let x=3;function f(){let x=2;return eval.call(null,'x')}f()===3",
+            "eval('var y=4');Object.getOwnPropertyDescriptor(this,'y').configurable&&delete y",
+            "let x=0;try{eval('x=1;return 3')}catch(e){x===0&&e instanceof SyntaxError}",
+            "let x=0;try{eval('x=1;super.x')}catch(e){x===0&&e instanceof SyntaxError}",
+        ] {
+            let mut realm = runtime(stress).into_realm();
+            assert_eq!(
+                realm
+                    .evaluate_script(script)
+                    .unwrap_or_else(|e| panic!("{script}: {e:?}")),
+                Boolean(true),
+                "{script}"
+            );
+        }
+    }
+}
+
+#[test]
+fn eval_errors_do_not_match_strings_or_outer_parse_errors() {
+    let runtime = runtime(true);
+    let monitor = runtime.monitor();
+    let mut realm = runtime.into_realm();
+    for (input, expected) in [
+        ("eval('let = ;')", Some("SyntaxError")),
+        ("throw 'SyntaxError: Invalid eval source'", None),
+        ("let = ;", None),
+    ] {
+        assert!(realm.evaluate_script(input).is_err());
+        assert_eq!(monitor.stats().uncaught_native, expected);
+    }
+}

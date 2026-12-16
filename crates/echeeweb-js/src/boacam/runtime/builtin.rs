@@ -705,6 +705,7 @@ impl Runtime {
                 .insert(name.into(), Property::hidden(V::Object(k)));
         }
         for name in [
+            "eval",
             "isFinite",
             "isNaN",
             "encodeURI",
@@ -1212,6 +1213,7 @@ impl Runtime {
         }
         let first = arg(args, 0);
         match id {
+            "eval" => self.evaluate_text(first, None),
             "Function" => self.dynamic_function(args, new_target, false),
             "get __proto__" => {
                 let k = self.box_value(this)?;

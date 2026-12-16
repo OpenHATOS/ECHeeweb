@@ -460,11 +460,11 @@ impl Bytecode {
         if references.next().is_some() || declarations.next().is_some() {
             return Err(InvalidMetadata);
         }
-        // An arrow can read arguments from an enclosing function. Propagate
+        // Direct eval and arrows can read the enclosing arguments. Propagate
         // that possibility once so calls need no scan of the source.
         let mut arguments_used = vec![false; metadata.scopes.len()];
         for reference in &metadata.references {
-            if reference.name == "arguments" {
+            if matches!(reference.name.as_str(), "arguments" | "eval") {
                 arguments_used[reference.scope] = true
             }
         }

@@ -646,6 +646,14 @@ The other 21 scripts require asynchronous functions.
 For JavaScript functions, the method preserves source comments, spacing, line endings and Unicode escapes.
 For callable proxies and bound functions, it returns native function syntax without a property lookup.
 
+The `eval.tsv` report covers all 10 scripts for the global `eval` function in 40 checks.
+The `eval-code.tsv` report covers 294 of 347 scripts in 800 checks.
+The other scripts need asynchronous execution, modules or a second realm.
+A direct call can read local variables. An indirect call uses the global scope.
+Strict code keeps its declarations in a separate scope.
+For a runtime syntax error, the outer script must compile first.
+A thrown string does not satisfy the check.
+
 The `numeric.tsv` report covers 112 scripts in 448 checks.
 Boacam uses the same functions for the global `parseInt` and `parseFloat` names and their `Number` properties.
 One script checks that `BigInt` has no `parseInt` property.
@@ -685,6 +693,8 @@ ECHEEWEB_TEST262=/path/to/test262 BOACAM_PROTOTYPE_REPORT="$PWD/prototypes.tsv" 
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_prototypes -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_SOURCE_TEXT_REPORT="$PWD/function-source.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_function_source -- --ignored --nocapture
+ECHEEWEB_TEST262=/path/to/test262 BOACAM_EVAL_REPORT="$PWD/eval-code.tsv" BOACAM_EVAL_FN_REPORT="$PWD/eval.tsv" \
+  cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_eval -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_URI_REPORT="$PWD/uri.tsv" \
   cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask boacam_uri -- --ignored --nocapture
 ECHEEWEB_TEST262=/path/to/test262 BOACAM_NUMERIC_REPORT="$PWD/numeric.tsv" \
@@ -720,8 +730,8 @@ It also covers `getOrInsert` and `getOrInsertComputed` on `Map` and `WeakMap`.
 
 The `generator.tsv` report covers 82 of 84 scripts for `GeneratorFunction` and `GeneratorPrototype` in 328 checks.
 Two scripts need a second realm.
-The `genfn.tsv` report covers 548 of 564 generator declaration and expression scripts.
-It contains 1,798 runtime checks and 155 syntax checks. The other 16 scripts need `eval` or a second realm.
+The `genfn.tsv` report covers 563 of 564 generator declaration and expression scripts.
+It contains 1,830 runtime checks and 155 syntax checks. One script needs a second realm.
 The `yield.tsv` report covers all 63 scripts in `language/expressions/yield` with 234 runtime checks and six syntax checks.
 
 The class report covers 310 of 318 scripts in 11 directories under `test/language/statements/class`.
@@ -1092,6 +1102,7 @@ The table lists the scope of the checks. A pass does not prove support for the c
 | `Object.prototype.__proto__`, `Function.prototype` | `immutable_root_and_function_metadata`, `prototypes.tsv` | Prototype changes, restricted accessors and property order |
 | `Function.prototype.toString` | `function_source_spans_and_initial_names`, `function-source.tsv` | Original source, callable proxies and native functions |
 | `RegExp.escape`, `Math.sumPrecise` | `regexp_escape_preserves_utf16`, `exact_sum_rounds_after_cancellation`, `builtins.tsv` | Lone surrogates, syntax characters, cancellation, signed zero and iterator closure |
+| `eval` | `eval_realm_strictness_and_bindings`, `eval.tsv`, `eval-code.tsv` | Direct calls, indirect calls, strict mode and declaration conflicts |
 | Numeric parsers and URI functions | `numeric_prefix_parsers`, `uri_utf8_and_reserved_characters`, `numeric.tsv`, `uri.tsv` | Prefixes, radix conversion, UTF-8 and reserved characters |
 | `Function.prototype.bind` | `bound_calls_and_construction` | Receiver, arguments, name, length, construction and `new.target` |
 | Global object | `global_property_descriptors` | Property attributes, accessors, declarations and lexical scope |

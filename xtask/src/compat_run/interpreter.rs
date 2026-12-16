@@ -2862,33 +2862,16 @@ fn boacam_genfn() -> Result<(), String> {
             "test/language/statements/generators",
         ],
     )?;
-    // These require eval or a second realm.
-    let omitted = [
-        "expressions/generators/eval-body-proto-realm.js",
-        "expressions/generators/eval-var-scope-syntax-err.js",
-        "expressions/generators/named-no-strict-reassign-fn-name-in-body-in-eval.js",
-        "expressions/generators/named-strict-error-reassign-fn-name-in-body-in-eval.js",
-        "expressions/generators/scope-body-lex-distinct.js",
-        "expressions/generators/scope-param-elem-var-close.js",
-        "expressions/generators/scope-param-elem-var-open.js",
-        "expressions/generators/scope-param-rest-elem-var-close.js",
-        "expressions/generators/scope-param-rest-elem-var-open.js",
-        "statements/generators/cptn-decl.js",
-        "statements/generators/eval-var-scope-syntax-err.js",
-        "statements/generators/scope-body-lex-distinct.js",
-        "statements/generators/scope-param-elem-var-close.js",
-        "statements/generators/scope-param-elem-var-open.js",
-        "statements/generators/scope-param-rest-elem-var-close.js",
-        "statements/generators/scope-param-rest-elem-var-open.js",
-    ];
+    // One script constructs a generator in a second realm.
+    let omitted = ["expressions/generators/eval-body-proto-realm.js"];
     let cases: Vec<_> = names
         .split_terminator('\0')
         .filter(|p| p.ends_with(".js"))
         .map(|p| p.strip_prefix("test/language/").unwrap())
         .filter(|p| !omitted.contains(p))
         .collect();
-    assert_eq!(cases.len(), 548);
-    run_suite("language", &cases, "BOACAM_GENFN_REPORT", 1953)
+    assert_eq!(cases.len(), 563);
+    run_suite("language", &cases, "BOACAM_GENFN_REPORT", 1985)
 }
 
 #[test]
@@ -2943,6 +2926,62 @@ fn boacam_yield() -> Result<(), String> {
         .collect();
     assert_eq!(cases.len(), 63);
     run_suite("language", &cases, "BOACAM_YIELD_REPORT", 240)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_eval_builtin() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/built-ins/eval",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .collect();
+    assert_eq!(cases.len(), 10);
+    run_suite("built-ins", &cases, "BOACAM_EVAL_FN_REPORT", 40)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_eval_code() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            "HEAD",
+            "test/language/eval-code",
+        ],
+    )?;
+    let mut cases = Vec::new();
+    for path in names.split_terminator('\0').filter(|p| p.ends_with(".js")) {
+        let source =
+            String::from_utf8(super::tracked_input(&repo, path.as_ref())?).map_err(super::err)?;
+        let meta = metadata(&source)?;
+        if path.ends_with("/indirect/realm.js")
+            || meta
+                .flags
+                .iter()
+                .any(|flag| matches!(flag.as_str(), "async" | "module"))
+        {
+            continue;
+        }
+        cases.push(path.strip_prefix("test/language/").unwrap());
+    }
+    assert_eq!(cases.len(), 294);
+    run_suite("language", &cases, "BOACAM_EVAL_REPORT", 800)
 }
 
 #[test]
@@ -3440,12 +3479,19 @@ fn run_suite(
         let mut parse_cases = 0;
         let source = read(&format!("test/{directory}/{path}"))?;
         let meta = metadata(&source)?;
-        assert!(
-            meta.negative
+        let negative_runtime = report_var == "BOACAM_EVAL_REPORT"
+            && meta
+                .negative
                 .as_ref()
-                .is_none_or(|(stage, error)| stage == "parse"
-                    && error == "SyntaxError"
-                    && meta.includes.is_empty())
+                .is_some_and(|(stage, error)| stage == "runtime" && error == "SyntaxError");
+        assert!(
+            (negative_runtime
+                || meta
+                    .negative
+                    .as_ref()
+                    .is_none_or(|(stage, error)| stage == "parse"
+                        && error == "SyntaxError"
+                        && meta.includes.is_empty()))
                 && meta.includes.iter().all(|f| matches!(
                     f.as_str(),
                     "compareArray.js"
@@ -3497,7 +3543,7 @@ fn run_suite(
                 continue;
             }
             let input = test_source(&source, strict, false);
-            if meta.negative.is_some() {
+            if meta.negative.is_some() && !negative_runtime {
                 // Compile only. A harness or runtime exception cannot satisfy
                 // a negative test for a syntax error in the input itself.
                 let source =
@@ -3677,7 +3723,19 @@ fn run_suite(
                 let mut status = "pass";
                 for (phase, script) in scripts.iter().copied().chain([("runtime", input.as_str())])
                 {
-                    if let Err(e) = realm.evaluate_script(script) {
+                    let outcome = realm.evaluate_script(script);
+                    if phase == "runtime" && negative_runtime {
+                        if outcome.is_err()
+                            && monitor.stats().uncaught_native == Some("SyntaxError")
+                        {
+                            continue;
+                        }
+                        eprintln!("{path} expected runtime SyntaxError, got {outcome:?}");
+                        failures += 1;
+                        status = phase;
+                        break;
+                    }
+                    if let Err(e) = outcome {
                         eprintln!("{path} {phase} strict={strict} stress={stress_gc}: {e:?}");
                         failures += 1;
                         status = phase;

@@ -42,6 +42,7 @@ pub(super) struct Frame {
     pub id: u32,
     pub env: Key,
     pub var_env: Key,
+    pub eval_code: bool,
     pub inferred_name: Option<Rc<str>>,
     pub parameter_env: Option<Key>,
     pub receiver: V,
@@ -96,6 +97,7 @@ impl Frame {
             id,
             env,
             var_env,
+            eval_code: false,
             inferred_name: None,
             parameter_env: None,
             receiver,
@@ -410,6 +412,7 @@ impl Runtime {
     }
     pub(super) fn extend(&mut self, parent: Key) -> Js<Key> {
         self.alloc(Cell::Environment(Environment {
+            eval_context: None,
             with_object: None,
             outer: Some(parent),
             slots: HashMap::new(),
@@ -429,6 +432,7 @@ impl Runtime {
         self.env_mut(key)?.slots.insert(
             name,
             Slot {
+                deletable: false,
                 value,
                 mutable,
                 lexical,

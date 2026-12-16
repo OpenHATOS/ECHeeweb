@@ -101,6 +101,28 @@ impl Runtime {
             && self.environment(f.env)?.slots.contains_key("arguments");
         let env = self.environment(f.env)?;
         for (name, (lexical, _)) in &names {
+            if f.eval_code && !lexical {
+                // Sloppy eval cannot introduce a var across a lexical
+                // declaration. Check before publishing any new slots.
+                let mut scope = f.env;
+                while scope != self.global {
+                    let record = self.environment(scope)?;
+                    if record
+                        .slots
+                        .get(name)
+                        .is_some_and(|slot| slot.lexical || scope != f.var_env)
+                    {
+                        return Err(Fault::Native(
+                            NativeError::Syntax,
+                            "Conflicting eval declaration",
+                        ));
+                    }
+                    if scope == f.var_env {
+                        break;
+                    }
+                    scope = record.outer.ok_or(Fault::Internal)?;
+                }
+            }
             if shadows_arguments && name.as_ref() == "arguments" {
                 continue;
             }
@@ -165,6 +187,7 @@ impl Runtime {
                     target,
                     name,
                     Slot {
+                        deletable: f.eval_code && !lexical,
                         value: initial,
                         mutable,
                         lexical,
@@ -189,7 +212,7 @@ impl Runtime {
                 self.object_mut(env)?.insert(
                     name,
                     Property {
-                        configurable: false,
+                        configurable: slot.deletable,
                         ..Property::data(slot.value)
                     },
                 );
@@ -199,10 +222,16 @@ impl Runtime {
         }
         for (name, value) in closures {
             if target == self.global {
+                let configurable = f.eval_code
+                    && self
+                        .object(target)?
+                        .fields()
+                        .get(&name)
+                        .is_none_or(|p| p.configurable);
                 self.object_mut(target)?.insert(
                     name,
                     Property {
-                        configurable: false,
+                        configurable,
                         ..Property::data(value)
                     },
                 );
@@ -493,6 +522,14 @@ impl Runtime {
         };
         let callee = f.stack[1].clone();
         let args = &f.stack[2..];
+        if !construct
+            && !optional
+            && callee == V::Object(self.intrinsic("eval")?)
+            && f.eval_identifier()?
+        {
+            let result = self.evaluate_text(builtin::arg(args, 0), Some(f))?;
+            return f.result(result);
+        }
         if let V::Object(key) = callee
             && matches!(self.heap.get(key), Some(Cell::Function { .. }))
             && !matches!(&self.object(key)?.kind,ObjectKind::Class(c) if c.default)
@@ -692,6 +729,9 @@ impl Runtime {
                 Action::Function {
                     asynchronous: false,
                     ..
+                }
+                | Action::Function {
+                    generator: true, ..
                 },
                 arity,
             )) => (false, arity),
@@ -710,6 +750,17 @@ impl Runtime {
         }
         let env = self.extend(parent)?;
         self.temporary.push(env);
+        if ordinary {
+            self.env_mut(env)?.eval_context = Some(if class.as_ref().is_some_and(|c| c.derived) {
+                eval::Context::Derived
+            } else if class.is_some()
+                || matches!(self.heap.get(key), Some(Cell::Function {source_id,..}) if *source_id != id)
+            {
+                eval::Context::Method
+            } else {
+                eval::Context::Function
+            });
+        }
         let this = if class.as_ref().is_some_and(|c| c.derived) {
             self.define(
                 env,
@@ -754,6 +805,28 @@ impl Runtime {
         };
         let mut simple = true;
         let mut defaults = false;
+        for i in 0..count {
+            let param = child(&unit, params, i)?;
+            let pattern = child(&unit, param, 0)?;
+            defaults |= matches!(action(&unit, param), Some((Action::Parameter, 2)))
+                || matches!(
+                    action(&unit, pattern),
+                    Some((Action::ArrayPattern | Action::ObjectPattern, _))
+                );
+            if defaults {
+                break;
+            }
+        }
+        // Sloppy eval in a default initializer declares variables outside
+        // the parameter record. It cannot redeclare a parameter there.
+        let var_env = env;
+        let env = if defaults && !strict {
+            let inner = self.extend(env)?;
+            self.temporary.push(inner);
+            inner
+        } else {
+            env
+        };
         // Reserve all names before any initializer runs. Later parameters
         // remain in the temporal dead zone while earlier ones initialize.
         for i in 0..count {
@@ -763,11 +836,6 @@ impl Runtime {
             let plain = matches!(action(&unit, param), Some((Action::Parameter, 1)))
                 && matches!(action(&unit, pattern), Some((Action::Bind(_), _)));
             simple &= plain;
-            defaults |= matches!(action(&unit, param), Some((Action::Parameter, 2)))
-                || matches!(
-                    action(&unit, pattern),
-                    Some((Action::ArrayPattern | Action::ObjectPattern, _))
-                );
             if plain {
                 self.define(env, binding(&unit, pattern)?, V::Uninitialized, true, false)?;
             } else {
@@ -799,7 +867,7 @@ impl Runtime {
             let object = self.arguments_object(key, args, restricted, mapped)?;
             self.define(env, "arguments".into(), V::Object(object), !strict, false)?;
         }
-        let mut frame = Frame::new(unit.clone(), body, env, env, this);
+        let mut frame = Frame::new(unit.clone(), body, env, var_env, this);
         if let Some(new) = new_target {
             frame.new_target = V::Object(new)
         } else if let ObjectKind::Arrow(target) = &self.object(key)?.kind {
@@ -826,6 +894,20 @@ impl Runtime {
                 _ => return Err(Fault::Internal),
             };
             self.bind_parameter(&frame, target, value)?;
+        }
+        // Async generators also initialize parameters synchronously.
+        if matches!(
+            action(&unit, id),
+            Some((
+                Action::Function {
+                    asynchronous: true,
+                    generator: true,
+                    ..
+                },
+                _
+            ))
+        ) {
+            return Err(Fault::Unsupported("async generator body"));
         }
         if defaults {
             // A closure created by a default cannot see body declarations.

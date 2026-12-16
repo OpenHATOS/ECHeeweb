@@ -8,6 +8,7 @@ mod classes;
 mod collections;
 mod control;
 mod errors;
+mod eval;
 use errors::NativeError;
 mod date;
 mod disposable;
@@ -105,6 +106,9 @@ impl Cancellation {
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stats {
+    /// Name of an uncaught intrinsic error from the last script, if any.
+    /// A parse failure or a script that throws a string has no such name.
+    pub uncaught_native: Option<&'static str>,
     pub steps: usize,
     pub collections: usize,
     pub reclaimed: usize,
@@ -153,11 +157,13 @@ type Native = Box<dyn FnMut(&mut Callback<'_>) -> Response>;
 
 #[derive(Clone)]
 struct Slot {
+    deletable: bool,
     value: V,
     mutable: bool,
     lexical: bool,
 }
 struct Environment {
+    eval_context: Option<eval::Context>,
     with_object: Option<Key>,
     outer: Option<Key>,
     slots: HashMap<Rc<str>, Slot>,
@@ -256,6 +262,7 @@ impl Runtime {
         // Top-level let and const bindings are never properties of this.
         let lexical = heap
             .alloc(Cell::Environment(Environment {
+                eval_context: None,
                 with_object: None,
                 outer: Some(global),
                 slots: HashMap::new(),
@@ -429,6 +436,7 @@ impl Runtime {
     }
     fn execute(&mut self, source: &str, retain: bool) -> Result<Completion, Exception> {
         self.started = Instant::now();
+        self.stats.uncaught_native = None;
         self.calls = 0;
         self.interrupt().map_err(Fault::exception)?;
         self.charge_text(source.encode_utf16().count())
@@ -440,7 +448,12 @@ impl Runtime {
             Error::Limit { resource, .. } => Fault::Limit(resource).exception(),
             _ => Exception::new(ExceptionKind::Engine, format!("{e:?}")),
         })?;
-        let value = self.interpret(Rc::new(unit)).map_err(Fault::exception)?;
+        let value = self.interpret(Rc::new(unit)).map_err(|fault| {
+            if let Fault::Native(kind, _) = &fault {
+                self.stats.uncaught_native = Some(kind.name());
+            }
+            fault.exception()
+        })?;
         self.interrupt().map_err(Fault::exception)?;
         let snapshot = value.snapshot();
         let root = if retain && matches!(snapshot, ScriptValue::Object | ScriptValue::String(_)) {
