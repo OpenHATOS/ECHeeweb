@@ -5,6 +5,9 @@ use buffer::{Element, Numeric};
 use builtin::arg;
 use object::Kind;
 mod atomics;
+mod shared;
+use shared::Bytes;
+pub(super) use shared::Waiter;
 mod codec;
 mod typed;
 
@@ -22,10 +25,10 @@ impl Callback<'_> {
         else {
             return false;
         };
-        if store.shared || store.immutable {
+        if store.bytes.shared() || store.immutable {
             return false;
         }
-        store.bytes = Vec::new();
+        store.bytes = Bytes::Private(Vec::new());
         store.detached = true;
         true
     }
@@ -33,9 +36,8 @@ impl Callback<'_> {
 
 #[derive(Debug)]
 pub(super) struct Storage {
-    bytes: Vec<u8>,
+    bytes: Bytes,
     maximum: Option<usize>,
-    shared: bool,
     detached: bool,
     immutable: bool,
 }
@@ -143,7 +145,7 @@ impl Runtime {
         let store = self.storage(v.buffer)?;
         // A fixed view of growable shared storage cannot lose indices.
         // Resizable non-shared storage can shrink even a fixed view.
-        Ok(store.maximum.is_none() || (store.shared && v.bytes.is_some()))
+        Ok(store.maximum.is_none() || (store.bytes.shared() && v.bytes.is_some()))
     }
     fn reserve_bytes(&mut self, n: usize) -> Js<()> {
         if n > self
@@ -177,9 +179,8 @@ impl Runtime {
         self.alloc(Cell::Object(JsObject::new(
             Some(proto),
             Kind::Storage(Storage {
-                bytes,
+                bytes: Bytes::new(bytes, shared),
                 maximum,
-                shared,
                 detached: false,
                 immutable: false,
             }),
@@ -260,7 +261,7 @@ impl Runtime {
         let e = v.element.ok_or_else(incompatible)?;
         Ok(Some(
             e.read(
-                &self.storage(v.buffer)?.bytes,
+                &self.storage(v.buffer)?.bytes.read(),
                 v.start + i * e.width(),
                 true,
             )
@@ -272,7 +273,7 @@ impl Runtime {
         match &self.object(k)?.kind {
             Kind::Storage(s)
                 if class
-                    == if s.shared {
+                    == if s.bytes.shared() {
                         "SharedArrayBuffer"
                     } else {
                         "ArrayBuffer"
@@ -334,7 +335,7 @@ impl Runtime {
         if i >= v.span(s).unwrap_or(0) / e.width() {
             return Ok(false);
         }
-        e.write(&mut s.bytes, v.start + i * e.width(), true, n)
+        e.write(&mut s.bytes.write(), v.start + i * e.width(), true, n)
             .ok_or(Fault::Internal)?;
         Ok(true)
     }
@@ -483,11 +484,13 @@ impl Runtime {
         }
         let address = view.start + offset;
         if let Some(value) = input {
-            e.write(&mut s.bytes, address, little, value)
+            e.write(&mut s.bytes.write(), address, little, value)
                 .ok_or_else(range)?;
             Ok(V::Undefined)
         } else {
-            Ok(e.read(&s.bytes, address, little).ok_or_else(range)?.into())
+            Ok(e.read(&s.bytes.read(), address, little)
+                .ok_or_else(range)?
+                .into())
         }
     }
     pub(super) fn buffer_builtin(
@@ -590,7 +593,7 @@ impl Runtime {
                     for i in start..end.min(current) {
                         self.tick()?;
                         e.write(
-                            &mut self.storage_mut(view.buffer)?.bytes,
+                            &mut self.storage_mut(view.buffer)?.bytes.write(),
                             view.start + i * e.width(),
                             true,
                             value,
@@ -619,13 +622,13 @@ impl Runtime {
             };
         }
         let store = self.storage(key)?;
-        if store.shared != (class == "SharedArrayBuffer")
+        if store.bytes.shared() != (class == "SharedArrayBuffer")
             || (store.detached && method != "resize" && !method.starts_with("transfer"))
         {
             return Err(incompatible());
         }
         let old = store.bytes.len();
-        let shared = store.shared;
+        let shared = store.bytes.shared();
         match method {
             "grow" | "resize" => {
                 let maximum = store.maximum.ok_or_else(incompatible)?;
@@ -639,7 +642,11 @@ impl Runtime {
                     return Err(range());
                 }
                 self.reserve_bytes(n.saturating_sub(old))?;
-                let bytes = &mut self.storage_mut(key)?.bytes;
+                let mut bytes = self.storage_mut(key)?.bytes.write();
+                // A different agent can grow the block after the initial length check.
+                if shared && n < bytes.len() {
+                    return Err(range());
+                }
                 bytes
                     .try_reserve(n.saturating_sub(old))
                     .map_err(|_| Fault::Limit("buffer growth"))?;
@@ -664,9 +671,9 @@ impl Runtime {
                         return Err(range());
                     }
                     let out = self.allocate_buffer(len, None, false)?;
-                    let copy = self.storage(key)?.bytes[start.min(end)..end].to_vec();
+                    let copy = self.storage(key)?.bytes.read()[start.min(end)..end].to_vec();
                     let dest = self.storage_mut(out)?;
-                    dest.bytes.copy_from_slice(&copy);
+                    dest.bytes.write().copy_from_slice(&copy);
                     dest.immutable = true;
                     return Ok(V::Object(out));
                 }
@@ -693,9 +700,10 @@ impl Runtime {
                 // bytes initialized by the constructor in a larger result.
                 let dest = self.storage(out)?;
                 if out == key
+                    || dest.bytes.same_block(&self.storage(key)?.bytes)
                     || dest.immutable
                     || dest.detached
-                    || dest.shared != shared
+                    || dest.bytes.shared() != shared
                     || dest.bytes.len() < len
                 {
                     return Err(incompatible());
@@ -706,8 +714,8 @@ impl Runtime {
                 }
                 let count = len.min(source.bytes.len().saturating_sub(start));
                 if count != 0 {
-                    let copy = source.bytes[start..start + count].to_vec();
-                    self.storage_mut(out)?.bytes[..count].copy_from_slice(&copy);
+                    let copy = source.bytes.read()[start..start + count].to_vec();
+                    self.storage_mut(out)?.bytes.write()[..count].copy_from_slice(&copy);
                 }
                 Ok(V::Object(out))
             }
@@ -729,11 +737,11 @@ impl Runtime {
                 let out = self.allocate_buffer(n, max, false)?;
                 let source = self.storage_mut(key)?;
                 source.detached = true;
-                let bytes = std::mem::take(&mut source.bytes);
+                let bytes = std::mem::take(&mut *source.bytes.write());
                 let len = bytes.len().min(n);
                 let dest = self.storage_mut(out)?;
                 dest.immutable = method == "transferToImmutable";
-                dest.bytes[..len].copy_from_slice(&bytes[..len]);
+                dest.bytes.write()[..len].copy_from_slice(&bytes[..len]);
                 Ok(V::Object(out))
             }
             _ => Err(Fault::Internal),
@@ -754,4 +762,40 @@ pub(super) fn is_getter(name: &str) -> bool {
             | "buffer"
             | "length"
     )
+}
+
+#[cfg(any(test, feature = "test262-agents"))]
+#[derive(Clone)]
+pub(super) struct Broadcast {
+    block: Arc<std::sync::Mutex<shared::Block>>,
+    maximum: Option<usize>,
+}
+
+#[cfg(any(test, feature = "test262-agents"))]
+impl Runtime {
+    pub(super) fn export_shared(&self, k: Key) -> Js<Broadcast> {
+        let storage = self.storage(k)?;
+        let Bytes::Shared(block) = &storage.bytes else {
+            return Err(incompatible());
+        };
+        Ok(Broadcast {
+            block: block.clone(),
+            maximum: storage.maximum,
+        })
+    }
+    pub(super) fn import_shared(&mut self, message: Broadcast) -> Js<V> {
+        let bytes = Bytes::Shared(message.block);
+        self.reserve_bytes(bytes.len())?;
+        let proto = self.intrinsic("SharedArrayBuffer.prototype")?;
+        self.alloc(Cell::Object(JsObject::new(
+            Some(proto),
+            Kind::Storage(Storage {
+                bytes,
+                maximum: message.maximum,
+                detached: false,
+                immutable: false,
+            }),
+        )))
+        .map(V::Object)
+    }
 }

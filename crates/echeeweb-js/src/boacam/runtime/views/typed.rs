@@ -123,16 +123,21 @@ impl Runtime {
             let available = len.min(current.saturating_sub(start));
             if available > 0 && dest.element == Some(e) {
                 let size = available * e.width();
-                if dest.buffer == v.buffer {
+                if dest.buffer == v.buffer
+                    || self
+                        .storage(dest.buffer)?
+                        .bytes
+                        .same_block(&self.storage(v.buffer)?.bytes)
+                {
                     // Slice copies forward, so writes into a later part of
                     // the same buffer become visible to subsequent reads.
-                    let bytes = &mut self.storage_mut(v.buffer)?.bytes;
+                    let mut bytes = self.storage_mut(v.buffer)?.bytes.write();
                     for i in 0..size {
                         bytes[dest.start + i] = bytes[offset + i];
                     }
                 } else {
-                    let copy = self.storage(v.buffer)?.bytes[offset..offset + size].to_vec();
-                    self.storage_mut(dest.buffer)?.bytes[dest.start..dest.start + size]
+                    let copy = self.storage(v.buffer)?.bytes.read()[offset..offset + size].to_vec();
+                    self.storage_mut(dest.buffer)?.bytes.write()[dest.start..dest.start + size]
                         .copy_from_slice(&copy);
                 }
             } else {
@@ -176,10 +181,11 @@ impl Runtime {
                 if dest.buffer == source.buffer {
                     self.storage_mut(dest.buffer)?
                         .bytes
+                        .write()
                         .copy_within(range, target);
                 } else {
-                    let copy = self.storage(source.buffer)?.bytes[range].to_vec();
-                    self.storage_mut(dest.buffer)?.bytes[target..target + size]
+                    let copy = self.storage(source.buffer)?.bytes.read()[range].to_vec();
+                    self.storage_mut(dest.buffer)?.bytes.write()[target..target + size]
                         .copy_from_slice(&copy);
                 }
             } else {
@@ -259,7 +265,7 @@ impl Runtime {
             "reverse" => {
                 for i in 0..count / 2 {
                     self.tick()?;
-                    let bytes = &mut self.storage_mut(v.buffer)?.bytes;
+                    let mut bytes = self.storage_mut(v.buffer)?.bytes.write();
                     for j in 0..w {
                         bytes.swap(v.start + i * w + j, v.start + (count - 1 - i) * w + j);
                     }
@@ -280,7 +286,8 @@ impl Runtime {
                         .saturating_sub(start)
                         .min(now.min(count).saturating_sub(target));
                     if n > 0 {
-                        store.bytes[v.start..].copy_within(start * w..(start + n) * w, target * w);
+                        store.bytes.write()[v.start..]
+                            .copy_within(start * w..(start + n) * w, target * w);
                     }
                 }
             }

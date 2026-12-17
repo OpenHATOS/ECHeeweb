@@ -13,16 +13,20 @@ pub(super) enum Kind {
         asynchronous: bool,
     },
     AsyncFunction,
+    AsyncFromSync(V, V),
+    Promise(Box<promise::State>),
+    PromiseFunction(Rc<promise::Function>),
     SloppyFunction,
     Generator(generator::State),
-    AsyncGenerator(generator::State),
+    AsyncGenerator(Box<promise::AsyncGenerator>),
     AutoAccessor {
         token: Key,
         set: bool,
     },
-    Arrow(V),
+    Arrow(V, bool),
     Error(Rc<[u16]>),
     DisposableStack(Option<disposable::Resources>),
+    AsyncDisposableStack(Option<disposable::Resources>),
     Date(f64),
     Instant(temporal_rs::Instant),
     Duration(Rc<temporal_rs::Duration>),
@@ -333,7 +337,7 @@ impl Runtime {
         Ok(V::Object(k))
     }
     pub(super) fn callable(&self, value: &V) -> bool {
-        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::Builtin(..)|Kind::AutoAccessor{..}|Kind::Compare(_)|Kind::FormatDate(_)|Kind::FormatNumber(_)|Kind::Bound{..}|Kind::WrappedFunction(_)|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
+        matches!(value,V::Object(k) if matches!(self.heap.get(*k),Some(Cell::Native(..)|Cell::Function{..}|Cell::Object(Object{kind:Kind::PromiseFunction(_)|Kind::Builtin(..)|Kind::AutoAccessor{..}|Kind::Compare(_)|Kind::FormatDate(_)|Kind::FormatNumber(_)|Kind::Bound{..}|Kind::WrappedFunction(_)|Kind::Revoker(_)|Kind::Proxy{callable:true,..},..}))))
     }
     fn property_owner(&mut self, k: Key, name: &str) -> Js<Option<Key>> {
         let mut cursor = Some(k);

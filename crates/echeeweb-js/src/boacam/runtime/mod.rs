@@ -1,6 +1,10 @@
 //! Opt-in classic-script interpreter. The browser host still selects Boa.
 //! The only execution entry point accepts an immutable, verified unit.
+#[cfg(any(test, feature = "test262-agents"))]
+mod agents;
 mod arrays;
+#[cfg(test)]
+mod async_tests;
 mod bigint;
 mod buffer;
 mod builtin;
@@ -15,6 +19,7 @@ mod disposable;
 mod math;
 mod object;
 mod patterns;
+mod promise;
 mod proxy;
 mod realms;
 mod reflect;
@@ -119,6 +124,13 @@ pub struct Stats {
     pub entries: usize,
     pub buffer_bytes: usize,
     pub peak_frames: usize,
+    /// Jobs run by the agent across all its realms.
+    pub jobs_run: usize,
+    pub pending_jobs: usize,
+    /// Rejections without a handler at the end of a checkpoint.
+    pub unhandled_rejections: usize,
+    /// Previously reported rejections that acquired a handler later.
+    pub handled_late: usize,
 }
 #[derive(Clone, Default)]
 pub struct Monitor(Rc<std::cell::Cell<Stats>>);
@@ -255,13 +267,37 @@ pub struct Runtime {
     active_operands: usize,
     joining: Vec<Key>,
     kept: std::collections::HashSet<Key>,
+    jobs: promise::Queue,
+    can_block: bool,
+    #[cfg(any(test, feature = "test262-agents"))]
+    agents: Option<Box<agents::Host>>,
     registries: Vec<Key>,
     private_extensibility: bool,
     preserve_zone_links: bool,
+    await_dictionary: bool,
     symbols: symbols::Symbols,
 }
 impl Runtime {
     pub fn new(limits: Limits) -> Result<Self, Exception> {
+        Self::configured(limits, false)
+    }
+
+    /// Configure an isolated Test262 worker thread. Browser agents use
+    /// Runtime::new and cannot block on a shared buffer.
+    #[cfg(any(test, feature = "test262-agents"))]
+    pub fn test262_worker(limits: Limits) -> Result<Self, Exception> {
+        let mut rt = Self::new(limits)?;
+        rt.can_block = true;
+        Ok(rt)
+    }
+
+    /// Opt in to the Test262 await-dictionary proposal for this agent.
+    /// This installs Promise.allKeyed and Promise.allSettledKeyed in each realm.
+    pub fn with_await_dictionary_proposal(limits: Limits) -> Result<Self, Exception> {
+        Self::configured(limits, true)
+    }
+
+    fn configured(limits: Limits, await_dictionary: bool) -> Result<Self, Exception> {
         let mut heap = Arena::new(limits.live_cells);
         let global = heap
             .alloc(Cell::Object(JsObject::new(None, ObjectKind::Ordinary)))
@@ -307,9 +343,14 @@ impl Runtime {
             active_operands: 0,
             joining: Vec::new(),
             kept: Default::default(),
+            jobs: promise::Queue::default(),
+            can_block: false,
+            #[cfg(any(test, feature = "test262-agents"))]
+            agents: None,
             registries: Vec::new(),
             private_extensibility: false,
             preserve_zone_links: false,
+            await_dictionary,
             symbols: Default::default(),
         };
         engine.initialize_realm().map_err(Fault::exception)?;
@@ -370,6 +411,7 @@ impl Runtime {
     }
     fn publish(&mut self) {
         self.stats.live_cells = self.heap.len();
+        self.stats.pending_jobs = self.jobs.len();
         self.monitor.0.set(self.stats);
     }
     fn alloc(&mut self, cell: Cell) -> Js<Key> {
@@ -419,6 +461,11 @@ impl Runtime {
         keys.extend(self.active_arguments.iter().flatten().copied());
         keys.extend(self.kept.iter().copied());
         keys.extend(self.templates.values().map(|(_, key)| *key));
+        self.jobs.trace(&mut |k| keys.push(k));
+        #[cfg(any(test, feature = "test262-agents"))]
+        if let Some(host) = &self.agents {
+            host.trace(&mut |k| keys.push(k));
+        }
         self.symbols.roots(&mut keys);
         for frame in &self.frames {
             frame.trace(&mut |key| keys.push(key))
@@ -508,7 +555,6 @@ impl Engine for Runtime {
         self.frames.clear();
         self.temporary.clear();
         self.active_operands = 0;
-        self.kept.clear();
         self.collect(&[]);
         self.symbols.prune(&self.heap);
         self.registries.retain(|k| self.heap.get(*k).is_some());
@@ -519,7 +565,16 @@ impl Engine for Runtime {
         // The host can pause at CheckpointStart. Charge only execution
         // time here, without resetting instruction or allocation budgets.
         self.started = Instant::now();
-        self.cleanup_registries().map_err(Fault::exception)
+        let mut first_error = None;
+        let result = self
+            .drain_jobs(&mut first_error)
+            .and_then(|()| self.cleanup_registries())
+            .and_then(|()| self.drain_jobs(&mut first_error));
+        #[cfg(any(test, feature = "test262-agents"))]
+        let result = result.and_then(|()| self.run_agent_tasks(&mut first_error));
+        self.publish();
+        result.map_err(Fault::exception)?;
+        first_error.map_or(Ok(()), Err)
     }
     fn budget_remaining(&self) -> usize {
         self.limits.instructions.saturating_sub(self.stats.steps)

@@ -124,7 +124,8 @@ impl Trace for Kind {
             | Kind::NumberFormat(_, Some(compare))
             | Kind::DateTimeFormat(_, Some(compare)) => visit(*compare),
             Kind::ShadowRealm { lexical, .. } => visit(*lexical),
-            Kind::DisposableStack(Some(resources)) => resources.trace(visit),
+            Kind::DisposableStack(Some(resources))
+            | Kind::AsyncDisposableStack(Some(resources)) => resources.trace(visit),
             Kind::Matches(Some(iter)) => visit(iter.matcher),
             Kind::Bound {
                 target,
@@ -138,9 +139,16 @@ impl Trace for Kind {
                     v.trace(visit)
                 }
             }
-            Kind::Generator(state) | Kind::AsyncGenerator(state) => state.trace(visit),
+            Kind::AsyncFromSync(iter, next) => {
+                iter.trace(visit);
+                next.trace(visit);
+            }
+            Kind::Generator(state) => state.trace(visit),
+            Kind::AsyncGenerator(state) => state.trace(visit),
+            Kind::Promise(p) => p.trace(visit),
+            Kind::PromiseFunction(f) => f.trace(visit),
             Kind::Class(c) => c.trace(visit),
-            Kind::Arrow(v) => v.trace(visit),
+            Kind::Arrow(v, _) => v.trace(visit),
             Kind::AutoAccessor { token, .. } => visit(*token),
             Kind::Helper(state) => state.trace(visit),
             Kind::WrappedIterator(iter, next) => {
@@ -489,7 +497,6 @@ impl Runtime {
                 self.temporary.push(key);
                 let outcome = self.invoke_admitted(callback, V::Undefined, &[held], None);
                 self.temporary.clear();
-                self.kept.clear();
                 if let Err(e) = outcome {
                     if e.fatal() {
                         result = Err(e)

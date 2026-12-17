@@ -13,6 +13,7 @@ REPORTS = {
     "built-ins": """realms shadow array regexp regexp-sets async-functions string typed immutable codec dataview
         keyed primitive object utility date instant duration plain-date plain-time now
         plain-datetime zoned-datetime partial-date generator iterator eval functions
+        promise promise-proposals async-iteration from-async async-disposal agents waits
         function-source prototypes uri numeric buffer builtins""".split(),
     "intl402": """realms-intl intl number locale-method time-intl now-intl temporal-intl
         partial-intl dtf-temporal datetime-intl""".split(),
@@ -68,6 +69,10 @@ def check_report(file, suite, expected):
             if len(markers) > 1 or markers == ["proposal="]:
                 raise ValueError(f"{file}:{line}: invalid proposal for {path}")
             profile = markers[0] if markers else "default"
+            if file.stem == "promise-proposals" and profile != "proposal=await-dictionary":
+                raise ValueError(f"{file}:{line}: missing await-dictionary proposal for {path}")
+            if file.stem in {"promise", "async-iteration", "from-async", "async-disposal", "agents", "waits"} and markers:
+                raise ValueError(f"{file}:{line}: unexpected proposal for {path}")
             if profiles.setdefault(path, profile) != profile:
                 raise ValueError(f"{file}:{line}: inconsistent profiles for {path}")
             seen[path].add(key)

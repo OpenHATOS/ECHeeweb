@@ -48,6 +48,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("Date", "Date.prototype", 7),
     ("ShadowRealm", "ShadowRealm.prototype", 0),
     ("DisposableStack", "DisposableStack.prototype", 0),
+    ("AsyncDisposableStack", "AsyncDisposableStack.prototype", 0),
     ("Number", "Number.prototype", 1),
     ("Boolean", "Boolean.prototype", 1),
     ("Error", "Error.prototype", 1),
@@ -60,6 +61,7 @@ pub(super) const CONSTRUCTORS: &[(&str, &str, usize)] = &[
     ("AggregateError", "AggregateError.prototype", 2),
     ("SuppressedError", "SuppressedError.prototype", 3),
     ("Symbol", "Symbol.prototype", 0),
+    ("Promise", "Promise.prototype", 1),
     ("Map", "Map.prototype", 0),
     ("Set", "Set.prototype", 0),
     ("WeakMap", "WeakMap.prototype", 0),
@@ -636,6 +638,19 @@ const METHODS: &[(&str, usize)] = &[
     ("Symbol.prototype.toString", 0),
     ("Object.groupBy", 2),
     ("Map.groupBy", 2),
+    ("Promise.all", 1),
+    ("Promise.allSettled", 1),
+    ("Promise.any", 1),
+    ("Promise.race", 1),
+    ("Promise.allKeyed", 1),
+    ("Promise.allSettledKeyed", 1),
+    ("Promise.resolve", 1),
+    ("Promise.reject", 1),
+    ("Promise.try", 1),
+    ("Promise.withResolvers", 0),
+    ("Promise.prototype.then", 2),
+    ("Promise.prototype.catch", 1),
+    ("Promise.prototype.finally", 1),
     ("Map.prototype.getOrInsert", 2),
     ("Map.prototype.getOrInsertComputed", 2),
     ("WeakMap.prototype.getOrInsert", 2),
@@ -647,6 +662,12 @@ const METHODS: &[(&str, usize)] = &[
     ("Set.prototype.isDisjointFrom", 1),
     ("Set.prototype.isSubsetOf", 1),
     ("Set.prototype.isSupersetOf", 1),
+    ("AsyncFromSyncIterator.prototype.next", 1),
+    ("AsyncFromSyncIterator.prototype.return", 1),
+    ("AsyncFromSyncIterator.prototype.throw", 1),
+    ("AsyncGenerator.prototype.next", 1),
+    ("AsyncGenerator.prototype.return", 1),
+    ("AsyncGenerator.prototype.throw", 1),
     ("Generator.prototype.next", 1),
     ("Generator.prototype.return", 1),
     ("Generator.prototype.throw", 1),
@@ -685,6 +706,12 @@ const METHODS: &[(&str, usize)] = &[
     ("StringIterator.prototype.next", 0),
     ("ShadowRealm.prototype.evaluate", 1),
     ("ShadowRealm.prototype.importValue", 2),
+    ("AsyncDisposableStack.prototype.adopt", 2),
+    ("AsyncDisposableStack.prototype.defer", 1),
+    ("AsyncDisposableStack.prototype.disposeAsync", 0),
+    ("AsyncDisposableStack.prototype.disposed", 0),
+    ("AsyncDisposableStack.prototype.move", 0),
+    ("AsyncDisposableStack.prototype.use", 1),
     ("DisposableStack.prototype.adopt", 2),
     ("DisposableStack.prototype.defer", 1),
     ("DisposableStack.prototype.dispose", 0),
@@ -809,6 +836,7 @@ const METHODS: &[(&str, usize)] = &[
     ("Array.prototype.toString", 0),
     ("Array.prototype.unshift", 1),
     ("Array.from", 1),
+    ("Array.fromAsync", 1),
 ];
 
 pub(super) fn arg(args: &[V], index: usize) -> V {
@@ -1069,6 +1097,20 @@ impl Runtime {
         let target = self.object_mut(async_iterator)?;
         target.symbols.insert(field.clone(), symbol);
         target.insert(field, Property::hidden(V::Object(identity)));
+        let dispose = self.install_function(
+            "AsyncIterator.prototype.dispose",
+            "[Symbol.asyncDispose]",
+            0,
+        )?;
+        let symbol = self.symbols.well_known("asyncDispose")?;
+        let field: Rc<str> = symbol.symbol_name().into();
+        let target = self.object_mut(async_iterator)?;
+        target.symbols.insert(field.clone(), symbol);
+        target.insert(field, Property::hidden(V::Object(dispose)));
+        self.install_cell(
+            "AsyncFromSyncIterator.prototype",
+            JsObject::new(Some(async_iterator), ObjectKind::Ordinary),
+        )?;
         for (id, label) in [
             ("AsyncGenerator.prototype", "AsyncGenerator"),
             ("RegExpStringIterator.prototype", "RegExp String Iterator"),
@@ -1165,10 +1207,12 @@ impl Runtime {
             "Temporal.Instant.prototype",
             "ShadowRealm.prototype",
             "DisposableStack.prototype",
+            "AsyncDisposableStack.prototype",
             "ArrayBuffer.prototype",
             "SharedArrayBuffer.prototype",
             "DataView.prototype",
             "Reflect",
+            "Promise.prototype",
             "Map.prototype",
             "Set.prototype",
             "WeakMap.prototype",
@@ -1227,6 +1271,11 @@ impl Runtime {
             );
         }
         for &(id, length) in METHODS {
+            if !self.await_dictionary
+                && matches!(id, "Promise.allKeyed" | "Promise.allSettledKeyed")
+            {
+                continue;
+            }
             let (base, name) = id.rsplit_once('.').ok_or(Fault::Internal)?;
             let target = self.intrinsic(base)?;
             let getter = (base.starts_with("Temporal.")
@@ -1306,6 +1355,13 @@ impl Runtime {
         let to_string = self.intrinsic("Array.prototype.toString")?;
         self.object_mut(typed)?
             .insert("toString".into(), Property::hidden(V::Object(to_string)));
+        let symbol = self.symbols.well_known("asyncDispose")?;
+        let field: Rc<str> = symbol.symbol_name().into();
+        let method = self.intrinsic("AsyncDisposableStack.prototype.disposeAsync")?;
+        let proto = self.intrinsic("AsyncDisposableStack.prototype")?;
+        let target = self.object_mut(proto)?;
+        target.symbols.insert(field.clone(), symbol);
+        target.insert(field, Property::hidden(V::Object(method)));
         let iter_dispose =
             self.install_function("Iterator.prototype.dispose", "[Symbol.dispose]", 0)?;
         let symbol = self.symbols.well_known("dispose")?;
@@ -1325,6 +1381,7 @@ impl Runtime {
         let species = self.symbols.well_known("species")?;
         for (class, id) in [
             ("Array", "Array.species"),
+            ("Promise", "Promise.species"),
             ("Map", "Map.species"),
             ("Set", "Set.species"),
             ("RegExp", "RegExp.species"),
@@ -1449,11 +1506,24 @@ impl Runtime {
         {
             return Err(Fault::Native(NativeError::Type, "Not a constructor"));
         }
+        if id == "AsyncIterator.prototype.dispose" {
+            return self.async_iterator_dispose(this);
+        }
+        if let Some(method) = id.strip_prefix("AsyncFromSyncIterator.prototype.") {
+            return self.async_from_sync(this, method, args);
+        }
         if id == "AsyncIterator.prototype.identity" {
             return Ok(this);
         }
+        if id.starts_with("Promise") {
+            return self.promise_builtin(id, this, args, new_target);
+        }
         if id.starts_with("ShadowRealm") {
             return self.shadow_builtin(id, this, args, new_target);
+        }
+        #[cfg(any(test, feature = "test262-agents"))]
+        if let Some(method) = id.strip_prefix("Agent.") {
+            return self.agent_call(method, args);
         }
         if id == "Test262.createRealm" {
             return self.create_test_realm();
@@ -1553,6 +1623,9 @@ impl Runtime {
         if let Some(method) = id.strip_prefix("Math.") {
             return self.math_builtin(method, args);
         }
+        if let Some(method) = id.strip_prefix("AsyncGenerator.prototype.") {
+            return self.async_request(this, method, arg(args, 0));
+        }
         if let Some(method) = id.strip_prefix("Generator.prototype.") {
             return self.resume_generator(this.key()?, method, arg(args, 0));
         }
@@ -1562,7 +1635,10 @@ impl Runtime {
         if id.starts_with("Iterator") || id.starts_with("WrappedIterator.") {
             return self.iterator_builtin(id, this, args, new_target);
         }
-        if id.starts_with("DisposableStack") {
+        if id == "AsyncDisposableStack.prototype.disposeAsync" {
+            return self.dispose_async_stack(this);
+        }
+        if id.starts_with("DisposableStack") || id.starts_with("AsyncDisposableStack") {
             return self.disposable_builtin(id, this, args, new_target);
         }
         if id.starts_with("Date") {
@@ -1603,6 +1679,9 @@ impl Runtime {
         }
         if id.starts_with("Uint8Array.") {
             return self.codec(id, this, args);
+        }
+        if id == "Array.fromAsync" {
+            return self.array_from_async(this, args);
         }
         if id.starts_with("Array.prototype.") || id == "Array.from" {
             return self.array_builtin(id, this, args);

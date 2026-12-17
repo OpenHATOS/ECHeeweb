@@ -398,6 +398,36 @@ jobs:
           test -s "$BOACAM_IMMUTABLE_REPORT"
           test -s "$BOACAM_CODEC_REPORT"
 
+      - name: Check Atomics on isolated Test262 workers
+        if: matrix.suite == 'iterators'
+        env:
+          BOACAM_AGENT_REPORT: ${{ runner.temp }}/boacam-reports/agents.tsv
+          BOACAM_WAIT_REPORT: ${{ runner.temp }}/boacam-reports/waits.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_atomic_agents boacam_atomic_waits
+          test -s "$BOACAM_AGENT_REPORT"
+          test -s "$BOACAM_WAIT_REPORT"
+
+      - name: Check promises, async execution and resource disposal
+        if: matrix.suite == 'iterators'
+        env:
+          BOACAM_PROMISE_REPORT: ${{ runner.temp }}/boacam-reports/promise.tsv
+          BOACAM_PROMISE_PROPOSAL_REPORT: ${{ runner.temp }}/boacam-reports/promise-proposals.tsv
+          BOACAM_ASYNC_ITERATION_REPORT: ${{ runner.temp }}/boacam-reports/async-iteration.tsv
+          BOACAM_ASYNC_LANGUAGE_REPORT: ${{ runner.temp }}/boacam-reports/async-language.tsv
+          BOACAM_ASYNC_DISPOSAL_REPORT: ${{ runner.temp }}/boacam-reports/async-disposal.tsv
+          BOACAM_FROM_ASYNC_REPORT: ${{ runner.temp }}/boacam-reports/from-async.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/boacam-reports"
+          cargo test --config profile.test.package.echeeweb-js.opt-level=2 --locked -p xtask -- --ignored --nocapture --test-threads=1 boacam_promise boacam_async_iteration boacam_from_async boacam_async_disposal boacam_async_language
+          test -s "$BOACAM_PROMISE_REPORT"
+          test -s "$BOACAM_PROMISE_PROPOSAL_REPORT"
+          test -s "$BOACAM_ASYNC_ITERATION_REPORT"
+          test -s "$BOACAM_ASYNC_LANGUAGE_REPORT"
+          test -s "$BOACAM_ASYNC_DISPOSAL_REPORT"
+          test -s "$BOACAM_FROM_ASYNC_REPORT"
+
       - name: Check iterator methods and joint iteration
         if: matrix.suite == 'iterators'
         env:

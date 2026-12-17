@@ -32,6 +32,18 @@ impl Runtime {
                     f.result(f.last.clone())
                 }
             }
+            Await => match f.phase {
+                0 => f.eval(0, 1),
+                1 => {
+                    let value = self.read(f.take()?)?;
+                    f.phase = 2;
+                    self.await_value(value)
+                }
+                _ => {
+                    let value = f.take()?;
+                    f.result(value)
+                }
+            },
             Yield { delegate } => self.yield_expression(f, *delegate, n),
             With => match f.phase {
                 0 => f.eval(0, 1),
@@ -154,10 +166,8 @@ impl Runtime {
                 f.result(value)
             }
             While | DoWhile | For { .. } => self.iterate(f, a),
-            ForIn => self.for_each(f, false),
-            ForOf {
-                asynchronous: false,
-            } => self.for_each(f, true),
+            ForIn => self.for_each(f, false, false),
+            ForOf { asynchronous } => self.for_each(f, true, *asynchronous),
             Switch => self.switch_statement(f, n),
             Break | Continue => {
                 let label = if n == 0 {
@@ -283,9 +293,6 @@ impl Runtime {
     }
 
     fn declare(&mut self, f: &mut Frame, kind: Kind, n: usize) -> Js<Move> {
-        if kind.is_await_using() {
-            return Err(Fault::Unsupported("resource declaration"));
-        }
         let env = if kind.is_var() { f.var_env } else { f.env };
         while f.index < n {
             self.tick()?;
@@ -324,12 +331,12 @@ impl Runtime {
                 if init && matches!(action(&f.unit, pattern), Some((Action::Bind(_), _))) {
                     self.name_initializer(&f.unit, child(&f.unit, decl, 1)?, pattern, &value)?;
                 }
-                if kind == Kind::Using {
+                if kind.is_using() {
                     // Direct declarations are children of the lexical scope
                     // (block, function body or for initializer).
                     let owner = self.frames.last_mut().ok_or(Fault::Internal)?;
                     let resources = owner.resources.get_or_insert_default().clone();
-                    self.register_resource(&resources, value.clone())?;
+                    self.register_resource(&resources, value.clone(), kind.is_await_using())?;
                 }
                 let mode = if kind.is_var() {
                     Mode::Var
@@ -496,7 +503,10 @@ impl Runtime {
         let lexical = init
             && matches!(
                 action(&f.unit, f.arg(0)?),
-                Some((Action::Declare(Kind::Let | Kind::Const | Kind::Using), _))
+                Some((
+                    Action::Declare(Kind::Let | Kind::Const | Kind::Using | Kind::AwaitUsing),
+                    _
+                ))
             );
         let per_iteration = lexical
             && matches!(
@@ -729,7 +739,31 @@ impl Runtime {
     }
     fn exit_iteration(&mut self, f: &mut Frame, of: bool, reason: Fault) -> Js<Move> {
         if of && !reason.fatal() {
-            let closed = self.close_iterator(&(f.stack[0].clone(), f.stack[1].clone()));
+            let closed = if matches!(
+                action(&f.unit, f.id),
+                Some((Action::ForOf { asynchronous: true }, _))
+            ) {
+                let iter = f.stack[0].clone();
+                let result = (|| {
+                    let method = self.get(iter.key()?, "return")?;
+                    if method.nullish() {
+                        return Ok(None);
+                    }
+                    let value = self.invoke(method, iter, &[], false)?;
+                    self.await_value(value).map(Some)
+                })();
+                match result {
+                    Ok(Some(step)) => {
+                        f.pending = Some(Err(reason));
+                        f.phase = 7;
+                        return Ok(step);
+                    }
+                    Ok(None) => Ok(()),
+                    Err(error) => Err(error),
+                }
+            } else {
+                self.close_iterator(&(f.stack[0].clone(), f.stack[1].clone()))
+            };
             if let Err(e) = closed
                 && (e.fatal() || !matches!(reason, Fault::Throw(_) | Fault::Native(..)))
             {
@@ -743,13 +777,21 @@ impl Runtime {
             e => Err(e),
         }
     }
-    fn for_each(&mut self, f: &mut Frame, of: bool) -> Js<Move> {
+    fn for_each(&mut self, f: &mut Frame, of: bool, asynchronous: bool) -> Js<Move> {
+        if f.phase == 7 {
+            let Some(Err(reason)) = f.pending.take() else {
+                return Err(Fault::Internal);
+            };
+            if let Err(e) = f.take().and_then(|v| v.key())
+                && (e.fatal() || !matches!(reason, Fault::Throw(_) | Fault::Native(..)))
+            {
+                return Err(e);
+            }
+            return self.exit_iteration(f, false, reason);
+        }
         let left = f.arg(0)?;
         let declaration = if let Some((Action::Declare(kind), 1)) = action(&f.unit, left) {
             let decl = child(&f.unit, left, 0)?;
-            if kind.is_await_using() {
-                return Err(Fault::Unsupported("async resource declaration"));
-            }
             Some((*kind, child(&f.unit, decl, 0)?))
         } else {
             None
@@ -806,7 +848,11 @@ impl Runtime {
         if f.phase == 1 {
             let input = self.read(f.take()?)?;
             if of {
-                let (iter, next) = self.iterator(input)?;
+                let (iter, next) = if asynchronous {
+                    self.async_iterator(input)?
+                } else {
+                    self.iterator(input)?
+                };
                 f.stack.extend([iter, next]);
             } else {
                 if input.nullish() {
@@ -831,10 +877,16 @@ impl Runtime {
                 return self.exit_iteration(f, of, e);
             }
             return self.loop_body(f, 2);
-        } else {
+        } else if f.phase != 6 {
             let completion = f.take();
             let completion = if let Some(resources) = f.resources.take() {
-                self.dispose_resources(resources, completion)
+                let mut disposal = disposable::Disposal::new(resources, completion);
+                if let Some(p) = self.advance_disposal(&mut disposal, None)? {
+                    f.phase = 8;
+                    f.disposal = Some(Box::new(disposal));
+                    return Ok(Move::Await(p));
+                }
+                disposal.result
             } else {
                 completion
             };
@@ -849,7 +901,19 @@ impl Runtime {
                 _ => {}
             }
         }
-        let next = if of {
+        let next = if asynchronous {
+            if f.phase != 6 {
+                let result = self.invoke(f.stack[1].clone(), f.stack[0].clone(), &[], false)?;
+                f.phase = 6;
+                return self.await_value(result);
+            }
+            let result = f.take()?.key()?;
+            if self.get(result, "done")?.truth() {
+                None
+            } else {
+                Some(self.get(result, "value")?)
+            }
+        } else if of {
             self.advance(&(f.stack[0].clone(), f.stack[1].clone()))?
         } else {
             self.next_enumerated(f)?
@@ -872,9 +936,9 @@ impl Runtime {
                     )?;
                 }
             }
-            if kind == Kind::Using {
+            if kind.is_using() {
                 let list = disposable::Resources::default();
-                if let Err(e) = self.register_resource(&list, v.clone()) {
+                if let Err(e) = self.register_resource(&list, v.clone(), kind.is_await_using()) {
                     return self.exit_iteration(f, of, e);
                 }
                 f.resources = Some(list);

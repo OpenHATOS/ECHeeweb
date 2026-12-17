@@ -1,4 +1,4 @@
-//! A fixed suite of classic scripts with synchronous Test262 assertions.
+//! A fixed suite of classic scripts with Test262 assertions and async completion checks.
 //! Any unsupported operation, failed harness load or exception fails the gate.
 use super::{compat, git, metadata, test_source, variants};
 use echeeweb_js::{
@@ -708,7 +708,7 @@ fn boacam_builtins() -> Result<(), String> {
         "Date/UTC/return-value.js",
         "Date/UTC/time-clip.js",
         "Date/UTC/year-offset.js",
-        // Five brand checks construct AsyncDisposableStack (#90). One script needs a second realm.
+        // The async disposal suite checks five receivers. One script needs a second realm.
         "DisposableStack/prototype/dispose/throws-error-as-is-if-only-one-error-during-disposal.js",
         "DisposableStack/prototype/dispose/throws-suppressederror-if-multiple-errors-during-disposal.js",
         "DisposableStack/prototype/move/still-returns-new-disposablestack-when-subclassed.js",
@@ -3139,19 +3139,16 @@ fn boacam_object() -> Result<(), String> {
         .split_terminator('\0')
         .filter_map(|p| p.strip_prefix("test/built-ins/"))
         .filter(|p| p.ends_with(".js"))
-        // Two cases require another realm and two require Promises (#90).
+        // Two cases require another realm.
         .filter(|p| {
             !matches!(
                 *p,
-                "Object/proto-from-ctor-realm.js"
-                    | "AsyncFunction/proto-from-ctor-realm.js"
-                    | "Object/seal/seal-promise.js"
-                    | "Object/prototype/toString/symbol-tag-promise-builtin.js"
+                "Object/proto-from-ctor-realm.js" | "AsyncFunction/proto-from-ctor-realm.js"
             )
         })
         .collect();
-    assert_eq!(cases.len(), 3425);
-    run_suite("built-ins", &cases, "BOACAM_OBJECT_REPORT", 13660)
+    assert_eq!(cases.len(), 3427);
+    run_suite("built-ins", &cases, "BOACAM_OBJECT_REPORT", 13668)
 }
 
 #[test]
@@ -3230,14 +3227,13 @@ fn boacam_primitive() -> Result<(), String> {
         .filter(|p| p.ends_with(".js"))
         .collect();
     assert_eq!(cases.len(), 893);
-    // Realm identity requires a second realm. The species getter test
-    // also inspects the Promise constructor.
+    // Realm identity requires a second realm.
     let selected: Vec<_> = cases
         .into_iter()
-        .filter(|p| !p.ends_with("realm.js") && *p != "Symbol/species/builtin-getter-name.js")
+        .filter(|p| !p.ends_with("realm.js"))
         .collect();
-    assert_eq!(selected.len(), 858);
-    run_suite("built-ins", &selected, "BOACAM_PRIMITIVE_REPORT", 3402)
+    assert_eq!(selected.len(), 859);
+    run_suite("built-ins", &selected, "BOACAM_PRIMITIVE_REPORT", 3406)
 }
 
 #[test]
@@ -3583,15 +3579,12 @@ fn boacam_shadow_realm() -> Result<(), String> {
         .split_terminator('\0')
         .filter_map(|name| name.strip_prefix("test/built-ins/"))
         .filter(|name| name.ends_with(".js") && !name.ends_with("_FIXTURE.js"))
-        // Two identity tests call async functions (#90). The other four
-        // tests require module imports and promise jobs (#90 and #91).
+        // Four tests require module imports (#91).
         .filter(|name| {
             !matches!(
                 name.rsplit('/').next(),
                 Some(
-                    "wrapped-function-from-return-values-share-no-identity.js"
-                        | "wrapped-functions-share-no-properties-extended.js"
-                        | "import-value.js"
+                    "import-value.js"
                         | "throws-if-import-value-does-not-exist.js"
                         | "throws-typeerror-import-syntax-error.js"
                         | "throws-typeerror-import-throws.js"
@@ -3599,8 +3592,8 @@ fn boacam_shadow_realm() -> Result<(), String> {
             )
         })
         .collect();
-    assert_eq!(cases.len(), 58);
-    run_suite("built-ins", &cases, "BOACAM_SHADOW_REPORT", 232)
+    assert_eq!(cases.len(), 60);
+    run_suite("built-ins", &cases, "BOACAM_SHADOW_REPORT", 240)
 }
 
 #[test]
@@ -3682,6 +3675,295 @@ fn boacam_async_function_objects() -> Result<(), String> {
         .collect();
     assert_eq!(cases.len(), 42);
     run_suite("built-ins", &cases, "BOACAM_ASYNC_SHAPE_REPORT", 168)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_atomic_agents() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "grep",
+            "-lzF",
+            "atomicsHelper.js",
+            revision.as_str(),
+            "--",
+            "test/built-ins/Atomics/*.js",
+        ],
+    )?;
+    let prefix = format!("{revision}:test/built-ins/");
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|name| name.strip_prefix(&prefix))
+        .collect();
+    assert_eq!(cases.len(), 112);
+    run_suite("built-ins", &cases, "BOACAM_AGENT_REPORT", 448)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_atomic_waits() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            revision.as_str(),
+            "test/built-ins/Atomics/wait",
+            "test/built-ins/Atomics/waitAsync",
+        ],
+    )?;
+    let mut cases = Vec::new();
+    for path in names.split_terminator('\0').filter(|p| p.ends_with(".js")) {
+        let meta = metadata(&pinned_input(&repo, &revision, path)?)?;
+        if meta
+            .flags
+            .iter()
+            .any(|flag| matches!(flag.as_str(), "CanBlockIsTrue" | "async"))
+            && !meta.includes.iter().any(|f| f == "atomicsHelper.js")
+        {
+            cases.push(
+                path.strip_prefix("test/built-ins/")
+                    .ok_or("invalid Atomics path")?,
+            );
+        }
+    }
+    assert_eq!(cases.len(), 19);
+    run_suite("built-ins", &cases, "BOACAM_WAIT_REPORT", 76)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_async_language() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &["ls-tree", "-rz", "--name-only", &revision, "test/language"],
+    )?;
+    let prefix = format!("{revision}:");
+    let flagged = |pattern: &str| -> Result<std::collections::HashSet<String>, String> {
+        let files = git(
+            &repo,
+            &[
+                "grep",
+                "-lzE",
+                pattern,
+                &revision,
+                "--",
+                "test/language/*.js",
+            ],
+        )?;
+        Ok(files
+            .split_terminator('\0')
+            .filter_map(|path| path.strip_prefix(&prefix))
+            .map(str::to_owned)
+            .collect())
+    };
+    let asynchronous = flagged("^flags:.*async")?;
+    let modules = flagged("^flags:.*module")?;
+    // Module evaluation, dynamic import and their fixtures require #91.
+    // Include syntax tests without an async flag as well as scripts that
+    // signal completion via $DONE but do not mention async in the path.
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter(|path| path.ends_with(".js") && !path.ends_with("_FIXTURE.js"))
+        .filter(|path| {
+            !modules.contains(*path)
+                && (path.contains("async")
+                    || path.contains("await")
+                    || asynchronous.contains(*path))
+        })
+        .filter_map(|path| path.strip_prefix("test/language/"))
+        .filter(|name| {
+            !name.starts_with("import/")
+                && !name.starts_with("module-code/")
+                && !name.starts_with("expressions/dynamic-import/")
+        })
+        .collect();
+    assert_eq!(cases.len(), 5988);
+    run_suite("language", &cases, "BOACAM_ASYNC_LANGUAGE_REPORT", 21416)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_async_disposal() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            revision.as_str(),
+            "test/built-ins/AsyncDisposableStack",
+            "test/built-ins/DisposableStack",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| {
+            p.ends_with(".js")
+                && (p.starts_with("AsyncDisposableStack/")
+                    || p.ends_with("this-does-not-have-internal-disposablestate-throws.js"))
+        })
+        .collect();
+    assert_eq!(cases.len(), 109);
+    run_suite("built-ins", &cases, "BOACAM_ASYNC_DISPOSAL_REPORT", 436)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_from_async() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            revision.as_str(),
+            "test/built-ins/Array/fromAsync",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .collect();
+    assert_eq!(cases.len(), 95);
+    run_suite("built-ins", &cases, "BOACAM_FROM_ASYNC_REPORT", 372)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_async_iteration() -> Result<(), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            revision.as_str(),
+            "test/built-ins/AsyncGeneratorFunction",
+            "test/built-ins/AsyncGeneratorPrototype",
+            "test/built-ins/AsyncFromSyncIteratorPrototype",
+            "test/built-ins/AsyncIteratorPrototype/Symbol.asyncDispose",
+        ],
+    )?;
+    let cases: Vec<_> = names
+        .split_terminator('\0')
+        .filter_map(|p| p.strip_prefix("test/built-ins/"))
+        .filter(|p| p.ends_with(".js"))
+        .filter(|p| {
+            !matches!(
+                *p,
+                "AsyncGeneratorPrototype/constructor.js"
+                    | "AsyncGeneratorPrototype/Symbol.toStringTag.js"
+            )
+        })
+        .filter(|p| {
+            !p.starts_with("AsyncGeneratorFunction/")
+                || p.starts_with("AsyncGeneratorFunction/invoked-as-")
+                || matches!(
+                    *p,
+                    "AsyncGeneratorFunction/instance-await-expr-in-param.js"
+                        | "AsyncGeneratorFunction/instance-yield-expr-in-param.js"
+                        | "AsyncGeneratorFunction/proto-from-ctor-realm-prototype.js"
+                )
+        })
+        .collect();
+    assert_eq!(cases.len(), 100);
+    run_suite("built-ins", &cases, "BOACAM_ASYNC_ITERATION_REPORT", 400)
+}
+
+/// Promise tests whose feature is still a proposal at this pin. They have their
+/// own report, so their failures do not change the standard Promise gate.
+fn is_promise_proposal(features: &[String]) -> bool {
+    features.iter().any(|f| f == "await-dictionary")
+}
+
+/// Splits every Promise test at the pin into the standard and proposal sets.
+fn promise_partition() -> Result<(Vec<String>, Vec<String>, usize), String> {
+    let repo = PathBuf::from(env::var_os("ECHEEWEB_TEST262").ok_or("set ECHEEWEB_TEST262")?);
+    let revision = baseline_revision()?;
+    let names = git(
+        &repo,
+        &[
+            "ls-tree",
+            "-rz",
+            "--name-only",
+            revision.as_str(),
+            "test/built-ins/Promise",
+        ],
+    )?;
+    let (mut standard, mut proposal) = (Vec::new(), Vec::new());
+    let mut total = 0;
+    for path in names.split_terminator('\0').filter(|p| p.ends_with(".js")) {
+        total += 1;
+        let source = pinned_input(&repo, &revision, path)?;
+        let name = path
+            .strip_prefix("test/built-ins/")
+            .ok_or_else(|| format!("unexpected Promise path {path}"))?
+            .to_owned();
+        if is_promise_proposal(&metadata(&source)?.features) {
+            proposal.push(name);
+        } else {
+            standard.push(name);
+        }
+    }
+    Ok((standard, proposal, total))
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_promise() -> Result<(), String> {
+    let (standard, _, total) = promise_partition()?;
+    assert_eq!(total, 732);
+    assert_eq!(standard.len(), 643);
+    let cases: Vec<&str> = standard.iter().map(String::as_str).collect();
+    run_suite("built-ins", &cases, "BOACAM_PROMISE_REPORT", 2560)
+}
+
+#[test]
+#[ignore = "requires the pinned Test262 checkout"]
+fn boacam_promise_proposals() -> Result<(), String> {
+    let (_, proposal, total) = promise_partition()?;
+    assert_eq!(total, 732);
+    assert_eq!(proposal.len(), 89);
+    let cases: Vec<&str> = proposal.iter().map(String::as_str).collect();
+    run_suite("built-ins", &cases, "BOACAM_PROMISE_PROPOSAL_REPORT", 356)
+}
+
+/// Test262 reports an async outcome through print. A failure line carries the
+/// error. Exactly one completion line and no failure line count as success.
+fn async_completion(lines: &[String]) -> Result<(), String> {
+    if let Some(failure) = lines
+        .iter()
+        .find(|l| l.starts_with("Test262:AsyncTestFailure:"))
+    {
+        return Err(failure.clone());
+    }
+    match lines
+        .iter()
+        .filter(|l| l.as_str() == "Test262:AsyncTestComplete")
+        .count()
+    {
+        1 => Ok(()),
+        // A rejection without a handler also ends here, because $DONE never runs.
+        0 => Err("no $DONE completion after the checkpoint".into()),
+        n => Err(format!("$DONE completed {n} times")),
+    }
 }
 
 #[test]
@@ -4154,10 +4436,24 @@ fn run_suite(
     let assert_js = read("harness/assert.js")?;
     // All variants use independent realms. Keep the report in corpus
     // order even when a later script finishes first.
-    let cross_realm = matches!(
+    // Only job-aware suites accept the async flag. Their outcome is read
+    // from print. One Promise test also needs a second realm.
+    let async_suite = matches!(
         report_var,
-        "BOACAM_REALM_REPORT" | "BOACAM_REALM_INTL_REPORT" | "BOACAM_SHADOW_REPORT"
+        "BOACAM_PROMISE_REPORT"
+            | "BOACAM_PROMISE_PROPOSAL_REPORT"
+            | "BOACAM_ASYNC_ITERATION_REPORT"
+            | "BOACAM_FROM_ASYNC_REPORT"
+            | "BOACAM_ASYNC_DISPOSAL_REPORT"
+            | "BOACAM_ASYNC_LANGUAGE_REPORT"
+            | "BOACAM_WAIT_REPORT"
+            | "BOACAM_AGENT_REPORT"
     );
+    let cross_realm = async_suite
+        || matches!(
+            report_var,
+            "BOACAM_REALM_REPORT" | "BOACAM_REALM_INTL_REPORT" | "BOACAM_SHADOW_REPORT"
+        );
     let parallel = cross_realm
         || matches!(
             report_var,
@@ -4206,13 +4502,17 @@ fn run_suite(
         let mut parse_cases = 0;
         let source = read(&format!("test/{directory}/{path}"))?;
         let meta = metadata(&source)?;
-        let negative_runtime = report_var == "BOACAM_EVAL_REPORT"
-            && meta
-                .negative
-                .as_ref()
-                .is_some_and(|(stage, error)| stage == "runtime" && error == "SyntaxError");
+        let negative_runtime = meta.negative.as_ref().and_then(|(stage, error)| {
+            match (report_var, stage.as_str(), error.as_str()) {
+                ("BOACAM_EVAL_REPORT", "runtime", "SyntaxError")
+                | ("BOACAM_ASYNC_LANGUAGE_REPORT", "runtime", "ReferenceError") => {
+                    Some(error.as_str())
+                }
+                _ => None,
+            }
+        });
         assert!(
-            (negative_runtime
+            (negative_runtime.is_some()
                 || meta
                     .negative
                     .as_ref()
@@ -4245,11 +4545,14 @@ fn run_suite(
                         | "nativeErrors.js"
                         | "promiseHelper.js"
                         | "nans.js"
-                ))
+                ) || (async_suite
+                    && f.as_str() == "asyncHelpers.js")
+                    || (report_var == "BOACAM_AGENT_REPORT" && f == "atomicsHelper.js"))
                 && meta.flags.iter().all(|f| matches!(
                     f.as_str(),
                     "onlyStrict" | "noStrict" | "CanBlockIsFalse" | "generated"
-                )),
+                ) || (async_suite && f.as_str() == "async")
+                    || (report_var == "BOACAM_WAIT_REPORT" && f == "CanBlockIsTrue")),
             "unsupported metadata for {path}"
         );
         let mut scripts = vec![("sta", sta.as_str()), ("assert", assert_js.as_str())];
@@ -4267,6 +4570,16 @@ fn run_suite(
                 },
             ));
         }
+        // Test262 loads doneprintHandle.js before the includes of an async test.
+        let is_async = meta.flags.iter().any(|f| f.as_str() == "async");
+        let done_print = if is_async {
+            Some(read("harness/doneprintHandle.js")?)
+        } else {
+            None
+        };
+        if let Some(done) = &done_print {
+            scripts.push(("doneprintHandle", done.as_str()));
+        }
         let includes = meta
             .includes
             .iter()
@@ -4280,7 +4593,7 @@ fn run_suite(
                 continue;
             }
             let input = test_source(&source, strict, false);
-            if meta.negative.is_some() && !negative_runtime {
+            if meta.negative.is_some() && negative_runtime.is_none() {
                 // Compile only. A harness or runtime exception cannot satisfy
                 // a negative test for a syntax error in the input itself.
                 let source =
@@ -4562,7 +4875,25 @@ fn run_suite(
                     limits.loop_iterations = 2_000_000;
                     limits.timeout = std::time::Duration::from_secs(1200);
                 }
-                let mut runtime = Runtime::new(limits).unwrap();
+                let keyed = async_suite && is_promise_proposal(&meta.features);
+                let agents = report_var == "BOACAM_AGENT_REPORT";
+                if agents {
+                    // The helper polls the coordination index while worker threads start.
+                    limits.timeout = std::time::Duration::from_secs(20);
+                    limits.loop_iterations = 1_000_000;
+                    limits.instructions = 32_000_000;
+                }
+                let mut runtime = if agents
+                    || report_var == "BOACAM_WAIT_REPORT"
+                        && meta.flags.iter().any(|flag| flag == "CanBlockIsTrue")
+                {
+                    Runtime::test262_worker(limits)
+                } else if keyed {
+                    Runtime::with_await_dictionary_proposal(limits)
+                } else {
+                    Runtime::new(limits)
+                }
+                .unwrap();
                 let proposal = if meta
                     .features
                     .iter()
@@ -4575,12 +4906,15 @@ fn run_suite(
                 {
                     runtime.enable_zone_link_preservation_proposal();
                     "\tproposal=canonical-tz"
+                } else if keyed {
+                    "\tproposal=await-dictionary"
                 } else {
                     ""
                 };
                 if cross_realm {
                     runtime.install_test262_realms().unwrap();
                 }
+                let worker_failure = agents.then(|| runtime.install_test262_agents().unwrap());
                 if meta
                     .includes
                     .iter()
@@ -4598,8 +4932,19 @@ fn run_suite(
                 }
                 // Synchronous Test262 scripts can refer to the shell print
                 // function. Assertions and exceptions determine success.
+                // Async scripts report their outcome through the same function.
+                let printed = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+                let sink = printed.clone();
                 runtime
-                    .register("print", |_| Response::Primitive(ScriptValue::Undefined))
+                    .register("print", move |cb| {
+                        if is_async
+                            && let Some(ScriptValue::String(line)) = cb.argument(0)
+                            && line.starts_with("Test262:AsyncTest")
+                        {
+                            sink.borrow_mut().push(line);
+                        }
+                        Response::Primitive(ScriptValue::Undefined)
+                    })
                     .unwrap();
                 let monitor = runtime.monitor();
                 let mut realm = runtime.into_realm();
@@ -4607,13 +4952,15 @@ fn run_suite(
                 for (phase, script) in scripts.iter().copied().chain([("runtime", input.as_str())])
                 {
                     let outcome = realm.evaluate_script(script);
-                    if phase == "runtime" && negative_runtime {
+                    if phase == "runtime"
+                        && let Some(expected_error) = negative_runtime
+                    {
                         if outcome.is_err()
-                            && monitor.stats().uncaught_native == Some("SyntaxError")
+                            && monitor.stats().uncaught_native == Some(expected_error)
                         {
                             continue;
                         }
-                        eprintln!("{path} expected runtime SyntaxError, got {outcome:?}");
+                        eprintln!("{path} expected runtime {expected_error}, got {outcome:?}");
                         failures += 1;
                         status = phase;
                         break;
@@ -4624,6 +4971,27 @@ fn run_suite(
                         status = phase;
                         break;
                     }
+                }
+                // Join workers before accepting a successful main script.
+                drop(realm);
+                if status == "pass"
+                    && let Some(reason) = worker_failure.as_ref().and_then(|cell| cell.get())
+                {
+                    eprintln!("{path} worker strict={strict} stress={stress_gc}: {reason}");
+                    failures += 1;
+                    status = "worker";
+                }
+                // evaluate_script already performed the checkpoint for this turn.
+                if status == "pass"
+                    && is_async
+                    && let Err(reason) = async_completion(&printed.borrow())
+                {
+                    eprintln!(
+                        "{path} async strict={strict} stress={stress_gc}: {reason} (unhandled rejections: {})",
+                        monitor.stats().unhandled_rejections
+                    );
+                    failures += 1;
+                    status = "async";
                 }
                 let stats = monitor.stats();
                 writeln!(report,"{status}\t{path}\tstrict={strict}\tstress={stress_gc}\tsteps={}\tcollections={}\ttext_limit={}\ttext_units={}{proposal}",stats.steps,stats.collections,limits.text_units,stats.text_units).map_err(super::err)?;
@@ -4675,4 +5043,46 @@ fn run_suite(
     assert_eq!(count, expected);
     assert_eq!(failures, 0);
     Ok(())
+}
+
+#[test]
+fn boacam_job_order_matches_reference_shells() {
+    let source = include_str!("../../compat/testdata/async-order.js");
+    let expected =
+        "generator, get, sync, assimilate, caught reason, finally, resolved 3, yield 1, return 2";
+    for stress_gc in [false, true] {
+        let mut rt = Runtime::new(Limits {
+            stress_gc,
+            ..Limits::default()
+        })
+        .unwrap();
+        let lines = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let output = lines.clone();
+        rt.register("print", move |cb| {
+            output.borrow_mut().push(cb.argument(0));
+            Response::Primitive(ScriptValue::Undefined)
+        })
+        .unwrap();
+        let monitor = rt.monitor();
+        rt.into_realm().evaluate_script(source).unwrap();
+        assert_eq!(
+            *lines.borrow(),
+            vec![Some(ScriptValue::String(expected.into()))]
+        );
+        assert_eq!(monitor.stats().unhandled_rejections, 0);
+        assert_eq!(monitor.stats().pending_jobs, 0);
+    }
+}
+
+#[test]
+fn require_one_async_completion_and_no_failure() {
+    let success = "Test262:AsyncTestComplete".to_owned();
+    let error = "Test262:AsyncTestFailure:Test262Error: failed".to_owned();
+    assert!(async_completion(&[]).is_err());
+    assert!(async_completion(std::slice::from_ref(&success)).is_ok());
+    assert!(async_completion(&[success.clone(), success.clone()]).is_err());
+    assert_eq!(
+        async_completion(&[success, error.clone()]).unwrap_err(),
+        error
+    );
 }

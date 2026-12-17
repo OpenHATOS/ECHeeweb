@@ -67,3 +67,14 @@ class CoverageTests(unittest.TestCase):
             second.write_text(self.header + tagged.replace("\tproposal=example", "", 1))
             with self.assertRaises(ValueError):
                 coverage.audit(self.root, self.root, self.root)
+
+    def test_distinguish_keyed_promises_from_default_methods(self):
+        standard = self.header + "".join(self.rows)
+        keyed = self.header + "".join(self.rows).replace("\n", "\tproposal=await-dictionary\n")
+        for name, good, bad in [("promise", standard, keyed), ("promise-proposals", keyed, standard)]:
+            report = self.root / (name + ".tsv")
+            report.write_text(good)
+            coverage.check_report(report, "built-ins", self.expected)
+            report.write_text(bad)
+            with self.assertRaises(ValueError):
+                coverage.check_report(report, "built-ins", self.expected)
